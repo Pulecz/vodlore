@@ -1981,11 +1981,11 @@ slept, 0 where a person said that nobody did. A trip without pins keeps its `geo
 **Schema v4 (D-058).** v1 created `geo_routes` and `geo_anchors`, and no code ever wrote
 them. v4 adds `geo_pois (collection_id, seq, name, lat, lng, PRIMARY KEY (collection_id,
 seq))`: a POI no video is tied to yet had no row to live in, since `geo_anchors` needs a
-`video_id`; it is keyed by its order because names repeat (lake-2023 repeats
-nearly a third of them). v4 also adds `collections.geo_sha1`, the fingerprint of the trip's parsed files, so
-the export can tell a geo-only change. `geo_routes.geojson` holds a MultiLineString per
-(trip, day), so a split day needs no second key. `geo_anchors` keeps its two kinds:
-`poi` (a moment) and `track`.
+`video_id`; it is keyed by its order because names repeat (lake-2023 repeats nearly a
+third of them). v4 also adds `collections.geo_sha1`, the fingerprint of the trip's
+parsed files, so the export can tell a geo-only change. `geo_routes.geojson` holds a
+MultiLineString per (trip, day), so a split day needs no second key. `geo_anchors` keeps
+its two kinds: `poi` (a moment) and `track`.
 
 **Moments.** Ported from wayword's `markers`: a hand-placed anchor wins; then a POI named
 `Day N` links that day's part-1 video at 0:00; then a POI named like a chapter links the
@@ -2210,9 +2210,9 @@ second instead; then "pause", "speed" and "stop after each line" can not be pres
 The owner tried the real player on 2026-12-25 (H-23): it paused at the end of a line on
 the desk, and a list on the site went on by itself.
 
-**Real size (2026-12-25, a copy of the practice archive):** a stream of 3,772 lines opens
-in 0.3 s, a trip of hundreds of places in 1.1 s, a drawn day is saved and read back in 2 s, two
-words are looked for in 67 streams in 2.5 s.
+**Real size (2026-12-25, a copy of the practice archive):** a stream of 3,772 lines
+opens in 0.3 s, a trip of hundreds of places in 1.1 s, a drawn day is saved and read
+back in 2 s, two words are looked for in 67 streams in 2.5 s.
 
 **Streams** (built 2026-12-25, D-137). The list opens on what is new; ticked streams go into
 a trip, a tag or a new one with one press, and out again. A day is counted the way the trip
@@ -2739,6 +2739,8 @@ the dates of the revision that locked them.
 | D-153 | 2026-12-28 | The first page says what the site is and has one field for titles and for what was said. The year is a picture there, the calendar stands beside the list (section 17). Changes the place of the calendar of D-079 | 17 | Owner, 2026-12-28, accepted the drawings of T-102. A visitor saw a calendar and a list; nothing said that every word can be searched, and that search was a tab further. Ruled out: results of the words on the first page itself, a second Words page to keep; a number for a sentence, up to 4 MB for one key press. Against it: the first stream begins lower than before, on a desktop at the lower edge of the first screen |
 | D-154 | 2026-12-28 | A year is saved as one picture to post, made by the browser, and a moment is copied as title and link (section 17) | 17 | Owner, 2026-12-28, chose both and accepted the drawing. The site stands behind a login; a picture and a link go where people talk. Ruled out: a picture made by the export, one more file for each year and language; sharing buttons of other sites (D-004). Against it: what is posted cannot be taken back, so it holds less than the page does |
 | D-155 | 2026-12-28 | A game on the site: which country is this? Ten pictures a day, the same for everybody (section 17) | 17 | Owner, 2026-12-28, chose it and accepted the drawing. It gives somebody who does not know the streamer something to do, and people in a chat something to compare. Ruled out: a table of the best, which needs a server and names; a question written by hand each day. Against it: the ten change when the site is exported in the middle of a day, and a photo may show a sign with the name of the place |
+| D-156 | 2026-12-28 | The public copy is searched for the names of private projects and for the names in the archive, too, and so are the files that are written there by hand. Its three commits are rewritten once, before a stranger has them, and it goes to GitHub as a private repo first. Changes D-145, "never renewed" | 2 | Owner, 2026-12-28: the privacy checks first, then private, then public; the name out of the history, too. The name of a private project stood in this ledger, and the list of private words knew no project and no new trip. Ruled out: a new commit on top, which leaves the name readable below it; a longer list, which nobody keeps. Against it: who cloned the copy clones it again, and everybody invited to a private repo of a personal GitHub account can write to it |
+| D-157 | 2026-12-28 | The public copy is searched for the title and the YouTube id of every stream in the archive, too. Examples in code, tests and papers are made up, and a count of the real archive is written round where the exact one proves nothing more. The README of the copy has a logo; a generated site does not (D-003) | 2 | Owner, 2026-12-28, after the reading: two titles of real streams stood in tests and in the manual, and one title typed into YouTube finds the channel. Ruled out: searching for the names of places, which are ordinary words too often. Against it: a title of fewer than four words is not searched for, and a reader of the numbers has to take some of them on trust |
 
 ## Benchmarks by id (LIVING, append only)
 

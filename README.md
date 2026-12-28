@@ -1,5 +1,8 @@
 # vodlore
 
+<img src="docs/public/logo.svg" width="128" height="128"
+     alt="An open book in the shape of a V, with a play button above the fold">
+
 Makes a searchable website out of a streamer's YouTube archive: every word that was said,
 every trip on a map, every day in a calendar. It was vibecoded: pulec had it written by
 Claude Opus 5.6, Claude Fable 5, Claude Opus 5.5 and Claude Fable 5.1, following
@@ -8,7 +11,9 @@ Treat it as potentially dangerous: it may contain hallucinated code.
 
 ![The words page: every stream in which one word was said](docs/public/words.png)
 
-The streamer in the pictures is made up, and so is everything they say.
+The streamer in the pictures is made up, and so is everything they say. The logo was
+drawn by Recraft, a program that makes pictures, on a paid plan that leaves the rights
+with its user.
 
 Supported: Arch Linux. Licence: AGPL-3.0-or-later; a website made with it is free of any
 condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Source:

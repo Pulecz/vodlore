@@ -105,12 +105,12 @@ def test_a_wrong_word_is_corrected_everywhere_put_on_the_site_and_taken_back(pag
     said(page, "Saved.")
     assert page.input_value("#text") == "that is sixty kilometers and it is flat", "the next line is open"
     assert page.evaluate("document.activeElement.id") == "text"
-    assert line(page, "Koblenz").locator("del").inner_text() == "cove lens"
+    assert line(page, "Koblenz").locator("del").text_content() == "cove lens"
     page.keyboard.press("Escape")
     line(page, "thank you").get_by_role("button", name="Correct").click()
     page.click("#nobody")
     said(page, "nobody said this")
-    assert line(page, "thank you").locator("em").inner_text() == "nobody said this"
+    assert line(page, "thank you").locator("em").text_content() == "nobody said this"
     line(page, "Koblenz").get_by_role("button", name="Correct").click()
     page.locator("#text").press_sequentially(" ")
     box.get_by_role("button", name="Make it Koblenz in all 3").click()
