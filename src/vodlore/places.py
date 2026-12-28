@@ -396,7 +396,7 @@ def of_route(entry):
     out = {}
     for vid, v in entry["videos"].items():
         lines = entry.get("days", {}).get(str(v.get("day")))
-        if not lines or not v.get("a"):
+        if not lines or not v.get("a") or v["day"] in entry.get("guess", ()):      # a straight line crosses countries
             continue
         a, b = v["a"][0][1], v["a"][-1][1]
         km = {}
@@ -422,7 +422,7 @@ def confirm_trips(conn, root, slug=None, dry=False):
     total = 0
     for cid, entry in built["trips"].items():
         trip = name[int(cid)]
-        if slug and trip != slug or "days" not in entry:
+        if slug and trip != slug or len(entry.get("days", ())) == len(entry.get("guess", ())):
             continue
         by_code, found = {}, of_route(entry)
         for vid, codes in found.items():

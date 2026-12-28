@@ -364,7 +364,7 @@ def test_home_trips_panel_filters_the_list(page, trip_site):
     page.wait_for_selector("#trips .trip")
     assert page.locator("#trips .trip-name").all_inner_texts() == ["Trip Two", "Trip One"]  # newest first
     assert page.locator("#trips .minimap .way").count() == 1
-    assert "1 with a route" in page.inner_text("#trips") and "not drawn" in page.inner_text("#trips")
+    assert "1 on the map" in page.inner_text("#trips") and "not drawn" in page.inner_text("#trips")
     assert page.locator("#videos .on-trip").all_inner_texts() == ["Trip Two", "Trip One, day 1", "Trip One, day 2"]
     two, one = page.locator("#trips .trip").nth(0), page.locator("#trips .trip").nth(1)
     two.click()
@@ -1778,6 +1778,7 @@ def test_random_moment_shows_a_card_first_and_suggest_copies_a_line(browser, mom
 def test_no_moments_no_tab_and_switches_take_the_buttons_away(page, site):
     goto(page, site, "index.html")
     assert page.locator("#nav-moments").is_hidden() and page.locator("#new-here").is_hidden()
+    assert page.locator("#this-year").is_visible(), "the year is offered without chosen moments too"
     page.get_by_role("button", name="Random moment").wait_for()          # from the chapters
     goto(page, site, "moments.html")
     page.locator("#moments-note", has_text="No moments chosen yet.").wait_for()

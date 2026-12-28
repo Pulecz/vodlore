@@ -119,7 +119,7 @@ const TILES_ON_PHONE = 2;    // the others stand at the end there
     const steps = elem("span", "steps");
     steps.append(step(at - 1, "<", say("the day before")), step(at + 1, ">", say("the day after")));
     head.append(elem("h2", "", name), elem("span", "side-meta", [number != null ? text : "", say("{n} h live", { n: t.days[at][1].toFixed(1) }),
-      lines ? kmDrawn(dayKm(lines), current.t.way.cut) : ""].filter(Boolean).join(" - ")));
+      lines && !guessed(t.way, number) ? kmDrawn(dayKm(lines), t.way.cut) : ""].filter(Boolean).join(" - ")));
     if (chart) head.append(steps);
     const links = elem("div", "day-links");
     if (lines) links.append(pageLink(`map.html?${new URLSearchParams({ c: t.slug, d: number })}`, say("{day} on the map", { day: name })));
@@ -136,7 +136,7 @@ const TILES_ON_PHONE = 2;    // the others stand at the end there
         if (on && wide) wide.scrollLeft = b.offsetLeft - wide.offsetLeft - wide.clientWidth / 2;
       } else b.classList.toggle("on", on);
     }
-    if (drawDay) drawDay(lines);
+    if (drawDay) drawDay(lines, guessed(t.way, number));
   }
 
   // Its picture beside what happened in it. A part without chapters says its title instead.
@@ -217,11 +217,14 @@ const TILES_ON_PHONE = 2;    // the others stand at the end there
       label: say("the route of {trip}", { trip: t.title }) });
     // the day that is open is drawn once more, bright, over the others
     const way = svg.querySelector(".way"), today = svg.appendChild(svgElem("path", { class: "today" }));
-    const drawDay = (lines) => {
+    const drawDay = (lines, dashed) => {
       way.classList.toggle("faint", Boolean(lines));
+      today.classList.toggle("guess", dashed);
       today.setAttribute("d", lines ? path(lines, false) : "");
     };
     plot.appendChild(svg);
+    const fan = fanLine(t.way);
+    if (fan) box.append(fan);
     return { box, drawDay };
   }
 

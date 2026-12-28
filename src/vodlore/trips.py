@@ -11,7 +11,7 @@ import math
 from bisect import bisect_right
 from pathlib import Path
 
-from .geo import Spine, nearest, thin
+from .geo import Spine, guess_line, nearest, thin
 
 PIXELS = 800          # the small maps are drawn about this wide, retina included
 MARGIN = 0.35         # land shown around a route, as a share of its longer side
@@ -167,7 +167,11 @@ def build(conn, geo_trips):
                                        if x is not None} for vid, day, part, _ in members}}
         trips[str(cid)] = entry
         geo = geo_trips.get(cid)
-        if not geo or not geo["spines"]:
+        if not geo:
+            continue
+        if geo["fan"]:
+            entry["fan"] = 1 if geo["fan"] is True else geo["fan"]
+        if not geo["spines"] and not geo["guess"]:
             continue
         places = {}
         for mk in geo["markers"]:
@@ -185,6 +189,20 @@ def build(conn, geo_trips):
                 marks[vid], entry["videos"][str(vid)]["by"] = _marks(vid, day, geo, places)
             for vid, pairs in place_day(videos, marks, spine.cum[-1]).items():
                 entry["videos"][str(vid)]["a"] = pairs
+        for day, way in geo["guess"].items():             # a fan's pins: their seconds say where, not the nearest
+            line, corner = guess_line(way)                # spot of the line, which may pass one place twice
+            spine = Spine(line)
+            entry["days"][str(day)] = [[[round(x, 4), round(y, 4), round(at, 2)] for (x, y), at in zip(spine.coords, spine.cum)]]
+            marks = {}
+            for (vid, t, _, _), i in zip(way, corner):
+                marks.setdefault(vid, []).append((t, spine.cum[i]))
+            videos = [(vid, dur) for vid, d, _, dur in members if d == day]
+            for vid, pairs in place_day(videos, marks, spine.cum[-1]).items():
+                entry["videos"][str(vid)] |= {"by": "places" if vid in marks else "time", "a": pairs}
+        if geo["guess"]:
+            entry["guess"] = list(geo["guess"])
+        if not geo["spines"]:                              # nobody knows how far a straight line is on the road
+            continue
         # with hidden nights a day's km are those drawn; the true sum of a few days would say
         # how far the hidden part is, so it is rounded, and told from FEW_DAYS on (D-123)
         entry["km"] = round(geo["km"], -1) if geo["km"] and len(geo["lines"]) >= FEW_DAYS else round(km)

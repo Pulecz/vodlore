@@ -183,6 +183,9 @@ def test_slug_migration_leaves_no_file_under_an_old_name(arch):
     conn.execute("ALTER TABLE videos DROP COLUMN chapters_sha1")
     conn.execute("ALTER TABLE videos DROP COLUMN fixes")
     conn.execute("DROP TABLE hidden_zones")            # and v12's (D-123)
+    conn.execute("DROP TABLE geo_beds")                # and v17's (D-146)
+    conn.execute("ALTER TABLE geo_anchors DROP COLUMN pin")
+    conn.execute("ALTER TABLE collections DROP COLUMN marked_by")
     for what in ("TRIGGER counted_new", "TRIGGER counted_other", "TRIGGER counted_gone",
                  "TABLE counters", "TABLE counts", "TABLE counted", "TABLE year_words"):     # and v15's, v16's (D-143, D-144)
         conn.execute(f"DROP {what}")

@@ -13,7 +13,9 @@ const chosenOf = (y) => y.months.reduce((sum, m) => sum + m.chosen.length, 0);
 
 async function openYear(which) {
   if (!year) byId("page-year").replaceChildren(panel("The year", [], el("p", { className: "muted", role: "status" }, "Reading the year, some seconds ...")));
-  const said = await ask(`year?${new URLSearchParams(which || year?.year ? { y: which || year.year } : {})}`);
+  const [said, state] = await Promise.all([ask(`year?${new URLSearchParams(which || year?.year ? { y: which || year.year } : {})}`), ask("state")]);
+  keep(state);
+  if (desk.job.runs) watch();
   if (said.year !== year?.year) opening = month = null;
   year = said;
   if (!year.years.length) {
@@ -42,12 +44,15 @@ function drawYear() {
   const focus = document.activeElement?.id, n = chosenOf(year);
   const pick = el("select", { id: "year-pick", ariaLabel: "Year", onchange: () => { window.location.hash = `#year/${pick.value}`; } },
     ...year.years.map((y) => el("option", { value: y, selected: y === year.year }, y)));
-  byId("page-year").replaceChildren(
+  byId("page-year").replaceChildren(el("div", { id: "year-pending" }),
     panel(`What the page of ${year.year} tells`, [pick], el("p", { className: "small" },
       n ? `${plural(n, "moment")} chosen. ${n < ENOUGH ? `About ${ENOUGH} make a good show.` : "That is enough for a show."}` : `No moment is chosen yet, so the page has numbers only. About ${ENOUGH} make a good show.`)),
     momentsPanel(), el("div", { className: "columns" }, el("div", { className: "wide" }, wordsPanel()), el("div", { className: "side" }, missingPanel())));
+  drawPending();
   if (focus) byId(focus)?.focus();
 }
+
+const readPending = async () => keep(await ask("state"));
 
 // --- moments ---------------------------------------------------------------------------------
 
@@ -89,6 +94,7 @@ const answerTo = (p) => async (keep, title) => {
   if (keep) tell(`Kept: ${title}.`, false, year.saved);
   else tell(`No to "${title || p.name}".`, false, async () => { took(await ask("pick", { video: p.video, chapter: p.chapter, again: true })); });
   (document.querySelector("#year-proposed .play") || byId(`month-${opening}`)).focus();
+  await readPending();
 };
 
 function took(said) {
@@ -106,6 +112,7 @@ function wordsPanel() {
     year = said;
     drawYear();
     tell(said.note || (on ? `"${word}" is on the page of ${year.year}.` : `"${word}" is off the page.`), Boolean(said.note), said.saved);
+    await readPending();
   };
   const own = el("input", { type: "text", id: "year-word", maxLength: 60, ariaLabel: "Another word", placeholder: "another word", autocomplete: "off" });
   return panel(`Words of ${year.year}`, [], el("p", { className: "muted small" }, "Said often, and far more often than in other years. Press those that belong on the page. The program can not tell a place from a person: leave out the names of people."),

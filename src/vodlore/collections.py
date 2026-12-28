@@ -16,7 +16,7 @@ from .tokenizer import fold
 
 DIR = "data/collections"
 SLUG_RE = re.compile(r"^[a-z0-9-]{1,64}$")
-KNOWN_KEYS = {"title", "kind", "color", "sort", "sync", "playlist", "videos"}
+KNOWN_KEYS = {"title", "kind", "color", "sort", "sync", "playlist", "videos", "marked_by"}
 VIDEO_KEYS = {"youtube_id", "day", "part"}
 YID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
 
@@ -52,12 +52,13 @@ def import_all(conn, root, missing=None):
         # broken (a broken file must NOT delete its collection)
         for slug, data in parsed.items():
             conn.execute(
-                """INSERT INTO collections (slug, title, kind, color, sort)
-                   VALUES (?,?,?,?,?)
+                """INSERT INTO collections (slug, title, kind, color, sort, marked_by)
+                   VALUES (?,?,?,?,?,?)
                    ON CONFLICT(slug) DO UPDATE SET title=excluded.title,
-                     kind=excluded.kind, color=excluded.color, sort=excluded.sort""",
+                     kind=excluded.kind, color=excluded.color, sort=excluded.sort,
+                     marked_by=excluded.marked_by""",
                 (slug, data.get("title") or slug, data.get("kind", "tag"),
-                 data.get("color"), data.get("sort")))
+                 data.get("color"), data.get("sort"), data.get("marked_by") or None))
         keep = list(parsed) + list(broken_slugs)
         gone = conn.execute(
             "SELECT id FROM collections WHERE slug NOT IN (%s)" % ",".join("?" * len(keep))
@@ -67,7 +68,7 @@ def import_all(conn, root, missing=None):
                          "(SELECT video_id FROM video_collections WHERE collection_id=?)",
                          (cid,))
             conn.execute("DELETE FROM video_collections WHERE collection_id=?", (cid,))
-            for table in ("geo_routes", "geo_pois", "geo_anchors"):  # no orphaned geo
+            for table in ("geo_routes", "geo_pois", "geo_anchors", "geo_beds"):  # no orphaned geo
                 conn.execute(f"DELETE FROM {table} WHERE collection_id=?", (cid,))
             conn.execute("DELETE FROM collections WHERE id=?", (cid,))
 
@@ -146,6 +147,8 @@ def parse_text(text):
                           + (f" - did you mean '{hint[0]}'?" if hint else ""))
     if raw.get("kind", "tag") not in ("trip", "tag"):
         raise _Broken(f"kind must be 'trip' or 'tag', got {raw.get('kind')!r}")
+    if not isinstance(raw.get("marked_by", ""), str):
+        raise _Broken("marked_by is the name of who made the map, in quotes")
     for i, entry in enumerate(raw.get("videos", [])):
         if not isinstance(entry, dict):
             raise _Broken(f"videos[{i}] is not a [[videos]] table")

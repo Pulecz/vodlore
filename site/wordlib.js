@@ -306,6 +306,16 @@ function yearsDesc(videos) {
   return [...ys].sort().reverse().concat(undated ? ["undated"] : []);
 }
 
+// The year that the first page offers, of all the dates: {year, days live}. It is the year of the
+// newest stream, and through its January the one before, when people look back. null without a date.
+function yearToTell(dates) {
+  const days = [...new Set(dates.filter(Boolean))].sort(), newest = days[days.length - 1];
+  if (!newest) return null;
+  const last = String(Number(newest.slice(0, 4)) - 1);
+  const year = newest.slice(5, 7) === "01" && days.some((d) => d.startsWith(last)) ? last : newest.slice(0, 4);
+  return { year, days: days.filter((d) => d.startsWith(year)).length };
+}
+
 // "2024-03-05" -> 9: seven-day weeks counted from January 1st, so every year has the
 // same 53 columns (the last one holds one or two days).
 function weekOf(date) {
@@ -515,5 +525,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, countryRows, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine };
+  module.exports = { fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, countryRows, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine };
 }

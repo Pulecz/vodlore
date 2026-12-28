@@ -55,8 +55,8 @@ class Counting:
                     row["n"] = sum(yes for (cid, *_), yes in counts.items() if cid == c["id"])
                     row["open"] = len(self._places(conn, c, counts))
                 out.append(row)
-        self.reader.start(todo)
-        return {"counters": out, "trips": trips, "challenges": self._challenges(names), "reading": self.reader.state()}
+        runs = self.reader.start(todo)
+        return {"counters": out, "trips": trips, "challenges": self._challenges(names), "reading": self.reader.state(runs)}
 
     def _challenges(self, names):
         _, text = self._read(recap)
@@ -288,15 +288,19 @@ class Reader:
     def __init__(self, desk):
         self.desk, self.thread, self.said, self.ends, self.failed = desk, None, None, threading.Event(), None
 
-    def state(self):
-        runs = self.thread is not None and self.thread.is_alive()
+    def state(self, runs):
         return {"runs": runs, "done": self.said[0] if runs and self.said else 0, "of": self.said[1] if runs and self.said else 0, "failed": self.failed}
 
     def start(self, todo):
-        if todo and not self.ends.is_set() and not (self.thread and self.thread.is_alive()):
+        """Read `todo` when nothing is read now -> whether the page has to ask again. That is asked
+        once: a reader that ends after this answer had not all of it when the numbers were taken."""
+        runs = self.thread is not None and self.thread.is_alive()
+        if todo and not self.ends.is_set() and not runs:
             self.said, self.failed = None, None
             self.thread = threading.Thread(target=self._run, args=(todo,), daemon=True)
             self.thread.start()
+            return True
+        return runs
 
     def _run(self, todo):
         try:

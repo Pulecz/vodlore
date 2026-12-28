@@ -201,6 +201,28 @@ def test_a_place_is_moved_with_its_moments_hidden_and_shown_again(desk, arch):
     assert files(arch) == before
 
 
+def test_whether_somebody_slept_at_a_place_is_said_and_taken_back(desk, arch):
+    """A camp on a route is far from both its ends, so it shows until a person says more."""
+    before = files(arch)
+    camp = place(desk.trip("trip1"), "Camp")
+    assert (camp["bed"], camp["told"], camp["seen"]) == (None, False, True)
+    t = desk.place({"trip": "trip1", "do": "slept", "ref": camp["ref"]})
+    camp = place(t, "Camp")
+    assert (camp["bed"], camp["told"], camp["seen"]) == (True, True, False) and "bed = true" in (arch / "data/geo/trip1/by-hand.toml").read_text()
+    t = desk.place({"trip": "trip1", "do": "save", "ref": camp["ref"], "name": "Camp by the lake", "lat": 48.02, "lng": 16.16})
+    assert place(t, "Camp by the lake")["bed"] is True, "moved, and still a bed"
+    t = desk.place({"trip": "trip1", "do": "awake", "ref": camp["ref"]})
+    assert place(t, "Camp by the lake")["bed"] is False
+    t = desk.place({"trip": "trip1", "do": "add", "ref": None, "name": "Ferry", "lat": 48.3, "lng": 16.1})
+    assert place(t, "Ferry")["seen"] and not place(desk.place({"trip": "trip1", "do": "slept", "ref": place(t, "Ferry")["ref"]}), "Ferry")["seen"]
+    with pytest.raises(Refused):
+        desk.place({"trip": "trip1", "do": "slept", "ref": None})
+    said = [d["what"] for d in desk.state()["done"]]
+    assert any(w.startswith("Nobody slept at Camp by the lake") for w in said) and any(w.startswith("Somebody slept at Ferry") for w in said)
+    desk.undo({"ids": [d["id"] for d in desk.state()["done"]]})
+    assert files(arch) == before
+
+
 def test_changes_are_taken_back_one_by_one_in_any_order(desk, arch):
     t = desk.place({"trip": "trip1", "do": "add", "ref": None, "name": "Ferry", "lat": 48.0, "lng": 16.1})
     first = t["saved"]

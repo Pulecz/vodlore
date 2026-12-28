@@ -41,6 +41,8 @@ BEDS = re.compile(r"\b(hotels?|motels?|hostels?|air ?bnbs?|guest ?houses?|homest
 # ... and with one of these when it lies near a night: "Camp Nou" is a stadium.
 MAYBE = re.compile(r"\b(inn|lodges?|resorts?|apartments?|camps?|camping|home|house|room|bed|sleep|"
                    r"sleeping|night|day\W*\d+)\b")
+# On a fan's map a weak word is enough anywhere, but these are no beds.
+NIGHT_OUT = re.compile(r"\bnight[ -]?(?:markets?|bazaars?|clubs?|views?|life)\b")
 BARE_DAY = re.compile(r"^\W*day\W*\d+\W*(?:starts?|begins?|ends?|start|end)?\W*$")
 
 
@@ -87,8 +89,10 @@ def refresh(conn, root, rng=_random):
     private = read_private(root)
     have = conn.execute("SELECT id, kind, spot_lng, spot_lat, km, reach FROM hidden_zones ORDER BY id").fetchall()
     used, new = set(), []
-    for (ends,) in conn.execute("SELECT ends FROM geo_routes ORDER BY collection_id, day").fetchall():
-        for spot in json.loads(ends):
+    spots = [json.loads(ends) for (ends,) in conn.execute("SELECT ends FROM geo_routes ORDER BY collection_id, day")]
+    spots.append(conn.execute("SELECT lng, lat FROM geo_beds WHERE bed=1 ORDER BY collection_id, lng, lat").fetchall())
+    for pair in spots:
+        for spot in pair:
             near = [(gap_km(spot, (x, y)), i) for i, kind, x, y, _, _ in have if kind == "night"]
             if near and min(near)[0] <= SAME_KM:
                 used.add(min(near)[1])
@@ -243,6 +247,27 @@ def is_bed(name, near=False):
     lies in a zone, where a weaker word is enough."""
     name = fold(name or "")
     return bool(BARE_DAY.match(name) or BEDS.search(name) or near and MAYBE.search(name))
+
+
+def beds(places, long, told):
+    """{(name, lat, lng): True where somebody slept, False where a person said no} out of a fan's
+    map (D-146). It has no route whose ends say so. A name says it, a weak word too, and so do
+    two streams that begin or end at one spot: the one who streams goes to bed and gets up there.
+
+    places = [(name, lat, lng, stream or None, second)], long = {stream: its seconds}, told =
+    {(name, lat, lng): what a person said}."""
+    def near(a, b):
+        return same((a[2], a[1]), (b[2], b[1]))
+
+    def alike(p, others):                            # the same name at the same spot, pinned again
+        return any(fold(p[0]) == fold(o[0]) and near(p, o) for o in others)
+    no, yes = ([k for k, v in told.items() if v is said] for said in (False, True))
+    places = [p for p in places if not alike(p, no)]
+    ends = [p for p in places if p[3] is not None and not EDGE_S < p[4] < long.get(p[3], 0) - EDGE_S
+            and not any(near(p, o) for o in no)]
+    shared = {p for p in ends if len({q[3] for q in ends if near(p, q)}) > 1}
+    found = yes + [p[:3] for p in places if is_bed(NIGHT_OUT.sub(" ", fold(p[0])), near=True) or p in shared]
+    return dict.fromkeys(found + [p[:3] for p in places if alike(p, found)], True) | told
 
 
 # --- how long a stay was -------------------------------------------------------------------

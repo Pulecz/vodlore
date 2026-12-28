@@ -129,7 +129,10 @@ def cmd_collection_seed(args):
 def cmd_geo_import(args):
     root = archive.find_root(args.chdir)
     with archive.Lock(root):
-        geo.import_files(root, args.slug, args.files)
+        conn = db.connect(root / "archive.db") if args.new is not None else None
+        geo.import_files(root, args.slug, args.files, new=args.new, conn=conn)
+        if conn:
+            conn.close()
 
 
 def cmd_tiles(args):
@@ -466,10 +469,11 @@ def main(argv=None):
     ge = sub.add_parser("geo", help="a trip's routes, places and moments "
                         "(files in data/geo/<slug>/, re-read by index/update/export)")
     gesub = ge.add_subparsers(dest="geocmd", required=True)
-    gi = gesub.add_parser("import", help="check GPX / KML / GeoJSON / CSV files and copy "
-                          "them into data/geo/<slug>/; nothing is copied if one fails")
+    gi = gesub.add_parser("import", help="check GPX / KML / GeoJSON / CSV files, or load a "
+                          "Google map by its link, and copy them into data/geo/<slug>/; nothing is copied if one fails")
     gi.add_argument("slug", help="the trip collection's slug (data/collections/<slug>.toml)")
-    gi.add_argument("files", nargs="+", help="route, place, anchors or track files")
+    gi.add_argument("files", nargs="+", help="route, place, anchors or track files, or the link of a Google map")
+    gi.add_argument("--new", metavar="TITLE", help="make the trip from the streams that the map's pins name")
     gi.set_defaults(func=cmd_geo_import)
 
     tl = sub.add_parser("tiles", help="cut map tiles into data/tiles/ with the pmtiles "

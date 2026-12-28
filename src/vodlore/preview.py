@@ -6,6 +6,7 @@ address, which only the operator knows: `preview` under `[site]` is that picture
 """
 
 import html
+import re
 
 from . import feed
 
@@ -20,6 +21,9 @@ ABOUT = {
 }
 TITLE = "<title>{}</title>"
 ICON = '<link rel="icon" href="data:,">'
+OUTSIDE_RE = re.compile(r"https://[^\s\"'<>\\/?#]+(?:[/?#][^\s\"'<>\\]*)?")
+INSIDE_RE = re.compile(r"[^\s\"'<>\\/:?#][^\s\"'<>\\:]*")
+NEW_TAB = ' target="_blank" rel="noopener noreferrer"'
 ACCENT = "#4ea1ff"                  # the shell's own, app.css
 
 
@@ -30,6 +34,34 @@ def picture(site):
         raise SystemExit(f"vodlore.toml: site.preview = {address!r}: the whole address of a picture, "
                          'like "https://example.org/extra/preview.jpg"')
     return address
+
+
+def links(site):
+    """[(title, address)] of `[[site.links]]`, the operator's own links in the menu (D-147).
+    SystemExit on one that leads nowhere sure: it stands on every page of the site."""
+    found = site.get("links", [])
+    if not isinstance(found, list) or not all(isinstance(e, dict) for e in found):
+        raise SystemExit("vodlore.toml: a link in the menu is a block of its own that begins with [[site.links]], in two brackets")
+    for n, e in enumerate(found, 1):
+        where, title, href = f"vodlore.toml: site.links, number {n}", e.get("title"), e.get("href")
+        if strange := set(e) - {"title", "href"}:
+            raise SystemExit(f"{where}: it has {sorted(strange)[0]!r}; a link has title and href, nothing else")
+        if not isinstance(title, str) or not title.strip() or not title.isprintable():
+            raise SystemExit(f"{where}: title is the text of the link, one line in quotes")
+        if not isinstance(href, str) or not (OUTSIDE_RE.fullmatch(href) or INSIDE_RE.fullmatch(href)
+                                             and not any(part.startswith(".") for part in href.split("/"))):
+            raise SystemExit(f"{where}: href = {href!r}: a path inside the site, like 'extra/guide/index.html', or an address that begins with https://")
+    return [(e["title"].strip(), e["href"]) for e in found]
+
+
+def menu(page, text, own):
+    """The page with the operator's links behind its last tab."""
+    if not own:
+        return text
+    if text.count("</nav>") != 1:
+        raise RuntimeError(f"{page}: it has no menu, or two")
+    tags = "".join(f' <a href="{html.escape(href)}"{NEW_TAB if href.startswith("https://") else ""}>{html.escape(title)}</a>' for title, href in own)
+    return text.replace("</nav>", f"{tags}</nav>")
 
 
 def head(page, text, site, n, since):

@@ -7,7 +7,8 @@ import pytest
 
 from tests.helpers import A, B, C, write_srt
 from tests.test_admin import arch, desk, files, pages  # noqa: F401  (fixtures)
-from vodlore import db, indexer, moments, proposals, recap, twitch, yearly
+from tests.test_fanmap import kml, pin, put
+from vodlore import db, geo, indexer, moments, proposals, recap, twitch, yearly
 from vodlore.door import Refused
 
 CHAPTERS = {A: [(300, "Eating a big scorpion"), (900, "The scorpion swing"), (2000, "A swing over a river")], B: [(200, "The big swing over a river")],
@@ -102,6 +103,62 @@ def test_no_brings_the_next_best_of_that_stream_and_is_taken_back(full):
     assert second["name"] != first["name"] and said["saved"] is None and said["proposed"]["of"] == 2
     said = full.years.pick({"video": A, "chapter": first["chapter"], "again": True})
     assert next(p for p in said["proposed"]["list"] if p["video"] == A) == first
+
+
+# --- the pins of a fan (D-146) -------------------------------------------------------------------
+
+@pytest.fixture
+def pinned(full, arch):  # noqa: F811
+    """C has a mill, a castle and an inn on a fan's map, and no chapters."""
+    (arch / "data/geo/trip1/route.gpx").rename(arch / "route.gpx")
+    put(arch, kml([pin("Old mill", 48.1, 16.1, C, "35:00"), pin("Castle", 48.4, 16.4, C, "40:00"), pin("Lake Inn", 48.8, 16.8, C, "20:00")]))
+    change(arch, ["DELETE FROM chapters WHERE video_id=(SELECT id FROM videos WHERE youtube_id=?)", C])
+    assert full.reread() is None
+    return full
+
+
+def test_every_pin_of_a_month_is_proposed_and_no_bed(pinned):
+    june = pinned.years.month({"m": "2023-06"})
+    (first,) = june["list"]
+    assert june["found"] == 2 and first == {"video": C, "title": first["title"], "date": "2023-06-01", "t": first["chapter"], "chapter": first["chapter"], "name": first["name"], "pin": True}
+    seen = [(first["name"], first["t"])]
+    left = pinned.years.pick({"video": C, "chapter": first["chapter"]})["proposed"]
+    seen += [(p["name"], p["t"]) for p in left["list"]]
+    assert sorted(seen) == [("Castle", 2400), ("Old mill", 2100)]
+    assert pinned.years.pick({"video": C, "chapter": seen[1][1]})["proposed"]["list"] == []
+    kept = pinned.years.pick({"video": C, "chapter": seen[1][1], "t": seen[1][1], "title": "Up there", "keep": True})
+    assert kept["months"][5]["chosen"][0]["t"] == seen[1][1]
+    assert [p for p in pinned.proposed()["list"] if p.get("pin")] == [], "the first page has chapters and clips"
+
+
+def test_a_bed_that_was_none_is_proposed_at_once(pinned):
+    assert pinned.years.month({"m": "2023-06"})["found"] == 2
+    inn = next(p for p in pinned.trip("trip1")["places"] if p["name"] == "Lake Inn")
+    assert inn["bed"] and not inn["told"] and not inn["seen"]
+    pinned.place({"trip": "trip1", "do": "awake", "ref": inn["ref"]})
+    assert pinned.years.month({"m": "2023-06"})["found"] == 3
+
+
+def test_a_no_to_a_pin_is_heard_and_a_bed_reads_the_month_again(pinned, arch):  # noqa: F811
+    conn = db.connect(arch / "archive.db")
+    pins = geo.pins(conn)
+    assert sorted(n for *_, n in pins) == ["Castle", "Old mill"]
+    found = proposals.find(conn, {proposals.key(C, 2400)}, month="2023-06", pins=pins)
+    assert [p["name"] for p in found] == ["Old mill"]
+    was = proposals.stamp(conn)
+    conn.execute("UPDATE geo_beds SET bed=0")
+    assert proposals.stamp(conn) != was
+    conn.close()
+
+
+def test_a_pin_in_a_minute_that_stays_out_is_not_proposed(pinned, arch):  # noqa: F811
+    write_srt(arch / f"data/subs/{C}.ko.srt", [(3, "old bear"), (2110, "please don't clip this"), (2390, "bear")])
+    change(arch, ["UPDATE videos SET index_dirty=1 WHERE youtube_id=?", C])
+    pages(arch, "index")
+    change(arch, ["UPDATE videos SET held=NULL"])
+    assert names(pinned.years.month({"m": "2023-06"})) == ["Castle"]
+    change(arch, ["UPDATE videos SET cuts='[[2300, 2500]]' WHERE youtube_id=?", C])
+    assert names(pinned.years.month({"m": "2023-06"})) == []
 
 
 # --- words ----------------------------------------------------------------------------------------

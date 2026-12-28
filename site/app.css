@@ -110,7 +110,7 @@ html.waiting body { visibility: hidden; }        /* until the page speaks its la
   header > * { order: 2; }
   header > h1, #random-moment, #language, #theme-toggle { order: 0; }
   #language { padding: 4px 8px; }
-  header > nav { order: 1; flex-basis: 100%; gap: 2px; }       /* six tabs in 358 px */
+  header > nav { order: 1; flex-basis: 100%; flex-wrap: wrap; gap: 2px; }       /* six tabs in 358 px; links of the operator below them */
   header nav a { padding: 4px 7px; }
 }
 #search-form { flex: 1 1 320px; max-width: 560px; display: flex; }
@@ -270,6 +270,13 @@ html.showing { overflow: hidden; }
 .scene .world-now { color: var(--fg); font-size: 1.4em; }
 .scene ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1.6vmin; font-size: 1.2em; }
 .scene li span { display: inline-block; margin: 0 .4em; color: var(--muted); font-size: .75em; }
+.scene.side > div:has(.chosen) { gap: 1.4vmin; }
+.scene .chosen { gap: 1vmin; margin-top: 1vmin; font-size: .9em; line-height: 1.25; text-align: left; }
+.scene .chosen li { display: flex; align-items: baseline; gap: 1.6vmin; }
+.scene .chosen span { margin: 0; }
+.scene .chosen .what { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg); font-size: 1em; overflow-wrap: anywhere; }
+.scene .chosen .when { flex: none; }
+.scene .chosen .play { flex: none; align-self: center; padding: .9vmin 1.6vmin; }
 .scene .pills { justify-content: center; gap: 1.4vmin; }
 .scene .pill { padding: .8vmin 2.6vmin; border: 1px solid var(--line); border-radius: 5vmin; background: var(--field); color: var(--fg); font-size: 1.1em; }
 .scene .play { padding: 1.4vmin 3.2vmin; font-size: 1em; }
@@ -286,6 +293,11 @@ html.showing { overflow: hidden; }
   .scene.side > div { flex: none; align-items: center; }
   .scene.side > .wall { flex: none; width: 100%; }
   .scene b { font-size: clamp(72px, 30vmin, 480px); }
+}
+@media (max-height: 480px) {                     /* a phone on its side */
+  .scene { gap: 6px; padding: 8px 20px 0; font-size: 14px; }
+  .scene.side > div, .scene.side > div:has(.chosen) { gap: 4px; }
+  .scene .chosen .what { -webkit-line-clamp: 1; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .scene { animation: scene .35s ease-out; }
@@ -621,7 +633,10 @@ a.pill span { color: var(--muted); }
   .list-tools select { min-height: 40px; margin-right: auto; }
 }
 input.suggest { flex: 1 1 100%; min-width: 0; padding: 4px 8px; }
-#new-here { margin: 0; padding: 8px 14px; }
+#begin { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; padding: 8px 14px; }
+#begin p { margin: 0; }
+#this-year a { font-weight: 600; margin-right: 6px; }
+#this-year span { color: var(--muted); }
 #this-day { display: flex; gap: 4px 16px; align-items: baseline; padding: 8px 14px; }
 #this-day h2 { flex: none; margin: 0; font-size: 14px; }
 #this-day ul { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; padding: 0; list-style: none; }
@@ -716,6 +731,8 @@ aside h2 { margin: 0; font-size: 16px; }
 .minimap .land { fill: var(--panel); stroke: var(--line); stroke-width: 1; }
 .minimap .way { fill: none; stroke: var(--trip); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
 .minimap .faint { stroke-opacity: .55; }
+.minimap .guess { stroke-width: 2; stroke-dasharray: 5 4; stroke-linecap: butt; }
+.minimap .today.guess { stroke-width: 4; stroke-dasharray: 7 4; }
 .minimap .pick { cursor: pointer; }
 .minimap .hit { stroke: transparent; stroke-width: 16; }
 .minimap .dot { fill: var(--mark-fg); stroke: var(--sea); stroke-width: 1; cursor: pointer; }
@@ -760,6 +777,7 @@ button.badge[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
 #legend span { display: flex; align-items: center; gap: 6px; }
 #legend b { display: block; overflow: hidden; font-size: 0; }
 .key-route { width: 18px; height: 3px; background: var(--trip); }
+.key-guess { width: 18px; border-top: 3px dashed var(--trip); }
 .key-moment, .key-place { width: 10px; height: 10px; border-radius: 5px; background: var(--accent); }
 .key-place { background: none; border: 2px solid var(--muted); }
 #country-legend {

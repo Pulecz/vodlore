@@ -8,7 +8,7 @@ edits.py like every page of the desk.
 import math
 from collections import Counter
 
-from . import edits, moments, places, proposals, recap, takeout
+from . import edits, geo, moments, nights, places, proposals, recap, takeout
 from .diary import Broken
 from .door import Refused
 from .export import stopwords
@@ -112,7 +112,7 @@ class Years:
         with self.desk.db() as conn:
             self._fresh(conn)
             if month not in self.months[1]:
-                self.months[1][month] = proposals.find(conn, set(), month=month, most=EACH * 100, each=EACH)
+                self.months[1][month] = proposals.find(conn, set(), month=month, most=EACH * 100, each=EACH, pins=geo.pins(conn, nights.on(self.desk.cfg())))
         have, out = {b["video"] for b in self._chosen()}, {}
         for p in proposals.open_ones(self.months[1][month], set(self.desk.edits.left()), ()):
             if p["video"] not in have:                       # one of a stream at a time; after a no comes its next one

@@ -2,6 +2,7 @@
 
 import datetime
 import json
+from pathlib import Path
 
 import pytest
 
@@ -178,13 +179,13 @@ def test_the_show_from_the_first_card_to_the_last_by_key(page, year_site):  # no
             break
         page.keyboard.press(key)
         seen.append(card(page)[0])
-    assert seen == ["The Slow Road", "Live for", "5 days live", "3 countries, 2 for the first time", "2025", "March", "March", "2025", "2025",
-                    "December", "The longest stream", "Words said", "The words of this year", "Trips", "Challenges", "Cats petted", "The Slow Road"]
-    assert "That was 2025 so far." in page.inner_text(".scene") and card(page)[1] == "17 of 17"
+    assert seen == ["The Slow Road", "Live for", "5 days live", "3 countries, 2 for the first time", "2025", "2025", "2025",
+                    "The longest stream", "Words said", "The words of this year", "Trips", "Challenges", "Cats petted", "The Slow Road"]
+    assert "That was 2025 so far." in page.inner_text(".scene") and card(page)[1] == "14 of 14"
     page.keyboard.press("ArrowRight")
-    assert card(page)[1] == "17 of 17", "the last card stays"
+    assert card(page)[1] == "14 of 14", "the last card stays"
     page.keyboard.press("Home")
-    assert card(page)[1] == "1 of 17"
+    assert card(page)[1] == "1 of 14"
     for _ in range(3):
         page.keyboard.press("ArrowDown")
     page.wait_for_function("document.querySelector('#show .world path')")
@@ -197,15 +198,16 @@ def test_the_show_from_the_first_card_to_the_last_by_key(page, year_site):  # no
     assert_clean(page)
 
 
-def test_a_moment_plays_on_its_card_and_esc_closes_the_player_first(page, year_site):  # noqa: F811
+def test_a_moment_plays_on_the_card_of_its_month_and_esc_closes_the_player_first(page, year_site):  # noqa: F811
     page.route("https://www.youtube-nocookie.com/**", lambda r: r.fulfill(body="<p>player</p>", content_type="text/html"))
     opened(page, year_site, "year.html?y=2025&show=1")
     assert page.evaluate("document.fullscreenElement") is None, "for a streaming program: no press, no full screen"
-    for _ in range(5):
+    for _ in range(4):
         page.keyboard.press("ArrowRight")
-    assert page.locator(".scene h2").inner_text() == "First wave"
+    assert page.locator(".scene h2").inner_text() == "March" and page.locator(".scene .wall .pic").count() == 1
+    assert page.locator(".scene .chosen li").all_inner_texts() == ["First wave\n4 Mar", "Last wave\n6 Mar"]
     assert not [u for u in page.log["requests"] if "youtube" in u], "nothing is asked of YouTube before the press"
-    page.locator("#show").get_by_role("button", name="Play here").click()
+    page.locator("#show").get_by_role("button", name="Play here: First wave").click()
     big = page.locator(".player.big")
     big.wait_for()
     assert "/embed/march000001?autoplay=1&start=99" in big.locator("iframe").get_attribute("src")
@@ -214,13 +216,34 @@ def test_a_moment_plays_on_its_card_and_esc_closes_the_player_first(page, year_s
     assert at, "the player lies over the show"
     page.keyboard.press("Escape")
     big.wait_for(state="detached")
-    assert page.locator(".scene h2").inner_text() == "First wave"
-    page.locator("#show").get_by_role("button", name="Play here").click()
+    assert page.locator(".scene h2").inner_text() == "March"
+    page.locator("#show").get_by_role("button", name="Play here: Last wave").click()
     big.wait_for()
     page.locator("#show").get_by_role("button", name="the next card").click()
-    assert page.locator(".player").count() == 0 and page.locator(".scene h2").inner_text() == "Last wave", "it does not play on behind the next card"
+    assert page.locator(".player").count() == 0 and page.locator(".scene h2").inner_text() == "May", "it does not play on behind the next card"
     page.keyboard.press("Escape")
     page.locator("#show").wait_for(state="detached")
+
+
+@pytest.mark.parametrize("width, height", [(1920, 1080), (1280, 720), (390, 844), (844, 390)])
+def test_a_month_of_many_moments_fits_its_card(page, year_site, width, height):  # noqa: F811
+    """Eight moments with long names: six and "2 more", and nothing is cut off at the edge."""
+    videos = json.loads((year_site["root"] / "site/data/videos.json").read_text())
+    march = [int(v) for v, d in videos.items() if d["yt"].startswith("march")]
+    many = [{"v": march[n % 3], "t": 60 * n, "title": f"{n} The ferry that did not come back for us and the long night at the pier"} for n in range(8)]
+    page.route("**/data/moments.json", lambda r: r.fulfill(json=many))
+    page.set_viewport_size({"width": width, "height": height})
+    opened(page, year_site, "year.html?y=2025&show=1")
+    for _ in range(4):
+        page.keyboard.press("ArrowRight")
+    page.wait_for_function("document.querySelectorAll('.scene .chosen li').length === 6 && !document.querySelector('.scene').getAnimations().length")
+    assert "and 2 more" in page.inner_text(".scene")
+    out = page.evaluate("""() => {
+      const card = document.getElementById('show-card').getBoundingClientRect();
+      return [...document.querySelectorAll('.scene p, .scene h2, .scene li, .scene .pic')].filter((e) => {
+        const b = e.getBoundingClientRect();
+        return b.top < card.top || b.bottom > card.bottom + 1 || b.left < 0 || b.right > innerWidth; }).map((e) => e.className || e.textContent); }""")
+    assert out == []
 
 
 def test_the_mouse_and_the_bar_that_hides(page, year_site):  # noqa: F811
@@ -228,12 +251,12 @@ def test_the_mouse_and_the_bar_that_hides(page, year_site):  # noqa: F811
     size = page.viewport_size
     page.mouse.click(size["width"] * .7, 300)
     page.mouse.click(size["width"] * .7, 300)
-    page.wait_for_function("document.querySelector('#show-bar > span').textContent === '3 of 17'")
+    page.wait_for_function("document.querySelector('#show-bar > span').textContent === '3 of 14'")
     day = page.locator("#show .day-grid [data-level]").first.bounding_box()
     page.mouse.click(day["x"] + 3, day["y"] + 3)                     # a square of the show opens nothing
-    page.wait_for_function("document.querySelector('#show-bar > span').textContent === '2 of 17'")
+    page.wait_for_function("document.querySelector('#show-bar > span').textContent === '2 of 14'")
     page.mouse.click(size["width"] * .1, 300)
-    page.wait_for_function("document.querySelector('#show-bar > span').textContent === '1 of 17'")
+    page.wait_for_function("document.querySelector('#show-bar > span').textContent === '1 of 14'")
     page.locator("#show.quiet").wait_for()                           # no hand on the mouse: only the card is left
     page.wait_for_function("getComputedStyle(document.getElementById('show-bar')).opacity === '0'")
     page.mouse.move(400, 400)
@@ -273,12 +296,41 @@ def test_fingers_swipe_and_tap(browser, year_site):  # noqa: F811
     ctx.close()
 
 
+def test_the_first_page_offers_the_year(page, browser, year_site):  # noqa: F811
+    """One press from the first page, whatever the filters say, with the number of the page itself."""
+    page.clock.set_fixed_time("2025-12-28T12:00:00Z")
+    goto(page, year_site, "index.html")
+    line = page.locator("#this-year")
+    line.wait_for()
+    assert line.inner_text() == "2025 on one page 5 days live so far"
+    line.get_by_role("link").click()
+    page.wait_for_url("**/year.html?y=2025")
+    page.locator("#show-it").wait_for()
+    assert tiles(page)["Days live"][0] == "5"
+    page.clock.set_fixed_time("2026-02-01T12:00:00Z")
+    goto(page, year_site, "index.html")
+    line.wait_for()
+    assert line.inner_text() == "2025 on one page 5 days live"
+    assert_clean(page)
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, locale="ko-KR")
+    pg = ctx.new_page()
+    pg.clock.set_fixed_time("2025-12-28T12:00:00Z")
+    pg.goto(year_site["url"] + "/index.html")
+    pg.locator("#videos > li").first.wait_for()
+    ko = json.loads(Path("site/lang/ko.json").read_text())
+    told = pg.inner_text("#this-year")
+    assert "2025" in told and ko["{n} days live so far"].replace("{n}", "5") in told
+    box = pg.locator("#videos > li").first.bounding_box()
+    assert box["y"] + box["height"] < 844 and pg.evaluate("document.documentElement.scrollWidth") <= 390
+    ctx.close()
+
+
 def test_it_is_reached_from_the_first_page_and_from_stats(page, year_site):  # noqa: F811
     goto(page, year_site, "index.html")
     page.locator("#videos > li").first.wait_for()
     assert page.locator("#to-year").is_hidden()
     page.locator("#f-year").select_option("2025")
-    page.get_by_role("link", name="2025 on one page").click()
+    page.locator("#to-year", has_text="2025 on one page").click()
     page.wait_for_url("**/year.html?y=2025")
     page.get_by_role("link", name="Stats").click()
     page.get_by_role("link", name="2025 on one page").wait_for()
@@ -295,6 +347,7 @@ def test_a_full_year_asks_for_at_most_sixty_pictures(page, tmp_path):  # noqa: F
                      [(f"day{n:08d}", f"Day {n}", 3600 + 60 * n, d.isoformat()) for n, d in enumerate(days)])
     give_pictures(root, *(f"day{n:08d}" for n in range(365)))
     conn.commit()
+    moments.add(conn, root, [("https://youtu.be/day00000078?t=60", "The bridge")])         # 20 March; the nine longest are later
     indexer.index(conn, cfg, root)
     export.export(conn, cfg, root)
     assert len(json.loads((root / "site/data/videos.json").read_text())) == 368
@@ -309,3 +362,8 @@ def test_a_full_year_asks_for_at_most_sixty_pictures(page, tmp_path):  # noqa: F
         page.locator("#show-it").click()
         page.wait_for_load_state("networkidle")
         assert page.locator("#show .behind .pic").count() == 49 and len(asked()) <= 49
+        while page.locator("#show h2").all_inner_texts() != ["March"]:
+            page.keyboard.press("ArrowRight")
+        seen = page.locator("#show .wall img").evaluate_all("(all) => all.map((i) => Number(i.src.match(/([0-9]+)[.]jpg/)[1]))")
+        (bridge,) = conn.execute("SELECT id FROM videos WHERE youtube_id='day00000078'").fetchone()
+        assert len(seen) == 9 and seen[0] == bridge and seen == sorted(seen), "nine pictures, the one of the moment among them, by day"

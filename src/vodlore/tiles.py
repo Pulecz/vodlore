@@ -126,7 +126,7 @@ def _inside(lon, lat, box):
 
 def trip_inputs(trip):
     """(route lines, marker points) of one trip from geo.build()."""
-    lines = [line for feat in trip["routes"]["features"]
+    lines = [line for feat in trip["routes"]["features"] if not feat["properties"].get("guess")  # 1,000 km of air
              for line in feat["geometry"]["coordinates"]]
     points = [(m["lng"], m["lat"]) for m in trip["markers"]]
     return lines, points

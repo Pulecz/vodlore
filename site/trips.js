@@ -29,6 +29,17 @@ function tripButton(trip, on, onClick) {
   return b;
 }
 
+// Whether a day's line only joins the places that somebody marked: it is dashed, and no way that
+// anybody went, so it has no kilometres.
+const guessed = (trip, day) => Boolean(trip.guess && trip.guess.includes(Number(day)));
+
+// Who marked the places of a trip, and what its dashed line is; null for a trip of the operator.
+function fanLine(trip) {
+  if (!trip || !trip.fan) return null;
+  const by = trip.fan === 1 ? say("Places marked by a fan.") : say("Places marked by {name}.", { name: trip.fan });
+  return elem("p", "hint fan", trip.guess ? `${by} ${say("The dashed line joins them; nobody recorded the way between.")}` : by);
+}
+
 function svgElem(tag, attrs = {}) {
   const e = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -48,7 +59,9 @@ function miniMap({ width, height, bbox, land, trips, chosen, label, onTrip }) {
   for (const trip of trips) {
     const g = svgElem("g", { class: chosen && chosen !== trip ? "way faint" : "way" });
     g.dataset.trip = trip.slug;
-    g.appendChild(svgElem("path", { d: path(Object.values(trip.days).flat(), false) }));
+    const drawn = (dashed) => path(Object.entries(trip.days).filter(([d]) => guessed(trip, d) === dashed).flatMap(([, l]) => l), false);
+    g.appendChild(svgElem("path", { d: drawn(false) }));
+    if (trip.guess) g.appendChild(svgElem("path", { d: drawn(true), class: "guess" }));
     const [x0, y1] = project([trip.bbox[0], trip.bbox[1]]);
     const [x1, y0] = project([trip.bbox[2], trip.bbox[3]]);
     if (Math.max(x1 - x0, y1 - y0) < 14) {
@@ -56,7 +69,7 @@ function miniMap({ width, height, bbox, land, trips, chosen, label, onTrip }) {
     }
     if (onTrip) {                       // the line is 3 px wide, too thin to hit
       g.classList.add("pick");
-      g.appendChild(svgElem("path", { d: g.firstChild.getAttribute("d"), class: "hit" }));
+      g.appendChild(svgElem("path", { d: path(Object.values(trip.days).flat(), false), class: "hit" }));
       g.appendChild(svgElem("title")).textContent = trip.title;
       g.addEventListener("click", () => onTrip(trip));
     }

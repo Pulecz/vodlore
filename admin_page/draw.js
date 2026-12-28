@@ -320,7 +320,11 @@ function drawPlaces() {
       button("Open", () => { startPlace(i); map?.easeTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 11) }); }, { ariaLabel: `Open ${p.name}` }))),
     have.length > 12 ? el("li", { className: "muted small" }, `and ${have.length - 12} more`) : "", want && !have.length ? el("li", { className: "muted small" }, "no place has that in its name") : "");
   };
+  const beds = trip.places.map((p, i) => [p, i]).filter(([p]) => p.bed);
   box.replaceChildren(el("label", { className: "field" }, el("span", { className: "muted small" }, plural(trip.places.length, "place")), input), rows,
+    ...(beds.length ? [el("h3", {}, "Somebody slept here"), el("p", { className: "muted small" }, trip.nights ? "Visitors see none of these. Wrong? Open it and say so." : "\"Hide nights\" is off, so visitors see these."),
+      el("ul", { className: "list", id: "beds" }, ...beds.map(([p, i]) => el("li", { className: "row" }, el("span", { className: "text" }, p.name),
+        button("Open", () => { startPlace(i); map?.easeTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 11) }); }, { ariaLabel: `Open ${p.name}, where somebody slept` }))))] : []),
     ...(trip.hidden.length ? [el("h3", {}, "Hidden places"), el("ul", { className: "list" }, ...trip.hidden.map((b) => el("li", { className: "row" }, el("span", { className: "text" }, b.of),
       doing("Show it again", () => send("place", { do: "back", ref: { of: b.of, at: b.at } }, "It shows again."), { ariaLabel: `Show ${b.of} again` }))))] : []),
     ...(trip.private.length ? [el("h3", {}, "Private places, on every trip"), el("ul", { className: "list" }, ...trip.private.map((p, i) => el("li", { className: "row" },
@@ -378,6 +382,11 @@ function showDraft() {
     if (draft.ref && !draft.ref.own) buttons.push(doing("Hide it", said("hide", "Hidden.")));
     if (draft.ref?.own) buttons.push(doing("Take it away", said("away", "Taken away.")));
     else if (draft.changed) buttons.push(doing("As the files have it", said("back", "As it was.")));
+    const p = trip.places[draft.i];
+    if (p && p.bed !== false && (p.bed || !p.seen)) buttons.push(doing("Not a bed", said("awake", "Nobody slept here."), { id: "awake" }));
+    if (p && p.bed !== true) buttons.push(doing("Slept here", said("slept", "Somebody slept here. It is off the site."), { id: "slept" }));
+    if (p && !p.seen) parts.push(el("p", { className: "muted small", id: "unseen" }, p.bed ? `${p.told ? "You said that somebody slept here" : "Somebody seems to have slept here"}, so visitors do not see it.`
+      : "Visitors do not see it: it is close to where somebody slept, or in a private place."));
     if (draft.moments) parts.push(el("p", { className: "muted small" }, `${plural(draft.moments, "moment")} of the streams ${draft.moments === 1 ? "stands" : "stand"} here and will go with it.`));
   }
   box.replaceChildren(panel(draft.kind === "private" ? "Private place" : draft.ref ? "Change a place" : "Add a place", [], ...parts, el("div", { className: "row" }, ...buttons, leaveIt)));

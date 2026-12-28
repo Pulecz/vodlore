@@ -302,6 +302,7 @@ def open_map(page):  # noqa: F811
 
 
 def spot(page, lng, lat):  # noqa: F811
+    page.wait_for_function("() => !map.isMoving()")            # "Open" glides there
     x, y = page.evaluate("([x, y]) => { const m = document.getElementById('sheet').map, p = m.project([x, y]), b = m.getContainer().getBoundingClientRect(); "
                          "return [p.x + b.x, p.y + b.y]; }", [lng, lat])
     return x, y
@@ -377,6 +378,15 @@ def test_places_are_moved_hidden_shown_and_protected(page, desk):  # noqa: F811
     page.mouse.click(*spot(page, 16.15, 48.0))
     assert page.input_value("#name") == "Camp"
     page.get_by_text("1 moment of the streams stands here").wait_for()
+    assert page.locator("#unseen, #awake").count() == 0, "visitors see it"
+    page.click("#slept")
+    said(page, "Somebody slept here.")
+    page.locator("#beds").get_by_role("button", name="Open Camp, where somebody slept").click()
+    assert page.inner_text("#unseen") == "You said that somebody slept here, so visitors do not see it." and page.locator("#slept").count() == 0
+    page.click("#awake")
+    said(page, "Nobody slept here.")
+    page.locator("#beds").wait_for(state="detached")
+    page.mouse.click(*spot(page, 16.15, 48.0))
     page.mouse.click(*spot(page, 16.12, 48.05))
     page.fill("#name", "Camp by the lake")
     page.click("#keep")
@@ -609,6 +619,7 @@ def test_the_moments_and_words_of_a_year(page, desk):  # noqa: F811
     some_chapters(desk)
     page.get_by_role("link", name="Year", exact=True).click()
     page.wait_for_selector("#year-proposed li")
+    page.locator("#pending-year", has_text="Every change is on the site").wait_for()
     assert page.locator("#months [aria-pressed=true]").inner_text() == "Mar 0" and page.locator("#month-04").is_disabled()
     assert page.locator("#year-proposed li").count() == 2
     page.locator("#year-proposed input").first.fill("Koblenz, eaten")
@@ -616,6 +627,9 @@ def test_the_moments_and_words_of_a_year(page, desk):  # noqa: F811
     said(page, "Kept: Koblenz, eaten.")
     assert page.locator("#month-03").inner_text() == "Mar 1" and page.locator("#year-chosen b").all_inner_texts() == ["Koblenz, eaten"]
     assert page.evaluate("document.activeElement.className") == "play", "the next one is under the finger"
+    page.locator("#pending-year", has_text="1 change is not on the site yet").wait_for()
+    page.locator("#pending-year").get_by_role("button", name="Look at it").click()
+    assert "Koblenz, eaten" in page.inner_text("#pending-year li")
     page.locator("#year-proposed li").first.get_by_role("button", name="No").click()
     said(page, "No to")
     page.get_by_text("Every proposal of this month has its answer.").wait_for()
@@ -633,10 +647,23 @@ def test_the_moments_and_words_of_a_year(page, desk):  # noqa: F811
     page.wait_for_selector("#year-proposed li")
     assert page.locator("#months [aria-pressed=true]").inner_text() == "Jun 0" and page.locator("#year-proposed input").input_value() == "Scorpion over a river"
     page.get_by_role("link", name="Waiting").click()
-    page.get_by_text("Moment: \"Koblenz, eaten\"").wait_for()
+    page.locator("#page-waiting .text", has_text="Moment: \"Koblenz, eaten\"").wait_for()
     page.get_by_role("button", name="Undo all of it").click()
     page.get_by_text("Nothing yet.").wait_for()
     assert files(desk["root"]) == desk["files"]
+    assert_clean(page)
+
+
+def test_the_page_of_the_year_puts_its_moments_on_the_site(page, desk):  # noqa: F811
+    """Thirty were chosen there, and the uploaded site had five: only the page Waiting said why."""
+    some_chapters(desk)
+    page.goto(desk["url"].replace("#", "") + "#year")
+    page.reload()
+    page.locator("#year-proposed li").first.get_by_role("button", name="Keep").click()
+    page.locator("#pending-year").get_by_role("button", name="Put it on the site").click()
+    page.locator("#pending-year", has_text="Every change is on the site").wait_for(timeout=30000)
+    assert len(json.loads((desk["root"] / "site/data/moments.json").read_text())) == 1
+    assert page.locator("#page-year").is_visible() and page.locator("#write").count() == 0
     assert_clean(page)
 
 

@@ -107,6 +107,13 @@ test("yearsDesc: newest first, undated last", () => {
   assert.deepEqual(L.yearsDesc({}), []);
 });
 
+test("yearToTell: the year of the newest stream, and in January the one before", () => {
+  assert.deepEqual(L.yearToTell(["2024-12-31", "2025-02-01", "2025-03-04", "2025-03-04", null]), { year: "2025", days: 2 });
+  assert.deepEqual(L.yearToTell(["2024-12-30", "2024-12-31", "2025-01-31"]), { year: "2024", days: 2 });
+  assert.deepEqual(L.yearToTell(["2023-12-31", "2025-01-02"]), { year: "2025", days: 1 });   // no stream in 2024
+  assert.deepEqual([L.yearToTell([]), L.yearToTell([null, undefined])], [null, null]);
+});
+
 test("markRanges: the searched words, by character range, whatever folding does", () => {
   const marked = (text, q) => L.markRanges(text, q).map(([a, b]) => text.slice(a, b));
   assert.deepEqual(marked("the Ferry, the ferryman", "ferry"), ["Ferry"]);

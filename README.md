@@ -19,7 +19,8 @@ condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Sou
 - **Words.** Type a word or a sentence and get every second at which it was said, over
   thousands of streams. A press opens YouTube at that second.
 - **Trips.** A route file and a date make a day on a globe, with what was said and done
-  there.
+  there. A Google map on which a fan pinned streams and times makes a trip too, with the
+  hotels left out.
 - **Moments.** Visitors keep moments in a list and send it as a link; `vodlore super` cuts
   the same list, or every time a word was said, into one video.
 - **A year on one page.** Its days, countries, months and chosen moments, and a show of it

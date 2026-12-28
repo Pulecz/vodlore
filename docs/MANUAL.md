@@ -655,6 +655,18 @@ accent = "#e0a030"
 accent = "#8a5a00"
 ```
 
+**A link of your own in the menu.** Put your files into `site/extra/`, which an export leaves
+alone, and name them at the end of `vodlore.toml`:
+
+```toml
+[[site.links]]
+title = "My guide"
+href = "extra/guide/index.html"    # a path inside the site, or an https:// address
+```
+
+It stands behind the tabs of every page after the next export. Write one such block for each
+link; take the block out, and the link is gone.
+
 The pages are dark, or light when the viewer's system asks for it; the round button in the
 toolbar overrides that. The tab's icon has the accent colour. A shared link shows the
 site's name and one sentence about the page; put a picture of yours into `site/extra/` and
@@ -779,6 +791,27 @@ What it reads:
 - **Track points**, a CSV with the header `youtube_id,t_seconds,lat,lng`: where the
   streamer was at a time of a video.
 
+**A map that a fan made.** Fans mark the way of a stream on a Google map, with the link and
+the time of the stream in each pin. Take the map by its link:
+
+```
+vodlore geo import river-2025 "https://www.google.com/maps/d/viewer?mid=..." --new "River 2025"
+```
+
+`--new` makes the trip from the streams that the pins name, each date a day; look at the file
+it writes and change what is wrong. For a trip that is there already, leave it out. Several
+links make one trip. A press on such a pin on the site plays its second. To take changes that
+the fan made, run the same line without `--new`.
+
+- Pins in mainland China are moved by about 500 m, because the maps there use a shifted grid.
+  If they were right before, write `china_shift = false` into `days.toml`, at the top.
+- Hotels are left out, see below. Look at the desk's page "Map" before you export.
+- The site joins the pins of a day with a dashed line and says that nobody recorded the way. Such
+  a trip has no kilometres.
+- Ask the person who made the map. It is their work, and their own map still shows the hotels.
+  The site says "Places marked by a fan". If they want their name there, write
+  `marked_by = "Their name"` into `data/collections/<trip>.toml`, above the first `[[videos]]`.
+
 **Days.** Every route line needs a day. Name it with the day (`Day 3`, `DAY 3`,
 `day3`; gpx.studio names a track after its file, so `day3.gpx` works), or say it in
 `data/geo/<slug>/days.toml`:
@@ -807,6 +840,22 @@ circles stay in `archive.db`: the same bed has the same circle in every export, 
 copies of the site tell nothing more. Also gone are points named "Day 5", hotels, camps
 and "my room", and places in a circle that belong to the first or last half hour of a day.
 An old temple beside the hotel stays.
+
+A fan's map has no route that ends at a bed. There a place counts as a bed when its name says
+so, or when two streams begin or end at it. That hides too much at times: a stream that is cut
+in two in a park looks the same. A person decides, for a place of any trip: the desk's page
+"Map" lists the beds that were found, and an open place has the buttons "Slept here" and "Not
+a bed". They write into `data/geo/<trip>/by-hand.toml`:
+
+```toml
+[[place]]
+of = "City park"          # the name and the position as the desk shows them
+at = [48.1, 16.2]
+bed = false               # nobody slept here; true: somebody did
+```
+
+Pins do not say how long a stay was, so such a trip shows as a whole, 14 days after its last
+stream.
 
 A day says how many km are drawn. A trip says its true length to the nearest 10 km, or from
 fewer than five days only what is drawn: an exact number would say how much is hidden.
@@ -1295,21 +1344,25 @@ take it out.
 
 ## The page of a year
 
-Every year with a stream has a page, `year.html?y=2024`. The numbers need nothing from you.
+Every year with a stream has a page, `year.html?y=2024`. The first page of the site begins
+with a link to the newest one, and in January to the year before; **Stats** leads to every
+year. The numbers need nothing from you.
 Two things make it a recap instead of a table, and only a person can choose them. Both are
 on the page **Year** of `vodlore admin`:
 
 - **Moments.** Press a month. The desk proposes five minutes, from unusual chapters at their
   loudest. **Play here** shows the minute; give it a name of your own and press **Keep**, or
   **No** for the next one. Twenty good ones for a year are plenty. A minute in which somebody
-  says "don't clip this" is never proposed. Streams without chapters have no proposals: choose
-  there by hand, on the page **Streams**.
+  says "don't clip this" is never proposed. The pins of a fan's map are proposed as well.
+  Streams without chapters and pins have no proposals: choose there by hand, on the page
+  **Streams**.
 - **Words of the year.** Press those that belong on the page; a second press takes one off.
   None is on by itself, because names of people are often among them.
 
 Beside them stands what is missing: titles that name a country nobody confirmed, streams
-without a country or without words, and how new the newest stream is. After the last press go
-to **Waiting** and press "Put them on the site".
+without a country or without words, and how new the newest stream is. After the last press
+use "Put them on the site" at the top of the page. If your site is on a server, upload it
+after that: before it, the upload sends the site without your new moments.
 
 The words lie in `data/diary/trips.toml`, where you can write them by hand too:
 
@@ -1321,7 +1374,8 @@ words = ["lighthouse", "ferry"]
 
 **The show.** Press **Show it**. The right arrow, the space bar, a click or a swipe leads to the
 next card, the left arrow or a click on the left third back, Escape ends it. It waits on every
-card until you go on, and plays nothing until you press **Play here**. In OBS add a browser
+card until you go on, and plays nothing until you press the triangle beside a moment. A month
+is one card, with up to six of its moments. In OBS add a browser
 source of 1920 x 1080 with the address `year.html?y=2024&show=1`; "Interact" sends it your keys.
 
 Countries, moments and words of the last 14 days wait there as everywhere (`place_delay_days`),

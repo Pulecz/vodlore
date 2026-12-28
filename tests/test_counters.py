@@ -328,3 +328,21 @@ def test_a_file_that_no_site_writes_is_refused_whole(desk, bad):  # noqa: F811
     with pytest.raises(Refused, match="Nothing was changed"):
         send(desk, COUNT, bad)
 
+
+def test_a_reader_that_ends_during_the_answer_is_asked_again(desk):  # noqa: F811
+    """The page asks until nothing runs. Told "nothing runs" beside numbers from before the end, it
+    showed them for good: "Look at 0 places"."""
+    class Ending:                                    # alive when the answer begins, gone when it is sent
+        asked = 0
+
+        def is_alive(self):
+            self.asked += 1
+            return self.asked == 1
+
+        def join(self):
+            pass
+    desk.counting.reader.thread = Ending()
+    said = desk.counting.counter({"name": "Cats petted", "words": ["bear"], "every": False, "show": False})
+    assert said["counters"][-1]["unread"] and said["reading"]["runs"]
+    said = settled(desk)
+    assert not said["counters"][-1]["unread"] and not said["reading"]["runs"] and said["counters"][-1]["open"]

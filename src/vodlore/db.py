@@ -222,6 +222,17 @@ CREATE TABLE year_words (year TEXT NOT NULL, key TEXT NOT NULL, word TEXT NOT NU
 """
 
 
+# v17 (D-146): a fan's map. pin = 1: the moment came from one, so its trip can have a dashed
+# way; geo_beds = the places where somebody slept (1) or a person said that nobody did (0);
+# marked_by = who made the map, NULL when nobody asked them
+SCHEMA_V17 = """
+ALTER TABLE geo_anchors ADD COLUMN pin INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE collections ADD COLUMN marked_by TEXT;
+CREATE TABLE geo_beds (collection_id INTEGER NOT NULL, name TEXT NOT NULL, lat REAL NOT NULL,
+  lng REAL NOT NULL, bed INTEGER NOT NULL, PRIMARY KEY (collection_id, name, lat, lng)) WITHOUT ROWID;
+"""
+
+
 def ran(conn, what, began):
     """Note that `what` ('index' or 'export') went through; `began` = time.time() at its start."""
     with conn:
@@ -241,7 +252,7 @@ def _schema_v12(conn):
 # MIGRATIONS[n] takes user_version n -> n+1; a step is a SQL script or a callable(conn)
 MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, _schema_v3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
               SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
-              _schema_v12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16]
+              _schema_v12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 FTS_DDL = ("CREATE VIRTUAL TABLE fts USING fts5(text, content='', contentless_delete=1,"

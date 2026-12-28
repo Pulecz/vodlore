@@ -15,6 +15,15 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
   const chaptersOf = new Map(titlesArr.map(([id, chs]) => [String(id), chs]));
   mountPage(meta, "", collections);
   document.getElementById("new-here").hidden = !meta.moments;
+  const newest = yearToTell(Object.values(videos).map((v) => v.date));
+  if (newest) {
+    const line = document.getElementById("this-year"), link = elem("a", "", say("{year} on one page", { year: yearName(newest.year) }));
+    link.href = `year.html?y=${newest.year}`;
+    line.append(link, " ", elem("span", "", new Date().getFullYear() === Number(newest.year)
+      ? plural(newest.days, "day live so far", "days live so far") : plural(newest.days, "day live", "days live")));
+    line.hidden = false;
+  }
+  document.getElementById("begin").hidden = !newest && !meta.moments;
   document.getElementById("feed").hidden = !meta.feed;
   const { trips, land } = await loadTrips(collections, videos);
 
@@ -130,7 +139,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     const routed = trips.filter((t) => t.days);
     const head = elem("div", "side-head");
     head.append(elem("h2", "", say("Trips")), elem("span", "hint", routed.length
-      ? say("{n} with a route - click one to filter the list", { n: routed.length }) : say("click one to filter the list")));
+      ? say("{n} on the map - click one to filter the list", { n: routed.length }) : say("click one to filter the list")));
     box.appendChild(head);
     if (routed.length) {
       const open = elem("a", "", say("Open the map"));
@@ -142,6 +151,8 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
         land: near ? chosen.land : land, onTrip: pickTrip,
         label: near ? say("the route of {trip}", { trip: chosen.title }) : say("the routes of {trips}", { trips: plural(routed.length, "trip") }) }).svg);
     }
+    const fan = fanLine(chosen);
+    if (fan) box.append(fan);
     for (const t of trips) box.appendChild(tripButton(t, t === chosen, () => pickTrip(t)));
     if (routed.length && routed.length < trips.length) {
       box.appendChild(elem("p", "hint", say("Trips without a route still filter the list; they are not drawn.")));

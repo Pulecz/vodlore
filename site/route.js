@@ -46,12 +46,14 @@ function mountRoute(box, { trips, videos, said }) {
     box.textContent = "";
     const head = elem("div", "side-head");
     head.append(elem("h2", "", say("On the route")),
-      elem("span", "hint", say("{n} of {all} said during a trip with a route", { n: during, all: total })));
+      elem("span", "hint", say("{n} of {all} said during a trip on the map", { n: during, all: total })));
     box.appendChild(head);
     if (hit.length > 1) box.appendChild(tripPills(hit));
     const map = miniMap({ width: 420, height: 300, bbox: trip.bbox, land: trip.land,
       trips: [trip], label: say("the route of {trip}", { trip: trip.title }) });
     box.appendChild(map.svg);
+    const fan = fanLine(trip);
+    if (fan) box.append(fan);
     if (!mine.rows) {
       box.appendChild(loadButton(mine, trip, hit));
       return;
@@ -114,7 +116,7 @@ function mountRoute(box, { trips, videos, said }) {
       const d = hav([p.lng, p.lat], spot.at);
       if (p.name && d < km) [best, km] = [p, d];
     }
-    return best ? best.name : say("km {n}", { n: Math.round(spot.km) });
+    return best ? best.name : guessed(trip, spot.day) ? say("on the way") : say("km {n}", { n: Math.round(spot.km) });
   }
 
   // One line per spot, most often first; a dot opens its line and a line lights its dot.

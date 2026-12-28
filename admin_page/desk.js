@@ -93,7 +93,8 @@ function drawWaiting() {
   if (desk.site) byId("see").href = desk.site;
   byId("page-waiting").replaceChildren(pending(), el("div", { className: "columns" },
     el("div", { className: "wide" }, ...suggested(), ...answers(), waits(), chosen()), el("div", { className: "side" }, safe(), today())));
-  if (focus) document.querySelector(`[data-key="${CSS.escape(focus)}"]`)?.focus();
+  drawPending();
+  if (focus) document.querySelector(`#page-${document.body.dataset.page} [data-key="${CSS.escape(focus)}"]`)?.focus();
   count();
 }
 
@@ -102,10 +103,15 @@ function count() {
   byId("count").textContent = n || "";
 }
 
+// The page of the year has the bar too: moments are chosen there, and nobody looked for them here.
+function drawPending() {
+  if (desk) byId("year-pending")?.replaceChildren(pending("-year"));
+}
+
 // The bar on top: how many changes the site does not show, and the button that brings them there.
-function pending() {
+function pending(page = "") {
   const { job } = desk, list = [...desk.pending, ...(desk.settings ? ["The settings"] : [])], n = list.length;
-  const bar = el("section", { className: "panel", id: "pending", ariaLabel: "Changes not on the site yet" });
+  const bar = el("section", { className: "panel pending", id: `pending${page}`, ariaLabel: "Changes not on the site yet" });
   const row = el("div", { className: "row" });
   bar.append(row);
   if (job.runs) {
@@ -113,14 +119,14 @@ function pending() {
     return bar;
   }
   row.append(el("b", {}, n ? `${plural(n, "change")} ${n === 1 ? "is" : "are"} not on the site yet` : "Every change is on the site"),
-    el("span", { className: "muted small" }, n ? "Saved in the archive. Visitors see them once the site is written." : ""),
+    el("span", { className: "muted small" }, n ? "Saved in the archive. Visitors see them once the site is written." : "If your site is on a server, upload it there after each writing."),
     el("span", { className: "gap" }));
   if (n) row.append(more("pending", n === 1 ? "Look at it" : "Look at them"));
   if (n || job.failed) row.append(doing(n === 1 ? "Put it on the site" : "Put them on the site", async () => {
     desk.job = (await ask("write", {})).job;
     drawWaiting();
     watch();
-  }, { className: "go", id: "write" }));
+  }, { className: "go", id: `write${page}` }));
   if (n && opened.has("pending")) bar.append(el("ul", { className: "list small" }, ...list.map((w) => el("li", {}, w))));
   if (job.failed) bar.append(el("p", { className: "bad" }, "The site was not written. The program said:"), el("pre", {}, job.failed));
   return bar;
@@ -135,8 +141,7 @@ async function watch() {
     while (desk.job.runs) {
       await new Promise((done) => setTimeout(done, 500));
       desk.job = await ask("job");
-      const said = document.querySelector("#pending [role=status]");
-      if (desk.job.runs && said) said.textContent = `${desk.job.said}, ${desk.job.seconds} s`;
+      for (const said of document.querySelectorAll(".pending [role=status]")) if (desk.job.runs) said.textContent = `${desk.job.said}, ${desk.job.seconds} s`;
     }
     keep(await ask("state"));
   } catch (e) {
@@ -241,6 +246,7 @@ function proposal(p, answer) {
   const name = el("input", { type: "text", value: p.name, maxLength: 200, ariaLabel: `Name of the moment: ${called}`, placeholder: "a name of your own", autocomplete: "off" });
   const row = el("li", { className: "suggestion" });
   row.append(el("div", { className: "row" }, name, playHere(p, row, called), doing("No", () => answer(false, name.value), { ariaLabel: `No: ${called}` }), doing("Keep", () => answer(true, name.value), { ariaLabel: `Keep: ${called}`, className: "go" })),
+    p.pin ? el("p", { className: "small" }, "Marked on a map by a fan") : "",
     p.clip ? el("p", { className: "small" }, `Clipped by a viewer as "${p.clip.title}", seen ${p.clip.views.toLocaleString("en")} times`) : "",
     el("p", { className: "muted small" }, `${p.title || p.video}, ${longDay(p.date)}, ${clock(p.t)}`));
   return row;
@@ -325,8 +331,8 @@ function askedRow(asked) {
 }
 
 // A new answer of the program, with what was looked up apart from it.
-function keep(state, proposed = desk.proposed) {
-  desk = { ...state, asked: desk.asked, files: desk.files, answers: desk.answers, proposed };
+function keep(state, proposed = desk?.proposed) {
+  desk = { ...state, asked: desk?.asked, files: desk?.files, answers: desk?.answers, proposed };
   drawWaiting();
 }
 

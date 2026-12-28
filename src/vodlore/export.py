@@ -19,7 +19,7 @@ Key mechanics:
 - Routes, days and places younger than `[site] place_delay_days` are withheld (D-107).
 """
 
-import errno, gzip, hashlib, json, os, shutil, time
+import errno, gzip, hashlib, json, os, re, shutil, time
 from collections import defaultdict
 from pathlib import Path
 
@@ -37,7 +37,7 @@ COLD_MAX = 2000          # occurrences; above = hot (v.json + year pages)
 PAGE_OCC = 10_000        # max occurrences per hot year page
 SHARD_SPLIT = 1 << 20    # gz bytes; larger 1-char shards split into 2-char
 # [site] keys not for the page
-SITE_PRIVATE = {"address", "colors", "hide_nights", "hold_minutes", "hold_words", "keep_removed", "never_random", "not_said_most", "place_delay_days", "preview"}
+SITE_PRIVATE = {"address", "colors", "hide_nights", "hold_minutes", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview"}
 STATE_BATCH = 500        # export_state rows per commit (a commit is an fsync)
 EFF_DATE = "COALESCE(date_override, stream_date)"
 EFF_TITLE = "COALESCE(title_override, title)"
@@ -248,6 +248,9 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
     colours = site_colours(cfg)  # so does a bad [site.colors]
     preview.picture(cfg.site)
     feed.address(cfg.site)
+    for title, href in preview.links(cfg.site):
+        if not href.startswith("https://") and not (root / "site" / re.split("[?#]", href)[0]).exists():
+            print(f"export: the menu leads to {href} ({title}), which is not in site/ yet")
     _copy_shell(w, conn, cfg.site)
     w.emit("theme.css", colours)
     stopset = stopwords(cfg, root)
@@ -364,7 +367,8 @@ def _copy_shell(w, conn, site):
                             f"substr(MIN({EFF_DATE}), 1, 4) END FROM videos WHERE off_site=0").fetchone()
     for f in sorted(shell.iterdir()):
         if f.suffix == ".html":
-            w.emit(f.name, preview.head(f.name, f.read_text(encoding="utf-8"), site, n, since))
+            page = preview.head(f.name, f.read_text(encoding="utf-8"), site, n, since)
+            w.emit(f.name, preview.menu(f.name, page, preview.links(site)))
         elif f.suffix in (".js", ".css"):
             w.emit(f.name, f.read_bytes())
     for f in sorted((shell / "lang").glob("*.json")):          # the words of the other languages (D-140)

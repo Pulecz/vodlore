@@ -56,6 +56,8 @@ const DATA = new URL("data/", location.href).href;
   let paintBackground = () => {};
   if (map && photo !== null) mountBackground();
   buildPills();
+  byId("guess-key").hidden = !trips.some((t) => t.guess);
+  byId("route-key").hidden = trips.length > 0 && trips.every((t) => t.guess && t.guess.length === Object.keys(t.days).length);
   if (countries && trips.length) mountViews();
   showParts();
   if (view === "countries") openCountries();
@@ -68,7 +70,7 @@ const DATA = new URL("data/", location.href).href;
       : Object.entries(t.days).map(([d, lines]) => ({ type: "Feature", properties: { day: Number(d) },
         geometry: { type: "MultiLineString",
           coordinates: lines.map((l) => l.map(([lon, lat]) => [lon, lat])) } })))
-      .map((f) => ({ ...f, properties: { day: String(f.properties.day), trip: t.slug } })));
+      .map((f) => ({ ...f, properties: { day: String(f.properties.day), trip: t.slug, guess: guessed(t, f.properties.day) } })));
     return collect(features);
   }
 
@@ -163,9 +165,12 @@ const DATA = new URL("data/", location.href).href;
     const round = { "line-cap": "round", "line-join": "round" };
     const text = { "text-color": css("--fg"), "text-halo-color": css("--sea"), "text-halo-width": 1.5 };
     return [
-      { id: "route", type: "line", source: "routes", layout: round,
+      { id: "route", type: "line", source: "routes", layout: round, filter: ["!", ["get", "guess"]],
         paint: { "line-color": css("--trip"), "line-opacity": lineOpacity(),
           "line-width": ["interpolate", ["linear"], ["zoom"], 1, 2, 6, 5] } },
+      { id: "guess", type: "line", source: "routes", layout: { "line-join": "round" }, filter: ["get", "guess"],
+        paint: { "line-color": css("--trip"), "line-opacity": lineOpacity(), "line-dasharray": [2, 1.6],
+          "line-width": ["interpolate", ["linear"], ["zoom"], 1, 1.5, 6, 3] } },
       { id: "place", type: "circle", source: "places", filter: ["==", ["get", "on"], 0],
         paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 2.5, 9, 6],
           "circle-color": css("--sea"), "circle-opacity": 0.5,
@@ -221,7 +226,7 @@ const DATA = new URL("data/", location.href).href;
     }).observe(byId("map"));
     m.on("resize", () => { if (aim && view === "trips") fit(aim, false); });
     m.on("style.load", () => { if (view === "countries") countries.paint(m); });
-    for (const layer of ["moment", "place", "route", "start", "country"]) {
+    for (const layer of ["moment", "place", "route", "guess", "start", "country"]) {
       m.on("mouseenter", layer, () => { m.getCanvas().style.cursor = "pointer"; });
       m.on("mouseleave", layer, () => { m.getCanvas().style.cursor = ""; });
     }
@@ -233,7 +238,7 @@ const DATA = new URL("data/", location.href).href;
         return;
       }
       const near = [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]];
-      const hit = m.queryRenderedFeatures(near, { layers: ["moment", "place", "start", "route"] })[0];
+      const hit = m.queryRenderedFeatures(near, { layers: ["moment", "place", "start", "route", "guess"] })[0];
       if (!hit) return;
       const p = hit.properties;
       if (p.i != null) openPlace(p.i);
@@ -404,7 +409,7 @@ const DATA = new URL("data/", location.href).href;
     const put = (id, data) => { const s = map.getSource(id); if (s) s.setData(data); };
     put("labels", labels());
     put("places", dots());
-    if (map.getLayer("route")) map.setPaintProperty("route", "line-opacity", lineOpacity());
+    for (const id of ["route", "guess"]) if (map.getLayer(id)) map.setPaintProperty(id, "line-opacity", lineOpacity());
   }
 
   async function loadFull(t) {
@@ -538,6 +543,8 @@ const DATA = new URL("data/", location.href).href;
       more.href = `trip.html?c=${encodeURIComponent(trip.slug)}`;
       head.append(more);
     }
+    const fan = fanLine(trip);
+    if (fan) head.append(fan);
     side.appendChild(head);
     const order = Object.keys(trip.videos).map(Number)
       .sort((a, b) => (trip.videos[a].part || 0) - (trip.videos[b].part || 0) || a - b);
@@ -577,7 +584,7 @@ const DATA = new URL("data/", location.href).href;
     }
     const first = videos[ids[0]] || {};
     head.append(badge, elem("span", "day-title", streamName(first).name), elem("span", "side-meta", [first.date ? shortDay(first.date) : "",
-      plural(ids.length, "video"), lines ? kmDrawn(dayKm(lines), trip.cut) : say("no route")]
+      plural(ids.length, "video"), !lines ? say("no route") : guessed(trip, d) ? "" : kmDrawn(dayKm(lines), trip.cut)]
       .filter(Boolean).join(" - ")));
     box.appendChild(head);
     const list = elem("ul", "moments");

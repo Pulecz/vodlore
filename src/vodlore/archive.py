@@ -75,6 +75,9 @@ title = ""
 # not_said_most = ["alex"]  # words that "Said most" on the Words page leaves out, a first name for example
 # [site.colors]           # replace any page colour, in both themes; or in one, under
 # accent = "#4ea1ff"      # [site.colors.dark] / [site.colors.light] - see MANUAL
+# [[site.links]]          # a link of your own behind the tabs of every page; as many as you like
+# title = "My guide"
+# href = "extra/guide/index.html"   # a path inside the site, or an https:// address
 
 [features]              # page gates -> meta.json (default-on; set false to hide)
 # count_failed = false  # a trip's page then shows no number of failed challenges

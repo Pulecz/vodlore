@@ -1130,6 +1130,13 @@ this site is never the easy way.
 - Feature flags: config `[features]` -> meta.json; pages gate with `!== false`
   (default-on, JS-gated - static HTML is shared).
 - White-label: site title/colors/branding entirely from operator config.
+- Links of the operator (`[[site.links]]`, D-147, T-100) `[built 2026-12-28]`: `title` and
+  `href`, written into the menu of every page at export, behind the last tab. `href` is a
+  path inside the site (no leading `/`, no part that begins with a dot, no other scheme)
+  or an `https://` address, which opens in a new tab; anything else stops the export and
+  is a FAIL of `check`. A path that is not in `site/` yet is a note, because files under
+  `extra/` may come later. Without the setting every page keeps its bytes. On a phone the
+  tabs wrap.
 
 ### The next phase `[designed 2026-12-23; play here, chapters, satellite built]`
 
@@ -1230,16 +1237,22 @@ which day it is counted. Rules:
 - At most 60 pictures, asked for as they come near the screen: a server gives one address
   so many at once and no more. The outlines (1.5 MB) are loaded only when the map is
   reached.
-- No tab. The year chosen on the Streams page and the months on Stats link to it.
+- No tab. The first line of the first page leads to it, with the days live: the year of the
+  newest stream, and through its January the year before. The year chosen on the Streams
+  page and the months on Stats link to it too. (Until 2026-12-28 only those two did, and
+  the owner looked for the page and did not find it.)
 
 *The show.* "Show it" lays one card at a time over the whole window, in full screen, dark
 in both themes, in letters that are read from a sofa or in the corner of a stream. Next:
 right, down, space, PageDown, a click, a swipe to the left. Back: left, up, PageUp, a
 click on the left third. Escape closes a player first and then the show. Nothing goes on
 by itself and nothing makes a sound unasked. The bar with the buttons hides after 2.5
-seconds. Moments come one by one with "Play here", which opens large. `&show=1` opens it
-without a press and without full screen, for the browser of a streaming program. Pictures
-are at most 480 pixels wide, because they have 320.
+seconds. A month is one card: its numbers and its chosen moments, up to six, each with a
+play button that opens large, beside the pictures of its streams. (Until 2026-12-28 each
+moment was a card of its own; with thirty moments the show had 51 of them, too
+many to sit through.) `&show=1` opens it without a press and without full screen, for the
+browser of a streaming program. Pictures are at most 480 pixels wide, because they have
+320.
 
 **Moments (section 19, T-042).** `moments.html`: the operator's chosen moments as cards,
 "start here" for a new viewer (`start = true`), by trip and tag (`?k=`, `?c=`). The tab and
@@ -1791,6 +1804,39 @@ reads one known point through every format and expects one position, and a latit
 past 90 fails as "swapped" (the footgun in CLAUDE.md). The backup matrix (section 7)
 gains `data/geo/`.
 
+**A map that a fan made (D-146, T-098)** `[built 2026-12-28]`. A KML whose pins carry a
+YouTube link and a time in their description is read by `fanmap.py`: such a pin is a moment
+(`geo_anchors.pin` = 1), with its name, place, stream and second. A pin with a time and no
+link takes the stream of its folder, because these maps have one folder for each stream.
+Pins of one name within 50 m of each other are one place with several moments. A
+pin without a time is a place. A second that has a place already keeps it, and one after
+the end of its stream is left out; both are said. `geo import` takes the link of the map
+too: only the map's id is read out of it, `curl` asks google.com once (https only, 60 s, 8
+MB), and the file is kept as it came, as `map-<id>.kml`. `--new "TITLE"` writes the
+collection from the streams that the pins name, each date a day, parts by the number in
+their titles ("Part 9"), or in the order of the map when one has none. A map file with a
+DOCTYPE is refused.
+
+Maps sold in mainland China use a shifted grid (GCJ-02), and Google draws its street map
+there in it: five landmarks of a real map lay 496 to 560 m from where OpenStreetMap has
+them, and 6 to 64 m after the correction. So every position of such a file inside mainland
+China is moved back at reading; Hong Kong, Macau and Taiwan are not shifted. `china_shift =
+false` in `days.toml` turns it off for a trip.
+
+*On the desk.* The page "Map" lists where somebody seems to have slept. An open place has
+"Slept here" and "Not a bed", which write the key `bed` of `by-hand.toml`, and says why
+visitors do not see it.
+
+*The way between the pins.* A day without a route joins its pins in the order of the
+stream, and only those that show, so no line leads to a hidden place. A leg over 45 km
+is bowed, or the flight back lies on the flight there and looks like a road. It is
+dashed on every map (`"guess": 1` in routes.geojson, `guess: [days]` in trips.json), and
+nobody takes it for a road: no kilometres on any page, no country counted under it, no
+street tiles along it. Where a second lies on it comes from the seconds of the two pins
+around it, never from the nearest spot of the line, which may pass one place twice. The
+pages say "Places marked by a fan"; `marked_by = "NAME"` in the collection file says the
+name instead.
+
 **Places wait (D-107).** `[site] place_delay_days` (14) holds back every route day and place
 whose stream is younger. A day without a stream is dated from the nearest day before it that
 has one, so a route planned ahead never shows early; a trip without any dated stream shows
@@ -1819,6 +1865,15 @@ still shown. So:
   (measured on 1,600 made-up nights). **What stays:** other
   places in a zone. 30 % of all places of the practice archive lie within 1 km of a night,
   and an old temple gives nobody away.
+- **Beds on a fan's map (D-146).** Pins have no route whose ends are beds. A pin is a bed
+  when its name says so (a weak word like "inn" is enough here, "night market" is none), or
+  when two streams begin or end within 500 m of it, in their first or last 30 minutes; so
+  is the same name pinned again there. `geo_beds` keeps them, and each gets a circle like
+  every night. In a circle a pin also goes when it lies within 30 minutes of a bed's second
+  or of either end of any stream. A stream cut in two in a park looks the same as a night:
+  doubt hides, and `bed = false` in `by-hand.toml` says no, `bed = true` says yes, for a
+  place of any trip. How long a stay was nobody can tell from pins, so without a route the
+  whole trip waits until its newest stream is `place_delay_days` old.
 - **Kilometres.** A day's are those that are drawn. A trip's total stays the true one, to
   the nearest 10, when at least five days have a route; else it is what is drawn. Time runs
   along the drawn part only. A recorded GPS track still says when the first point outside
@@ -1839,6 +1894,10 @@ the door. The price on the practice archive: a trip loses between a tenth and mo
 than a quarter of its kilometres, and nearly one place in five is gone. `scripts/stalker.py`
 attacks the exported files of made-up trips with the study's method; the zones hold when its
 guess is no better than a blind one inside the circle.
+
+**Schema v17 (D-146).** `geo_anchors.pin`, `collections.marked_by` (who made the map, NULL
+until they said yes) and `geo_beds (collection_id, name, lat, lng, bed)`: 1 where somebody
+slept, 0 where a person said that nobody did. A trip without pins keeps its `geo_sha1`.
 
 **Schema v4 (D-058).** v1 created `geo_routes` and `geo_anchors`, and no code ever wrote
 them. v4 adds `geo_pois (collection_id, seq, name, lat, lng, PRIMARY KEY (collection_id,
@@ -2110,7 +2169,10 @@ year to press on and off, one `[[words]]` block in `trips.toml`; and what is mis
 the command that helps. A word is listed when it is said at least three times as often as in
 other years, those said most often first: one that stands in one year alone is mostly
 misheard. Proposals and words are read again only when their sources change, never because
-something was kept.
+something was kept. The pins of a fan's map (D-146) are proposals too, every one of them and
+ranked by how loud the ten minutes after it get; one that is hidden, or lies in a minute
+that stays out, is none. The bar "changes are not on the site yet" stands on this page as on
+"Waiting": thirty moments were chosen here once, and the site that was uploaded had five.
 
 **Clips of viewers** (T-080, D-127, D-141). `vodlore twitch CHANNEL` asks for the public
 list of the most watched clips, without account or key, and hears each new one with
@@ -2586,8 +2648,10 @@ the dates of the revision that locked them.
 | D-141 | 2026-12-25 | A viewer's clip is placed by its words, not by its clock: 30 % of its runs of three words and at least five of them agree on one shift, on the first of three days that does. `vodlore twitch` runs only when it is called; its places are proposals, and the viewers' name for a clip is never offered as the moment's | 24 | S8; narrows D-127: no key is needed, the list is public. Ruled out: comparing the sound itself, which needs the sound of every stream. Against it: a clip without talk is never found, and Twitch may close the list any day |
 | D-142 | 2026-12-26 | The sound of a heard stream stays on the operator's computer until its words are checked on the desk, at most 5 GB of all together, never on the site. Changes "deleted after use" of D-126 | 25 | owner's word, 2026-12-26: both, a press on "Checked" and the newest 5 GB when it is forgotten. Against it: a stream that is not checked in time has to be loaded again, and minutes cut from the site are still in the sound on that computer. Ruled out: keeping the video, 30 times as large; only on request, each check would begin with a wait |
 | D-143 | 2026-12-26 | A counter counts every mention, or only what a person confirms; a new one is off the site until it is switched on. Counters lie in `data/diary/counters.toml` with every answer, and the desk makes them; challenges get a form there too, and helpers can send both | 19, 24 | Owner, 2026-12-26: anything a team wants to count. Two kinds, because in the practice archive a word falls 65 times as often as somebody says that it happened. Ruled out: counting from sentences like "I petted", which finds jokes and old stories; a time of day, which no upload has. Against it: a confirmed counter is work, a press for each place |
-| D-144 | 2026-12-28 | One page tells one year (`year.html?y=`), and "Show it" turns it into a full-screen show for a stream, one thing at a time. It counts with what counts for trips and for Stats, shows only moments and words that a person chose, and never compares a year with the one before. No tab: Stats and the year on the first page lead to it | 17, 19, 24 | Owner, 2026-12-28. Ruled out: a collection that holds all streams of a year, which makes 272 bars and no months; a video first, which needs the chosen moments anyway and can not be corrected. Against it: the show is a second way to draw the same numbers, and it has to be tested as one |
+| D-144 | 2026-12-28 | One page tells one year (`year.html?y=`), and "Show it" turns it into a full-screen show for a stream, one thing at a time. It counts with what counts for trips and for Stats, shows only moments and words that a person chose, and never compares a year with the one before. No tab: the first line of the first page leads to it, and Stats | 17, 19, 24 | Owner, 2026-12-28. Ruled out: a collection that holds all streams of a year, which makes 272 bars and no months; a video first, which needs the chosen moments anyway and can not be corrected. Against it: the show is a second way to draw the same numbers, and it has to be tested as one |
 | D-145 | 2026-12-28 | Before vodlore is public, the public copy stands where only chosen people can read it. `LICENSE-EXCEPTION` stands as it is. From the first push on the copy gets commits on top (D-156: it is renewed once, before that day); their messages are read by strangers | 2 | Owner, 2026-12-28. Ruled out: this repo with its history, which names the streamer and cannot be taken back once cloned. Against it: they see no history, and links to the public pages are dead until then |
+| D-146 | 2026-12-28 | A map that a fan made on Google My Maps can become a trip: its pins name a stream and a second. `geo import` takes the link (one download with `curl` from google.com, on request only) or the file. Pins in mainland China are moved back by the known shift of Chinese maps. A pin where somebody slept is hidden like a night of a route, and doubt hides. The way between pins is dashed and has no kilometres. The site says "marked by a fan", a name only when that person wants it | 21 | Owner, 2026-12-28 (dashed lines; "marked by a fan"; one command now, moderators later). Ruled out: pins only, because the order is lost; a link to the map, because it shows the hotels. Against it: a bed that was pinned once, under a name that does not say so, shows until a person marks it |
+| D-147 | 2026-12-28 | `[[site.links]]`: links of the operator behind the tabs of the site, a title and an address (a path inside the site or `https://`). None by default, and then the menu keeps its bytes | 17 | an open game alternatives catalogue, 2026-12-28, for a page that lies beside an archive. Ruled out: naming that page in the program. Against it: the menu is full on a phone |
 
 ## Benchmarks by id (LIVING, append only)
 

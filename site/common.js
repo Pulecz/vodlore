@@ -516,14 +516,19 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePlaye
 
 // The small button beside a moment's link, or an empty text where nothing can play here.
 // `label` writes the words beside the triangle; long lists leave them out.
+function playSign(b) {
+  b.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">' +
+    '<path d="M2 1l7 4-7 4z" fill="currentColor"></path></svg>';
+  return b;
+}
+
 function playButton(v, t, title, label = false) {
   if (!v || !v.yt || v.rm || features.play_here === false) return "";
   const b = elem("button", "play");
   b.type = "button";
   b.title = say("Play here");
   b.setAttribute("aria-label", say("Play here: {title}, {time}", { title, time: fmtTs(t) }));
-  b.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">' +
-    '<path d="M2 1l7 4-7 4z" fill="currentColor"></path></svg>';
+  playSign(b);
   if (label) b.append(say("Play here"));
   b.addEventListener("click", () => openPlayer(v, t, title, b));
   return b;

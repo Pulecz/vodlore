@@ -262,6 +262,7 @@ def check(root, cfg=None):
     try:
         cfg = cfg or archive.load_config(root / archive.CONFIG_NAME)
         export.site_colours(cfg)
+        export.preview.links(cfg.site)
         ok("vodlore.toml", "valid" + ("" if cfg.urls else " (no [channel] urls yet)"))
         if "orig" not in cfg.sub_lang:
             warn("sub_lang", f"{cfg.sub_lang!r} is a fixed language - streams spoken in "

@@ -358,6 +358,7 @@ class Desk:
                     f"SELECT m.day, youtube_id, {EFF_TITLE}, {EFF_DATE} FROM video_collections m JOIN videos ON videos.id=m.video_id "
                     "WHERE m.collection_id=? AND m.day IS NOT NULL ORDER BY m.day, m.part, videos.id", (cid,)):
                 videos.setdefault(day, []).append({"video": yid, "title": name, "date": date})
+            beds = {(n, lat, lng): bool(b) for n, lat, lng, b in conn.execute("SELECT name, lat, lng, bed FROM geo_beds WHERE collection_id=?", (cid,))}
             zones = [{"kind": k, "lng": x, "lat": y, "km": km} for k, x, y, km in conn.execute(
                 "SELECT kind, lng, lat, km FROM hidden_zones WHERE used=1") if k == "private" or nights.on(cfg)]
         try:
@@ -373,11 +374,13 @@ class Desk:
         lines = {d: [[p[:2] for p in (line[i] for i in geo.thin(line, geo.ROUTE_ERROR_M / 111_200))] for line in ls]
                  for d, ls in true["lines"].items()}
         own = {(b.get("name", b.get("of")), b.get("lat", (b.get("at") or [0, 0])[0]), b.get("lng", (b.get("at") or [0, 0])[1])): b for b in hand}
-        places = []
+        places, shown = [], {(m["name"], m["lat"], m["lng"]) for m in seen.get("markers", ())}
         for m in true["markers"]:
             b = own.get((m["name"], m["lat"], m["lng"]))
             ref = {"of": m["name"], "at": [m["lat"], m["lng"]]} if b is None else {"of": b["of"], "at": b["at"]} if "of" in b else {"own": b}
-            places.append({"name": m["name"], "lat": m["lat"], "lng": m["lng"], "moments": len(m["m"]), "ref": ref, "changed": b is not None})
+            at = (m["name"], m["lat"], m["lng"])
+            places.append({"name": m["name"], "lat": m["lat"], "lng": m["lng"], "moments": len(m["m"]), "ref": ref, "changed": b is not None,
+                           "bed": beds.get(at), "told": b is not None and "bed" in b, "seen": at in shown})
         private = [{"name": e.get("name", ""), "lat": e["lat"], "lng": e["lng"], "km": e.get("radius_km", 1), "ref": e}
                    for e in edits.KINDS["private"].entries(edits._text(self.root / nights.FILE) or "")]
         box = true["bbox"] or [-10, 35, 30, 60]
@@ -426,8 +429,8 @@ class Desk:
         return self._map(slug, what, [("line", f"{geo.DIR}/{slug}/{geo.HAND_LINES}", [old] if old else [], new)])
 
     def place(self, asked, by="", answer=None):
-        """Add, change, hide or take away a place. `ref` says which: {"own": its block}, or the
-        name and position that a file gave it."""
+        """Add, change, hide or take away a place, or say whether somebody slept there. `ref` says
+        which: {"own": its block}, or the name and position that a file gave it."""
         slug, ref, do = asked.get("trip"), asked.get("ref"), asked.get("do")
         with self.db() as conn:
             _, title = self._trip(conn, slug)
@@ -449,6 +452,9 @@ class Desk:
         elif do == "hide" and ref and "own" not in ref:
             new = {k: new[k] for k in ("of", "at")} | {"hidden": True}
             what = f"Place hidden: {_short(new['of'])}"
+        elif do in ("slept", "awake") and ref:
+            new["bed"] = do == "slept"
+            what = f"{'Somebody' if new['bed'] else 'Nobody'} slept at {_short(new.get('name') or new['of'])}"
         elif do == "back" and old:
             what, new = f"Place as the files have it: {_short(old.get('of') or old['name'])}", None
         elif do == "away" and old and "of" not in old:

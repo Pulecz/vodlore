@@ -196,19 +196,31 @@ function showCards(y) {
       return { box: s, leave: () => { gone = true; clearInterval(timer); } };
     });
   }
-  for (const m of months) {
-    cards.push(() => beside([p(y.name, "month-of"), h(m.name), p(hoursOnDays(m)), p(m.countries.join(", "))], wall(y.pictures(m, 9, (d) => d), 3)));
-    for (const { v: id, t, title, clip } of m.moments) {
-      cards.push(() => {
-        const v = y.videos[id], play = clip ? elem("button", "play", say("Play here")) : playButton(v, t, title, true);
-        if (clip) {
-          play.type = "button";
-          play.addEventListener("click", () => openClip(v, t, title, `data/clips/${clip}.mp4`, play));
-        }
-        if (play) play.addEventListener("click", () => player?.box.querySelector(".size")?.click());      // big at once
-        return beside([p(m.name, "month-of"), h(title), p(shortDay(v.date)), play], one(id));
-      });
+  // A month is one card: its numbers and chosen moments beside its pictures, those of the moments first.
+  const chosen = (m) => {
+    const ul = elem("ul", "chosen");
+    for (const { v: id, t, title, clip } of m.moments.slice(0, LINES)) {
+      const v = y.videos[id], li = elem("li"), what = elem("span", "what", title);
+      const play = clip ? playSign(elem("button", "play")) : playButton(v, t, title);
+      if (clip) {
+        play.type = "button";
+        play.setAttribute("aria-label", say("Play here: {title}, {time}", { title, time: fmtTs(t) }));
+        play.addEventListener("click", () => openClip(v, t, title, `data/clips/${clip}.mp4`, play));
+      }
+      if (play) play.addEventListener("click", () => player?.box.querySelector(".size")?.click());      // big at once
+      li.append(play, what, elem("span", "when", shortDay(v.date)));
+      ul.append(li);
     }
+    return ul;
+  };
+  for (const m of months) {
+    cards.push(() => {
+      const own = [...new Set(m.moments.slice(0, LINES).map(({ v }) => String(v)))].filter((id) => y.videos[id].pic);
+      const ids = [...own, ...y.pictures(m, 9, (d) => d).filter((id) => !own.includes(id))];
+      const shown = new Set(ids.slice(0, Math.min(3, Math.floor(Math.sqrt(ids.length))) ** 2));      // what the wall has room for
+      return beside([p(y.name, "month-of"), h(m.name), p(hoursOnDays(m)), p(m.countries.join(", ")), m.moments.length ? chosen(m) : null,
+        p(m.moments.length > LINES ? say("and {n} more", { n: m.moments.length - LINES }) : "")], wall(m.ids.filter((id) => shown.has(id)), 3));
+    });
   }
   if (y.longest.length) {
     const [id, seconds] = y.longest[0];
