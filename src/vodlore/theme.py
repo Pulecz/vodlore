@@ -20,9 +20,9 @@ BLOCK_RE = re.compile(r"(:root[^{]*)\{([^}]*)\}")
 TOKEN_RE = re.compile(r"--([a-z0-9-]+)\s*:")
 HEX_RE = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 HEADER = "/* Colours set by this site's owner; loaded after app.css. */\n"
-# the show of a year (#show, D-144) is dark in both themes
-SELECTORS = {None: ':root, :root[data-theme="dark"], :root[data-theme="light"], #show',
-             "dark": ':root, :root[data-theme="dark"], #show',
+# the show of a year (#show, D-144) and its picture to post (#year-picture, D-154) are dark in both themes
+SELECTORS = {None: ':root, :root[data-theme="dark"], :root[data-theme="light"], #show, #year-picture',
+             "dark": ':root, :root[data-theme="dark"], #show, #year-picture',
              "light": ':root[data-theme="light"]'}
 
 

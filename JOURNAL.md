@@ -7,6 +7,7 @@ and stays there. This one starts with the public copy.
 ## Index (newest first)
 | # | Date | Title | Commits | Decisions |
 |---|---|---|---|---|
+| 0002 | 2026-12-28 | A site for people who have never seen it | this commit | D-148 to D-155 |
 | 0001 | 2026-12-28 | Maps that fans made, and a month on one card | this commit | D-146, D-147, D-144, D-123 |
 | 0000 | 2026-12-25 | The first public copy | root | D-105, D-136 |
 

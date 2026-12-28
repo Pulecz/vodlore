@@ -322,6 +322,7 @@ ctx_pad = 1.5           # seconds around a hit in `vodlore search`
 [site]                  # white-label: ALL branding comes from here
 title = "..."
 # footer = "..."
+# made_by = "Sam"      # whom to tell when something should go (D-149)
 # [site.colors]         # any page colour by token name, both themes (D-078)
 # accent = "#4ea1ff"    # one theme: [site.colors.dark] / [site.colors.light]
 
@@ -878,7 +879,7 @@ site/data/
                                 #   (D-114); titles.json has it too, but is 1 MB
   words/top.json     # the Words page before a search (D-122): how many words, 24 said
                                 #   most, three examples; under 1 KB
-  words/index-<c>.json          # shards by slug first char, {word:[count,slug]};
+  words/index-<c>.json          # shards by slug first char, {word:[count,slug,videos]};
                                 #   a shard > ~1 MB gz splits deterministically into
                                 #   two-char shards (index-sa.json, index-a_.json for
                                 #   a one-char word, index-w_c5.json for a word with
@@ -891,6 +892,7 @@ site/data/
   words/<slug>/<year>-<i>.json  # HOT word occurrence pages: year-partitioned,
                                 #   <= 10 k occ/page (~250 KB gz, under the 1 MB-gz ceiling)
   pictures/<video_id>.jpg       # hard links to data/pictures/ (D-119); `pic: 1` in videos.json
+  pictures/large/<video_id>.jpg # 1280 x 720, a few of them (D-150); `pic: 2`
   tokens/<video_id>.json        # per-video stream, fetched only where the moments of a
                                 #   sentence's rarest word can not decide (section 16)
   geo/<collection_slug>/routes.geojson  # FeatureCollection, one MultiLineString per day,
@@ -1061,16 +1063,29 @@ this site is never the easy way.
 
 ## 17. Site pages `[draft - v1 shell in M3]`
 
-- `index.html` - archive home: stream calendar (one row a year, one 11 px square a week,
-  a click filters to that week, D-079), facet bar (year / collection / language / title
-  substring, accent-folded; `y=`, `c=`, `l=` in the URL), video list with chapters. A
-  trip's weeks are edged; the Trips panel (T-027) draws the routes on a small SVG map and
-  filters the list by a trip. A row is a picture (D-119) with the length on it, the title,
-  the date, the trip and day as a link to that day, and a button that opens the chapters.
-  In one column, up to 1073 px, the search box and six streams come first, then the trips
-  (on a tablet the map beside their names, T-083), then the calendar; on a phone its year
-  fits the width; "Calendar" and "Trips" jump there, "Filters" opens the rest,
-  and a press down there scrolls back to the list (T-063).
+- `index.html` - the first page (D-153). On top, for somebody who has never seen the
+  site: one sentence on what it is, how many streams and words, one field, three texts
+  to try, the year of the newest stream as a picture with "Show it" and "Open the year",
+  and three moments: those marked for a new viewer, then the newest, each of another
+  stream. *The field* searches titles and chapters (substring, accent-folded) while
+  somebody types, and what was said. A single word gets its number from one index file,
+  "boat was said 79 times in 12 videos", after a pause of a quarter of a second; Enter
+  or "Show every place" opens the Words page with the filters that are on. A sentence
+  gets no number here, because it would cost the files of its rarest word. While
+  something is asked for, what greets a visitor is gone, so the answer stands at the
+  top. An archive without words promises none and has the field for titles alone.
+  *Below:* the list, the newest first, with the filters year, trip, country and language
+  in one line (`y=`, `c=`, `p=`, `l=` in the URL). A row is a picture (D-119) with the
+  length on it, the title, the date, the trip and day as a link to that day, and a
+  button that opens the chapters. Beside it the Trips panel (T-027), which draws the
+  routes on a small SVG map and filters the list by a trip, today's day in other years,
+  and the stream calendar: one row a year, one square a week, 24 px high to press; a
+  click filters to that week (D-079), a trip's weeks are edged. *In one column,* up to
+  1073 px, six streams come before the trips and the calendar (on a tablet the map
+  beside their names, T-083). On a phone the first stream begins on the first screen and
+  the three moments stand below the list; "Start here", "Calendar" and "Trips" jump
+  there, "Filters" opens the rest, and a press down there scrolls back to the list
+  (T-063).
 - `words.html` before a search - three examples to press (a word, a sentence, either of
   two), "Said most" and the confirmed words of each trip, all from the archive itself
   (D-122, T-063).
@@ -1225,34 +1240,94 @@ and the map's pane link to it.
 longest, week, words, different, silent, later, countries: [[code, name, number, first
 day, months]], challenges, said}}`. Parts without content are not there. A video without a
 date is in no year. `year.py` counts with the functions of `stats.py` and `recap.py`, so
-the pages agree. From top to bottom: tiles; a square for each day, darker with more hours;
-hours per month; the world in Equal Earth, where every country has its true size, cut to
-where the year went, the countries lit in the order of the visits, new ones in another
-colour; a panel for each month with one picture a week and its chosen moments; longest
-streams, trips, challenges, confirmed words, counters. A year that still runs says until
-which day it is counted. Rules:
+the pages agree. From top to bottom (D-152):
+
+1. Five numbers in one line, and "Show it".
+2. *The best of the year:* up to five chosen moments with a picture, each of another stream,
+   those for a new viewer first and then the newest. One is large. A press plays it. A year
+   without moments begins with 3.
+3. The world in Equal Earth, where every country has its true size, cut to where the year
+   went, the countries lit in the order of the visits, new ones in another colour. Beside
+   it a square for each day, darker with more hours, hours per month, and the longest run
+   and stream in one sentence. Without a country the hours stand beside the squares.
+4. *Month by month:* cards of one height, so no month leaves a hole: a picture with the
+   name on it, one line of countries, two lines, a foot. The lines are chosen moments as
+   they happened; where there are fewer, the longest streams, pale and without a sign to
+   play. "Show more" opens the others. On a phone a year that runs begins with its newest
+   month.
+5. Longest streams, trips, challenges, confirmed words, counters.
+
+A year that still runs says until which day it is counted. Rules:
 
 - Places, moments, confirmed words and challenges wait like a route (D-107); hours do not.
 - It never says how many days were off, and compares no year with another.
-- At most 60 pictures, asked for as they come near the screen: a server gives one address
-  so many at once and no more. The outlines (1.5 MB) are loaded only when the map is
+- At most 17 pictures, one a month and five moments, asked for as they come near the
+  screen: a server gives one address so many at once and no more. No picture stands there
+  twice while there is another. The large one (D-150) is taken only where the small one
+  would be drawn wider than it is. The outlines (1.5 MB) are loaded only when the map is
   reached.
-- No tab. The first line of the first page leads to it, with the days live: the year of the
-  newest stream, and through its January the year before. The year chosen on the Streams
-  page and the months on Stats link to it too. (Until 2026-12-28 only those two did, and
-  the owner looked for the page and did not find it.)
+- The tab "Years" leads to it from every page (D-148), and a picture on top of the first
+  page (D-153), with the days live: the year of the newest stream, and through its
+  January the year before. The year chosen on the Streams page and the months on Stats
+  link to it too. (It had no tab at first, then only that line, which was hard to
+  find.) Seven tabs fit in one line from 390 pixels on; links
+  of the operator stand in a second one.
 
 *The show.* "Show it" lays one card at a time over the whole window, in full screen, dark
 in both themes, in letters that are read from a sofa or in the corner of a stream. Next:
 right, down, space, PageDown, a click, a swipe to the left. Back: left, up, PageUp, a
 click on the left third. Escape closes a player first and then the show. Nothing goes on
 by itself and nothing makes a sound unasked. The bar with the buttons hides after 2.5
-seconds. A month is one card: its numbers and its chosen moments, up to six, each with a
-play button that opens large, beside the pictures of its streams. (Until 2026-12-28 each
-moment was a card of its own; with thirty moments the show had 51 of them, too
-many to sit through.) `&show=1` opens it without a press and without full screen, for the
-browser of a streaming program. Pictures are at most 480 pixels wide, because they have
-320.
+seconds. `&show=1` opens it without a press and without full screen, for the
+browser of a streaming program.
+
+*A picture to post (D-154).* "Save as a picture", beside "Show it" and on the last card of
+the show, writes a PNG of 1600 x 900: the year, the name of the site, four numbers, the map
+with its countries, six photos. Without a country it shows four larger photos in the place
+of the map. The browser draws it (`yearpicture.js`) from files of the site and hands over a
+file; nothing is sent. It leaves the login for good, so:
+
+- No title of a stream, because a title may name a town. The finest place is a country.
+- No photo of a stream whose places still wait. `later` in `years.json` is the list of
+  them; the page shows only how many they are.
+- One photo a month, from the first month to the last: a chosen moment, else the first
+  stream in a new country, else the longest. A photo that does not come is left out.
+
+*Which country is this? (D-155).* A game on a page of its own, `guess.html`: ten pictures of
+streams, four countries each, then the stream with its title and "Play here". The first
+page leads to it; it has no tab, "Map" is marked there. `guessRound` in `wordlib.js` draws
+the ten from `places.json`, so the page knows no more than the map: a stream whose place
+still waits is no question.
+
+- Everybody gets the same ten on one day. The day is the seed, a hash of it and of each
+  stream draws the lots, and no server is asked. The day is the visitor's own, and an
+  export changes the ten. The answers so far stay in the browser.
+- No question from a stream in two countries, from one without a picture, or from one that
+  went from YouTube.
+- A country with many streams comes more often, but not in proportion. Two of the three
+  wrong ones are from the same part of the world.
+- The title is not in the page before the answer, because many titles carry the flag. It is
+  in `videos.json`; who looks there spoils only their own game.
+- It needs ten such streams and four countries. Otherwise the first page has no card.
+  `[features] guess = false` removes it.
+
+*Its cards (D-151).* The cards that tell of a place or a day are pictures over the whole
+screen, with the words on their darkened lower part, because a face is in the upper one:
+
+- A month: its longest stream that is on none of its moments, then the numbers, and the
+  chosen moments with a play button that opens large. Three or fewer have a picture each,
+  more of them are a list of up to six. (Until 2026-12-28 each moment was a card of its
+  own; with thirty moments the show had 51 of them, too many to sit through.)
+- The countries that were new: all on one card, up to 24, each with its picture, its name
+  and its first day. The last row is as wide as the others.
+- A trip with a route: its map, up to five days named on it, and three of its streams. A
+  trip without one: its largest picture and three streams.
+- The end: the pictures of the year, four numbers, and "Again".
+
+Two cards show the same picture only when there is no other. The large picture of the next
+card is asked for in advance. Without a large one (D-150) a month is as it was before:
+small pictures, at most 480 pixels wide, beside its words. The size of a name follows its
+longest word, so no word is broken in two.
 
 **Moments (section 19, T-042).** `moments.html`: the operator's chosen moments as cards,
 "start here" for a new viewer (`start = true`), by trip and tag (`?k=`, `?c=`). The tab and
@@ -1262,6 +1337,10 @@ and every second time from the chapters while fewer than 20 are chosen. It knows
 the site knows, so never a minute that was taken out, and it passes by chapters that name a
 stalker, an assault or a break-in (D-114, `[site] never_random`): the export marks them in
 `titles.json`, and search and lists show them as before.
+"Copy" (D-154), on the card of a moment, on that card and in the player, copies the title
+and the link with its second, for a chat that plays it. Only the last one pressed says
+"Copied".
+
 "Suggest this moment", on that card and in the player, copies one line, a link and a name.
 Nothing is sent. `vodlore moments add` reads such lines from its input, so a stranger's
 text never passes a shell. `[features] random = false` and `suggest = false` remove them.
@@ -2652,6 +2731,14 @@ the dates of the revision that locked them.
 | D-145 | 2026-12-28 | Before vodlore is public, the public copy stands where only chosen people can read it. `LICENSE-EXCEPTION` stands as it is. From the first push on the copy gets commits on top (D-156: it is renewed once, before that day); their messages are read by strangers | 2 | Owner, 2026-12-28. Ruled out: this repo with its history, which names the streamer and cannot be taken back once cloned. Against it: they see no history, and links to the public pages are dead until then |
 | D-146 | 2026-12-28 | A map that a fan made on Google My Maps can become a trip: its pins name a stream and a second. `geo import` takes the link (one download with `curl` from google.com, on request only) or the file. Pins in mainland China are moved back by the known shift of Chinese maps. A pin where somebody slept is hidden like a night of a route, and doubt hides. The way between pins is dashed and has no kilometres. The site says "marked by a fan", a name only when that person wants it | 21 | Owner, 2026-12-28 (dashed lines; "marked by a fan"; one command now, moderators later). Ruled out: pins only, because the order is lost; a link to the map, because it shows the hotels. Against it: a bed that was pinned once, under a name that does not say so, shows until a person marks it |
 | D-147 | 2026-12-28 | `[[site.links]]`: links of the operator behind the tabs of the site, a title and an address (a path inside the site or `https://`). None by default, and then the menu keeps its bytes | 17 | an open game alternatives catalogue, 2026-12-28, for a page that lies beside an archive. Ruled out: naming that page in the program. Against it: the menu is full on a phone |
+| D-148 | 2026-12-28 | A tab "Years" on every page, for an archive with a dated stream; D-144 had none on purpose. It is called "Years" and not by a number, because a name that changes at New Year needs the day of the export, and the same data has to give the same bytes | 17 | The page was hard to find on the day it was uploaded. Against it: seven tabs, which on a phone of 360 pixels are two lines |
+| D-149 | 2026-12-28 | `[site] made_by = "NAME"` writes "Unofficial, made by a fan. Should something go? Tell NAME." at the bottom of every page, in the language of the page. Without it there is no line; `footer` stays the operator's own text above it | 17 | Owner, 2026-12-28, before showing the site to people who do not know it. Ruled out: `footer` alone, which stands in one language. Against it: everybody knows whom to write to |
+| D-150 | 2026-12-28 | A picture that a page shows over the whole screen is asked for in 1280 x 720, too (`maxresdefault`, `data/pictures/large/`): of each chosen moment, the longest stream of a month and of a trip, the longest of a year, and one for each country that was new. No other video. The rules of D-119 hold for both sizes: once, no cookies, stop at a refusal, `picture = false` takes both away. A country that still waits (D-107) asks for none, because a large picture would tell of it | 9, 17 | Owner, 2026-12-28, with the drawings of the show. Ruled out: large ones for every video (2,800 of them, about 400 MB). Against it: 191 more files, 25 MB, and a face in 1280 pixels |
+| D-151 | 2026-12-28 | A card of the show that tells of a month, a trip or the new countries is a picture, or a map, over the whole screen, with the words on it (section 17) | 17 | Owner, 2026-12-28, accepted the drawings of T-102. Ruled out: a card for each new country (14 more cards), and a picture that moves slowly, which costs a weak computer its frames. Against it: a face can be cut on a tall phone, because nobody knows where it is in a picture |
+| D-152 | 2026-12-28 | The page of a year begins with its best moments, and its months are cards of one height (section 17). Changes the order of D-144 and its picture for each week | 17 | Owner, 2026-12-28, accepted the drawings of T-102. The moments began after 900 pixels, and two months without one left holes. Ruled out: months without moments left out, because a year has twelve. Against it: four of five pictures of a week are gone; the show and the list of streams have them |
+| D-153 | 2026-12-28 | The first page says what the site is and has one field for titles and for what was said. The year is a picture there, the calendar stands beside the list (section 17). Changes the place of the calendar of D-079 | 17 | Owner, 2026-12-28, accepted the drawings of T-102. A visitor saw a calendar and a list; nothing said that every word can be searched, and that search was a tab further. Ruled out: results of the words on the first page itself, a second Words page to keep; a number for a sentence, up to 4 MB for one key press. Against it: the first stream begins lower than before, on a desktop at the lower edge of the first screen |
+| D-154 | 2026-12-28 | A year is saved as one picture to post, made by the browser, and a moment is copied as title and link (section 17) | 17 | Owner, 2026-12-28, chose both and accepted the drawing. The site stands behind a login; a picture and a link go where people talk. Ruled out: a picture made by the export, one more file for each year and language; sharing buttons of other sites (D-004). Against it: what is posted cannot be taken back, so it holds less than the page does |
+| D-155 | 2026-12-28 | A game on the site: which country is this? Ten pictures a day, the same for everybody (section 17) | 17 | Owner, 2026-12-28, chose it and accepted the drawing. It gives somebody who does not know the streamer something to do, and people in a chat something to compare. Ruled out: a table of the best, which needs a server and names; a question written by hand each day. Against it: the ten change when the site is exported in the middle of a day, and a photo may show a sign with the name of the place |
 
 ## Benchmarks by id (LIVING, append only)
 

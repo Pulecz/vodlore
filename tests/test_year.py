@@ -67,12 +67,30 @@ def test_countries_stand_in_the_order_of_this_year(arch):
     conn.executemany("INSERT INTO visits VALUES (?,?,?)", [(3, "KR", "stream"), (1, "JP", "stream"), (1, "KR", "stream"), (2, "JP", "stream"),
                                                           (4, "TW", "stream"), (2, "DE", "transit")])
     out = year.build(conn)
-    assert out["2023"]["countries"] == [["KR", "South Korea", 1, "2023-06-01", [6]]]
-    assert out["2024"]["countries"] == [["TW", "Taiwan", 2, "2024-01-02", [1]], ["JP", "Japan", 3, "2024-03-01", [3]],
-                                        ["KR", "South Korea", 0, "2024-03-01", [3]]], "0: an earlier year had been there"
+    assert out["2023"]["countries"] == [["KR", "South Korea", 1, "2023-06-01", [6], 3]]
+    assert out["2024"]["countries"] == [["TW", "Taiwan", 2, "2024-01-02", [1], 4], ["JP", "Japan", 3, "2024-03-01", [3], 2],
+                                        ["KR", "South Korea", 0, "2024-03-01", [3], 1]], "0: an earlier year had been there; the picture is of a stream in one country"
     wait = year.build(conn, waiting={1, 2})["2024"]
-    assert [c[0] for c in wait["countries"]] == ["TW"] and wait["later"] == 2
+    assert [c[0] for c in wait["countries"]] == ["TW"] and len(wait["later"]) == 2
     assert wait["hours"] == out["2024"]["hours"], "hours tell no place"
+
+
+def test_what_a_year_shows_large(arch):
+    """The longest of each month and of the trip, a chosen moment, the longest stream, a new country: no other."""
+    root, _, conn = arch
+    conn.execute("DELETE FROM video_collections")
+    for vid, date, title, hours in ((10, "2022-05-01", "Lake (1/2)", 3), (11, "2022-05-01", "Lake (2/2)", 4), (12, "2022-05-02", "Hill", 5), (13, "2022-05-03", "Moor", 1),
+                                    (14, "2022-05-04", "Bog", 1), (15, "2022-05-05", "Fen", 1), (16, None, "When?", 9), (17, "2022-06-01", "New", 1), (18, "2022-06-02", "Old", 2)):
+        add(conn, vid, date, title, hours)
+    conn.execute("INSERT INTO visits VALUES (13, 'PT', 'stream')")
+    conn.execute("INSERT INTO visits VALUES (15, 'PT', 'stream')")
+    conn.execute("INSERT INTO moments (video_id, t, title, tags, start) VALUES (14, 60, 'Frogs', '[]', 0)")
+    conn.execute("INSERT INTO video_collections (video_id, collection_id) VALUES (17, 1)")
+    every = set(range(1, 19))
+    assert year.pictured(conn, every) == [1, 3, 18, 17, 14, 13, 12, 10], "the newest first; none without a date"
+    assert 14 not in year.pictured(conn, every, waiting={14}) and 13 not in year.pictured(conn, every, waiting={13})
+    assert 15 in year.pictured(conn, every, waiting={13}), "the country is new with its next stream"
+    assert year.pictured(conn, every - {12}) == [1, 3, 18, 17, 14, 13, 11, 10], "the next longest, when one has no picture"
 
 
 def told(arch, text, **kw):

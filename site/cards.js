@@ -63,7 +63,7 @@ function momentCards(videos, trips) {
     const foot = elem("div", "card-foot");
     if (v.rm) foot.append(elem("span", "side-meta", say("removed from YouTube, text kept")));
     else foot.append(videoLink(v, m.t, "", say("Open at {time}", { time: fmtTs(m.t) })), playButton(v, m.t, m.title, true));
-    if (!v.rm) foot.append(keepButton(v, m.t, m.title, m.len),
+    if (!v.rm) foot.append(keepButton(v, m.t, m.title, m.len), copyButton(v, m.t, m.title),
       changeButton(say("Suggest a change"), { kind: "moment", v, t: m.t, title: m.title, tags: m.tags, seconds: m.len,
         about: trip ? onDay(trip.title, day) : streamName(v).name }, () => box));
     text.append(elem("h3", "", m.title),

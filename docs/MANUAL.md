@@ -370,7 +370,13 @@ serves the copies, so no visitor asks YouTube. When YouTube refuses, the run sto
 so; the next one goes on where it was. An empty file means that YouTube has no picture;
 delete the file to ask again. About 3,000 videos take a quarter of an hour and 40 MB.
 
-`picture = false` in the overrides file keeps one picture off the site.
+A few come a second time, large (1280 x 720, `data/pictures/large/`): those that the page of a
+year and its show put over the whole screen. That is the stream of each chosen moment, the
+longest of every month, trip and year, and one for each new country. A new moment on the desk
+gets its large picture with the next `vodlore pictures` or `vodlore update`; until then the
+small one stands there.
+
+`picture = false` in the overrides file keeps both pictures of one stream off the site.
 
 ### `vodlore super`
 
@@ -530,17 +536,23 @@ The pages fetch data over HTTP and never work from a `file://` open.
 
 ## The site's pages
 
-**Streams** (the home page) lists every video. Each square of the calendar is one week;
-the stronger its colour, the more hours were streamed that week, compared with this
+**Streams** (the first page) begins with what a new visitor needs: what the site is, one
+field, the newest year as a picture, and three moments. **The field** finds titles and
+chapters while somebody types, and says how often a single word was said. **Enter** or
+**Show every place** opens the Words page with all of them. The three moments are those with
+`start = true`; where there are fewer, the newest ones. The three texts beside "Try" come
+from the archive itself; `not_said_most` under `[site]` keeps a word out of them.
+
+Below it stands every video, the newest first. The filters narrow by year, trip, country
+and caption language; **Clear filters** resets them all. Each square of the calendar is one
+week; the stronger its colour, the more hours were streamed that week, compared with this
 archive's other weeks. Click a square to see only that week, click it again to undo. With
-the keyboard, Tab reaches the calendar and the arrow keys move inside it. The filters
-below narrow by year, collection, caption language and title; **Clear filters** resets
-them all. The title filter also finds chapters: they are listed under their stream, each
-with its time. Every stream shows its small picture (see `vodlore pictures`) and its
-length; **12 chapters** opens them below it. A title is shown without its date and its
-"[ Part 2 ]", because both stand under it; the filter still finds the whole title as YouTube
-has it. On a phone and on a tablet the streams come first; on a phone **Trips** and
-**Calendar** jump further down, **Filters** opens the rest.
+the keyboard, Tab reaches the calendar and the arrow keys move inside it. Chapters that
+match the field are listed under their stream, each with its time. Every stream shows its
+small picture (see `vodlore pictures`) and its length; **12 chapters** opens them below it.
+A title is shown without its date and its "[ Part 2 ]", because both stand under it; the
+field still finds the whole title as YouTube has it. On a phone **Start here**, **Calendar**
+and **Trips** jump further down, **Filters** opens the rest.
 
 **English and Korean.** The site speaks the language of the visitor's browser; the button at
 the top right names the other one. Titles and what was said stay as they are. The Korean was
@@ -603,11 +615,15 @@ said. A trip of more than 62 days shows months. If none of your collections is a
 tab is called **Series**; without collections there is no tab. What you can add to the
 page is in "What a trip's page tells".
 
-**One year on one page** opens from the Streams page (choose a year, then "2024 on one page")
-and from Stats. It shows the hours, every day as a square, the countries in the order of the
-visits, each month with pictures and your chosen moments, and the records. **Show it** makes
-it a show for a stream or a television: one thing at a time, over the whole screen. See "The
-page of a year".
+**One year on one page** opens from the tab **Years**, from the Streams page (choose a year,
+then "2024 on one page") and from Stats. It begins with the best of the year: up to five of
+your chosen moments, those with `start = true` first and then the newest. Then come the
+countries in the order of the visits, every day as a square, the twelve months with two
+lines each, and the records. A month without a chosen moment names its longest streams. **Show it** makes
+it a show for a stream or a television: one thing at a time, over the whole screen. **Save
+as a picture** makes one picture of the year to post in a chat: numbers, countries and six
+photos, no title, and nothing of a stream whose places still wait. Your browser draws it and
+saves it with your downloads; nothing is sent. See "The page of a year".
 
 **Play here**, the small triangle beside a time, plays that moment in a player at the
 lower right of the page. A time itself still opens YouTube in a new tab. YouTube is asked
@@ -623,6 +639,9 @@ play_here = false
 Open the preview as `http://localhost:8000`, never as `127.0.0.1`: YouTube may refuse to
 play on a page whose address is a number.
 
+**Copy**, two sheets of paper on the card of a moment, takes its title and the link with its
+second. Pasted into Discord, the link plays there from that second.
+
 **Keep** puts a moment into the visitor's own list: on the Moments page, in the player and in
 the random moment. The list stands on top of the Moments page. It has a name, an order and a
 length for each moment; **Play all** plays one after another; **Copy the link** gives an address
@@ -632,9 +651,18 @@ browser and is sent to nobody, you neither. `my_list = false` under `[features]`
 **On this day**: the first page names up to four streams of today's day and month, one of each
 other year. `on_this_day = false` under `[features]` removes the line.
 
+**Which country is this?** is a game: ten pictures of streams, four countries each. Keys 1
+to 4 answer. After each answer comes the stream with its title, and at the end one line to
+copy into a chat. Everybody gets the same ten on one day, and new ones the next; **Another ten**
+draws more. The first page leads to it, as soon as ten streams with a picture have a country
+and there are four countries. A stream whose place still waits is never asked. After a new
+export the ten of that day are others, so export before you post your result.
+`guess = false` under `[features]` removes it.
+
 The address bar always holds the current search and filters (`?q=`, `y=`, `c=`, `l=`, `p=`
 for a country, `w=` for a week, `d=` for a trip's day: its number on the map, its date on
-the trip's page), so a link to a result can be shared. The title filter is not part of it.
+the trip's page), so a link to a result can be shared. What stands in the
+field of the first page is not part of it.
 A link to a video always opens a new tab.
 
 ### Title, footer and colours
@@ -646,7 +674,8 @@ by hand.
 ```toml
 [site]
 title = "My Streamer Archive"
-footer = "Unofficial fan archive"
+footer = "Hello from the team"
+made_by = "Sam"          # a site made by a fan: whom to tell when something should go
 
 [site.colors]            # both themes
 accent = "#e0a030"
@@ -654,6 +683,11 @@ accent = "#e0a030"
 [site.colors.light]      # only the light theme (there is also: dark)
 accent = "#8a5a00"
 ```
+
+`made_by` writes "Unofficial, made by a fan. Should something go? Tell Sam." at the bottom of
+every page, in English or Korean like the page. Use it when the streamer did not ask for the
+site: people see that it is not official, and somebody who is in a stream knows whom to ask.
+Leave it out for a site of the streamer's own.
 
 **A link of your own in the menu.** Put your files into `site/extra/`, which an export leaves
 alone, and name them at the end of `vodlore.toml`:
@@ -1344,9 +1378,9 @@ take it out.
 
 ## The page of a year
 
-Every year with a stream has a page, `year.html?y=2024`. The first page of the site begins
-with a link to the newest one, and in January to the year before; **Stats** leads to every
-year. The numbers need nothing from you.
+Every year with a stream has a page, `year.html?y=2024`. The tab **Years** opens the newest one,
+and "Another year" on it the others. The first page of the site shows the newest one as a
+picture, and in January the year before. The numbers need nothing from you.
 Two things make it a recap instead of a table, and only a person can choose them. Both are
 on the page **Year** of `vodlore admin`:
 

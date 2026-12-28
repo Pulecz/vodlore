@@ -25,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from vodlore import archive, collections, counters, db, export, geo, indexer, moments, places, recap  # noqa: E402
+from vodlore import pictures as small  # noqa: E402
 
 NAME = "The Slow Road"
 MARK = "DEMO.txt"
@@ -214,7 +215,7 @@ LANDS = [((92, 74, 60), (58, 48, 44)), ((74, 120, 72), (44, 82, 58)), ((60, 104,
 def picture(n, look, w=320, h=180):
     rng = random.Random(f"look {n}")
     (top, low), (far, near) = SKIES[rng.randrange(len(SKIES))], LANDS[look]
-    sun, waves = (rng.uniform(0.15, 0.85) * w, rng.uniform(0.2, 0.5) * h, rng.uniform(9, 17)), [rng.uniform(0, 6.28) for _ in range(4)]
+    sun, waves = (rng.uniform(0.15, 0.85) * w, rng.uniform(0.2, 0.5) * h, rng.uniform(9, 17) * w / 320), [rng.uniform(0, 6.28) for _ in range(4)]
     ridge = [[h * (base - amp * (math.sin(x * f / w + waves[i]) + 0.5 * math.sin(2.3 * x * f / w + waves[i + 2])))
               for x in range(w)] for i, (base, amp, f) in enumerate(((0.62, 0.10, 7), (0.78, 0.06, 11)))]
     rows = []
@@ -227,20 +228,21 @@ def picture(n, look, w=320, h=180):
     return b"".join(rows)
 
 
-def pictures(m):
-    """data/pictures/, drawn here and packed by ffmpeg; without ffmpeg the streams have none."""
+def pictures(m, only=None):
+    """data/pictures/, drawn here and packed by ffmpeg; without ffmpeg the streams have none. `only`:
+    the large ones of these videos, drawn with twice the points and doubled again by ffmpeg."""
     if not shutil.which("ffmpeg"):
         print("demo: no ffmpeg, so the streams have no pictures")
         return
-    out = m.root / "data/pictures"
+    out, w, h = (m.root / "data/pictures", 320, 180) if only is None else (m.root / "data/pictures/large", 640, 360)
     out.mkdir(parents=True, exist_ok=True)
-    todo = [v for v in m.videos if not (out / f"{yid(v['n'])}.jpg").exists()]
+    todo = [v for v in m.videos if (only is None or yid(v["n"]) in only) and not (out / f"{yid(v['n'])}.jpg").exists()]
     for i in range(0, len(todo), 30):
         some = todo[i:i + 30]
-        with subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "320x180", "-i", "-",
-                               "-q:v", "4", "-start_number", "0", str(out / "new%02d.jpg")], stdin=subprocess.PIPE) as p:
+        with subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-i", "-",
+                               *([] if only is None else ["-vf", "scale=1280:720"]), "-q:v", "4", "-start_number", "0", str(out / "new%02d.jpg")], stdin=subprocess.PIPE) as p:
             for v in some:
-                p.stdin.write(picture(v["n"], v["look"]))
+                p.stdin.write(picture(v["n"], v["look"], w, h))
         for k, v in enumerate(some):
             (out / f"new{k:02d}.jpg").rename(out / f"{yid(v['n'])}.jpg")
 
@@ -281,6 +283,7 @@ def build(root, today, lines=420, weeks=104):
     indexer.index(conn, cfg, root, now=noon.timestamp())
     with contextlib.redirect_stdout(io.StringIO()):          # every line of it says how to undo it
         diary(m, conn)
+    pictures(m, set(small.wanted_large(conn, root)))
     export.export(conn, cfg, root, today=today)
     conn.close()
     return len(m.videos)

@@ -47,7 +47,7 @@ def test_it_has_what_a_page_can_go_wrong_with(built):
     assert len(trips) == 3 and data(built, "moments.json") and data(built, "recap.json") and data(built, "places.json")
     goats, soup = data(built, "counters.json")
     assert goats["n"] > 9 and len(goats["trips"]) > 1 and soup["every"] and soup["n"] > 9
-    assert (built / "site/data/pictures").is_dir()
+    assert list((built / "site/data/pictures/large").glob("*.jpg")), "the show has something to show large"
 
 
 def test_five_nights_in_one_hotel_are_on_no_page(built, demo):

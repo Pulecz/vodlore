@@ -248,17 +248,20 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
     colours = site_colours(cfg)  # so does a bad [site.colors]
     preview.picture(cfg.site)
     feed.address(cfg.site)
+    preview.made_by(cfg.site)
     for title, href in preview.links(cfg.site):
         if not href.startswith("https://") and not (root / "site" / re.split("[?#]", href)[0]).exists():
             print(f"export: the menu leads to {href} ({title}), which is not in site/ yet")
     _copy_shell(w, conn, cfg.site)
     w.emit("theme.css", colours)
     stopset = stopwords(cfg, root)
-    shown = pictures.ready(conn, root)
+    shown, large = pictures.ready(conn, root), pictures.ready(conn, root, pictures.LARGE)
     never, unasked = takeout.never_random(cfg), takeout.not_said_most(cfg)
-    chapters = _emit_singles(conn, w, trips, tiles, root / tiles_mod.TILES, never, shown, hold, cfg.site)
+    chapters = _emit_singles(conn, w, trips, tiles, root / tiles_mod.TILES, never, {v: 2 if v in large else 1 for v in shown}, hold, cfg.site)
     for vid, path in shown.items():
         w.link(f"data/pictures/{vid}.jpg", path)
+    for vid, path in large.items():
+        w.link(f"data/pictures/large/{vid}.jpg", path)
 
     diary = _diary(conn, limit, cfg, root)
     for m in diary.get("data/moments.json", ()):      # files before the list that names them
@@ -271,7 +274,7 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
     if "data/places.json" in diary:
         w.emit("data/countries.geojson", dumps(places_mod.outlines()))
 
-    totals = _nonhidden_totals(conn)
+    totals, spread = _nonhidden_totals(conn)
     # a word that entered or left the stopword list gains or loses its files
     flipped = stopset ^ _exported_stopwords(w.site, stopset)
     dirty_words, dirty_vids, years = _scope(conn, full, totals, flipped)
@@ -281,7 +284,7 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
     stats = stats_mod.build(conn, len(totals))
     w.emit(stats_mod.NAME, dumps(stats))
     _sweep(conn, cfg, w, root, dirty_words, dirty_vids, years, stopset)
-    _emit_word_index(conn, w, stopset, totals, stats, [*never, *unasked])
+    _emit_word_index(conn, w, stopset, totals, spread, stats, [*never, *unasked])
     into = translated.emit(conn, w, stopset, _emit_shards)
     # meta.json carries the stopword list and goes LAST: a crash before this line
     # leaves the old list on disk, so the next run still sees which words flipped
@@ -294,6 +297,8 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
         meta["satellite_tiles"] = tiles["satellite"]  # D-096
     if shown:
         meta["pictures"] = len(shown)
+    if large:
+        meta["large_pictures"] = len(large)
     if feed.address(cfg.site):
         meta["feed"] = feed.NAME
     if drawn := sum(1 for _, found in chapters if any(len(c) == 2 for c in found)):
@@ -410,7 +415,7 @@ def diary_pending(conn, site_dir, limit, cfg=None):
     except (OSError, ValueError):
         meta = {}
     return (meta.get("tr_rev") != translated.rev(conn)
-            or meta.get("pictures", 0) != len(pictures.ready(conn, Path(site_dir).parent))
+            or [meta.get("pictures", 0), meta.get("large_pictures", 0)] != [len(pictures.ready(conn, Path(site_dir).parent, x)) for x in (pictures.DIR, pictures.LARGE)]
             or meta.get("diary_rev") != _diary_rev(_diary(conn, limit, cfg, Path(site_dir).parent)))
 
 
@@ -430,7 +435,7 @@ def _emit_singles(conn, w, trips, tiles, tdir, quiet, shown, hold, site):
         if rm:
             entry["rm"] = 1
         if vid in shown:
-            entry["pic"] = 1
+            entry["pic"] = shown[vid]     # 2: there is a large one, too (D-150)
         lang = track_lang(subs_path)  # the indexed track's language (D-066)
         if lang:
             entry["lang"] = lang
@@ -534,10 +539,13 @@ def _scope(conn, full, totals, flipped=()):
 
 
 def _nonhidden_totals(conn):
-    """{word_id: occurrences in non-hidden videos}, every word, one pass."""
-    return dict(conn.execute(
-        "SELECT p.word_id, SUM(p.n) FROM postings p JOIN videos v ON v.id=p.video_id "
-        "WHERE v.off_site=0 GROUP BY p.word_id"))
+    """{word_id: occurrences in non-hidden videos} and {word_id: number of these videos}, one pass."""
+    totals, spread = {}, {}
+    for wid, n, videos in conn.execute(
+            "SELECT p.word_id, SUM(p.n), COUNT(*) FROM postings p JOIN videos v ON v.id=p.video_id "
+            "WHERE v.off_site=0 GROUP BY p.word_id"):
+        totals[wid], spread[wid] = n, videos
+    return totals, spread
 
 
 def _sweep(conn, cfg, w, root, dirty_words, dirty_vids, years, stopset):
@@ -615,13 +623,13 @@ def _sweep(conn, cfg, w, root, dirty_words, dirty_vids, years, stopset):
     # pending) generates nothing - deletion scope handles a formerly-exported one.
 
 
-def _emit_word_index(conn, w, stopset, totals, stats, quiet):
+def _emit_word_index(conn, w, stopset, totals, spread, stats, quiet):
     rows = conn.execute("SELECT w.id, w.word, w.slug FROM words w").fetchall()
     entries = [(word, totals.get(wid, 0), slug, wid) for wid, word, slug in rows
                if totals.get(wid, 0) > 0 and word not in stopset]
     w.emit("data/words/top.json", dumps(
         landing.build(conn, [(word, n, wid) for word, n, _, wid in entries], stats, stopset, quiet)))
-    _emit_shards(w, "data/words/", {word: [n, slug] for word, n, slug, _ in entries},
+    _emit_shards(w, "data/words/", {word: [n, slug, spread[wid]] for word, n, slug, wid in entries},
                  {word: slug for word, _, slug, _ in entries})
 
 

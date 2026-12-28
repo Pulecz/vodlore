@@ -63,6 +63,7 @@ max_height = 1080       # cap fetched clip resolution; 0 = source resolution
 [site]                  # white-label: ALL branding comes from here
 title = ""
 # footer = ""
+# made_by = "Sam"         # a fan-made site: "Unofficial, made by a fan. Should something go? Tell Sam."
 # preview = "https://example.org/extra/preview.jpg"   # the picture a shared link shows
 # address = "https://example.org/archive/"   # of the site itself: then it has a feed of new streams
 # keep_removed = true     # a stream deleted on YouTube leaves the site; true keeps it

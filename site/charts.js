@@ -5,12 +5,6 @@
 const bigN = (n) => (language !== "en" && n >= 1e4 ? new Intl.NumberFormat(LANGUAGES[language].locale, { notation: "compact", maximumFractionDigits: 1 }).format(n)
   : n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e4 ? `${Math.round(n / 1e3)} k` : fmtN(n));
 
-function pageLink(href, text) {
-  const a = elem("a", "", text);
-  a.href = href;
-  return a;
-}
-
 function statTile(name, number, ...note) {
   const box = elem("div", "stat-tile panel");
   const small = elem("span", "side-meta");
@@ -56,8 +50,8 @@ const FEW = 14;         // as many bars have room for a number and a name each
 // `rows`: [[name, number, address, more to say, short name], ...]; a row without an address is
 // a day off, and a function in its place makes a button. The number stands over the highest
 // and the last bar, with `every` over each; the others say it under the pointer and to a
-// screen reader. More than FEW bars are drawn closer, and only some of them have their name
-// below.
+// screen reader. More than FEW bars are drawn closer: only some of them have their name below,
+// and only the highest has a number, which over a lower one would cover its neighbour.
 function bars(box, rows, unit, { short = (n) => fmtN(Math.round(n)), full = short, every = false, none = say("off") } = {}) {
   const top = Math.max(...rows.map((r) => r[1])) || 1;
   const last = rows.reduce((at, r, i) => (r[1] > 0 ? i : at), -1);
@@ -75,7 +69,7 @@ function bars(box, rows, unit, { short = (n) => fmtN(Math.round(n)), full = shor
       a.setAttribute("aria-label", a.title);
       const bar = elem("span", "bar");
       bar.style.height = `${(n / top * 85).toFixed(1)}%`;
-      a.append(elem("span", "", (every && few) || n === top || i === last ? short(n) : ""), bar);
+      a.append(elem("span", "", n === top || (few && (every || i === last)) ? short(n) : ""), bar);
       plot.appendChild(a);
     } else {
       plot.appendChild(elem("span", "off", few ? none : ""));

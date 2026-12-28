@@ -49,11 +49,11 @@ def literals(argument):
 
 
 def said_by_scripts():
-    """{text: file} of every say(), word() and plural() in the pages' scripts."""
+    """{text: file} of every say(), sayParts(), word() and plural() in the pages' scripts."""
     out = {}
     for f in sorted(SITE.glob("*.js")):
         code = f.read_text(encoding="utf-8")
-        for m in re.finditer(r"\b(say|word|plural)\(", code):
+        for m in re.finditer(r"\b(say|sayParts|word|plural)\(", code):
             before = code[code.rfind("\n", 0, m.start()) + 1:m.start()]
             if "//" in before or before.endswith("function "):
                 continue

@@ -21,6 +21,13 @@ function say(text, values = {}) {
   return found.replace(/\{(\w+)\}/g, (all, k) => (!(k in values) ? all : typeof values[k] === "number" ? fmtN(values[k]) : values[k]));
 }
 
+// The same with elements in its places: sayParts("{what} was said", { what: element }) for append().
+const sayParts = (text, parts) => say(text).split(/\{(\w+)\}/).map((s, i) => (i % 2 ? parts[s] : s)).filter((s) => s !== "");
+
+// "12.3 million", as a sentence has it.
+const inWords = (n) => (n < 1e6 ? fmtN(n) : language === "en" ? `${(n / 1e6).toFixed(1)} million`
+  : new Intl.NumberFormat(LANGUAGES[language].locale, { notation: "compact" }).format(n));
+
 // Marks a text that say() gets later, from a list for example.
 const word = (text) => text;
 

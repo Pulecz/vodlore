@@ -12,9 +12,9 @@ from vodlore import archive, db, export
 
 pytestmark = pytest.mark.browser
 AXE = Path(__file__).parent / "vendor/axe.min.js"
-PLAIN = ["index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html", "year.html"]
+PLAIN = ["index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html", "year.html", "guess.html"]
 PAGES = ["index.html", "words.html", "words.html?q=ferry", "words.html?q=ferry+world", "map.html", "map.html?c=loop", "map.html?v=countries",
-         "stats.html", "trip.html?c=loop", "moments.html", "year.html?y=2025"]
+         "stats.html", "trip.html?c=loop", "moments.html", "year.html?y=2025", "guess.html"]
 SHOWN = [*PAGES, "year.html?y=2025&show=1"]        # a show has no page around it to go through by keyboard
 SETTLED = "document.getElementById('site-title').textContent !== '\u2026'"
 RULES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]
@@ -100,7 +100,8 @@ def test_a_page_with_nothing_on_it_says_so(page, request, kind, path):  # noqa: 
         assert word not in said, said
     wanted = {"index.html": "No streams here yet." if kind == "bare_site" else "3 videos", "words.html": "No words yet",
               "map.html": "No trip has a route yet.", "stats.html": "Streams",
-              "trip.html": "No trips yet.", "moments.html": "No moments chosen yet.", "year.html": "No stream here has a day yet."}[path]
+              "trip.html": "No trips yet.", "moments.html": "No moments chosen yet.", "year.html": "No stream here has a day yet.",
+              "guess.html": "There is no game here"}[path]
     assert wanted in said, said
     assert_clean(page)
 
@@ -110,6 +111,11 @@ def test_a_filter_that_finds_nothing_says_so(page, told_site):  # noqa: F811
     page.locator("#videos > li").first.wait_for()
     assert page.locator("#none").is_hidden()
     page.fill("#f-title", "no such stream")
+    page.get_by_text("No title and no chapter has it.").wait_for()
+    page.get_by_role("button", name="Clear filters").click()
+    page.locator("#videos > li").first.wait_for()
+    page.select_option("#f-year", "2023")
+    page.select_option("#f-col", "loop")
     page.get_by_text("No stream fits these filters.").wait_for()
     page.get_by_role("button", name="Clear filters").click()
     page.locator("#videos > li").first.wait_for()
@@ -120,9 +126,9 @@ HERE = """() => {
   const e = document.activeElement;
   if (!e || e === document.body) return null;
   e.dataset.seen = 1;
-  const s = getComputedStyle(e), r = e.getBoundingClientRect();
+  const r = e.getBoundingClientRect();      // the ring may stand around the whole field, button included
   return { what: e.outerHTML.slice(0, 120), size: Math.min(r.width, r.height), top: r.top, bottom: r.bottom,
-    ring: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 1, tall: innerHeight };
+    ring: [e, e.closest('form')].some((x) => x && getComputedStyle(x).outlineStyle !== 'none' && parseFloat(getComputedStyle(x).outlineWidth) >= 1), tall: innerHeight };
 }"""
 MISSED = """() => [...document.querySelectorAll('a[href], button, input, select, summary, [tabindex="0"]')]
   .filter((e) => e.tabIndex >= 0 && !e.disabled && !e.dataset.seen && e.checkVisibility({ visibilityProperty: true }))
@@ -139,7 +145,7 @@ def test_every_page_works_by_keyboard(page, told_site, path):  # noqa: F811
     assert "Skip to the content" in first["what"] and first["size"] > 10, first
     page.keyboard.press("Enter")
     page.keyboard.press("Tab")
-    assert page.evaluate("Boolean(document.activeElement.closest('#home, #words, #map-page, #stats, #trip-page, #moments, #year-page, footer')"
+    assert page.evaluate("Boolean(document.activeElement.closest('#home, #words, #map-page, #stats, #trip-page, #moments, #year-page, #guess-page, footer')"
                          " || document.activeElement === document.body)"), page.evaluate(HERE)
     page.evaluate("document.querySelector('.to-content').focus()")
     for _ in range(400):
@@ -147,7 +153,7 @@ def test_every_page_works_by_keyboard(page, told_site, path):  # noqa: F811
         at = page.evaluate(HERE)
         if at is None or "Skip to the content" in at["what"]:
             break
-        assert at["ring"] and at["size"] >= 8, at
+        assert at["ring"] and (at["size"] >= 8 or "hm-cell" in at["what"] and at["bottom"] - at["top"] == 24), at    # a week is narrow and tall
         assert at["bottom"] > 0 and at["top"] < at["tall"], at
     else:
         raise AssertionError(f"the keyboard is caught at {at}")

@@ -51,7 +51,7 @@ def test_every_mention_is_the_number_of_the_words_page(desk, arch):  # noqa: F81
     assert make(desk, words=["bear", "hello"])["n"] == 4
     pages = exported(arch)
     (c,) = json.loads(pages["counters.json"])
-    of = {w: n for name, text in pages.items() if name.startswith("words/index-") for w, (n, _) in json.loads(text).items()}
+    of = {w: n for name, text in pages.items() if name.startswith("words/index-") for w, (n, *_) in json.loads(text).items()}
     assert c["n"] == of["bear"] + of["hello"] == 4 and c["q"] == "bear|hello"
     assert c["years"] == [["2023", 1], ["2024", 3]] and c["trips"] == {"1": [3, [["2023-06-01", 1], ["2024-03-01", 2]]]}
     assert json.loads(pages["meta.json"])["counters"] == [], "nobody can add to a number that the words make"

@@ -131,8 +131,8 @@ const TILES_ON_PHONE = 2;    // the others stand at the end there
       const on = b.dataset.day === date;
       if (b.localName === "button") {
         b.setAttribute("aria-pressed", String(on));
-        b.firstChild.textContent = on ? say("{n} h", { n: b.dataset.hours }) : "";
         const wide = b.closest(".dense");              // two months are wider than a phone
+        if (!wide) b.firstChild.textContent = on ? say("{n} h", { n: b.dataset.hours }) : "";
         if (on && wide) wide.scrollLeft = b.offsetLeft - wide.offsetLeft - wide.clientWidth / 2;
       } else b.classList.toggle("on", on);
     }

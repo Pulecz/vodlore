@@ -297,7 +297,7 @@ def test_browser_reaches_loopback_only(browser):
 def test_home_lists_videos_and_filters(page, site):
     goto(page, site, "index.html")
     assert page.locator("#videos > li").count() == 3
-    assert page.inner_text("#f-count") == "3 videos"
+    assert page.inner_text("#f-count") == "3 videos, the newest first"
     assert page.locator("#videos .n-chapters").all_inner_texts() == ["1 chapter"]
     assert page.locator(".pic").count() == 0 and page.get_by_text("1:00:00").count() == 3, "an archive without pictures"
     assert page.locator("#f-clear").is_hidden()
@@ -329,13 +329,13 @@ def test_home_language_filter_round_trips(page, site):
 
 
 def test_home_calendar_weeks_filter_and_collection_param(page, site):
-    """One square a week, 53 a year, each 11 px (defect D5): the seed's three days fall
-    in three weeks. A square filters, a second click undoes it, arrows move between."""
+    """One square a week, 53 a year, each as wide as the others and 24 px to press (defect D5): the
+    seed's three days fall in three weeks. A square filters, a second click undoes it, arrows move between."""
     goto(page, site, "index.html")
     cells = page.locator(".hm-cell[data-level]")
     assert cells.count() == 3 and page.locator(".hm-cell").count() == 2 * 53
-    box = cells.first.bounding_box()
-    assert (box["width"], box["height"]) == (11, 11)
+    sizes = page.locator(".hm-cell").evaluate_all("(els) => els.map((e) => [e.getBoundingClientRect().width.toFixed(1), e.getBoundingClientRect().height])")
+    assert {h for _, h in sizes} == {24} and len({w for w, _ in sizes}) == 1 and float(sizes[0][0]) > 5
     first = page.locator('.hm-cell[data-week="2024-8"]')  # Feb 26 to Mar 3: video A
     first.click()
     assert page.locator("#videos > li .when").all_inner_texts() == ["2024-03-01"]
@@ -408,8 +408,9 @@ def test_home_on_a_phone_begins_with_the_streams(page, talk_site, told_site):
     goto(page, talk_site, "index.html")
     rows = page.locator("#videos > li")
     assert rows.count() == 6 and page.locator("#to-trips").is_hidden()
-    assert rows.first.bounding_box()["y"] < 260 and page.locator("#found").is_hidden()
-    assert page.get_attribute("#f-title", "placeholder") == "filter 48 titles and their chapters"
+    box = rows.first.bounding_box()
+    assert box["y"] + box["height"] < 560 and page.locator("#found").is_hidden(), "a whole stream on the first screen, and room for more"
+    assert page.get_attribute("#f-title", "placeholder") == "a title, or anything that was ever said"
     page.get_by_role("button", name="Show 30 more of 42").click()
     assert rows.count() == 36
     assert page.locator("#f-year").is_hidden()
@@ -425,14 +426,14 @@ def test_home_on_a_phone_begins_with_the_streams(page, talk_site, told_site):
 
     def top(where):
         return page.locator(where).bounding_box()["y"]
-    assert top("#new-here") < top("#f-title") < top("#jump") < top("#videos") < top("#trips") < top("#heatmap")
+    assert top("#f-title") < top("#this-year") < top("#jump") < top("#videos") < top("#newcomer") < top("#trips") < top("#heatmap")
     assert page.evaluate("document.documentElement.scrollWidth") == 390
     assert page.evaluate("(() => { const h = document.getElementById('heatmap'); return h.scrollWidth - h.clientWidth; })()") == 0
     page.locator("#trips .trip").first.click()
-    page.wait_for_function("document.getElementById('f-title').getBoundingClientRect().top < 200")
-    assert rows.count() == 3 and top("#f-title") > page.locator("header").bounding_box()["height"]
+    page.wait_for_function("document.getElementById('facets').getBoundingClientRect().top < 200")
+    assert rows.count() == 3 and top("#facets") > page.locator("header").bounding_box()["height"]
     page.locator(".hm-cell[data-week]").last.click()
-    page.wait_for_function("document.getElementById('f-title').getBoundingClientRect().top < 200")
+    page.wait_for_function("document.getElementById('facets').getBoundingClientRect().top < 200")
     assert_clean(page)
 
 
@@ -491,13 +492,13 @@ def test_a_tablet_shows_the_streams_first(page, told_site):
     goto(page, told_site, "index.html")
     page.locator("#videos > li").first.wait_for()
     top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
-    assert top("#videos > li") < 300 and top("#videos") < top("#trips") < top("#heatmap")
+    assert top("#videos > li") < 640 and top("#videos") < top("#trips") < top("#heatmap")
     assert page.locator("#videos > li").count() == 6, "or the trips are far away"
     map_, trip = page.locator("#trips .minimap").bounding_box(), page.locator("#trips .trip").first.bounding_box()
     assert trip["x"] > map_["x"] + map_["width"] and abs(trip["y"] - map_["y"]) < 4 and map_["height"] < 300
     assert page.evaluate("document.documentElement.scrollWidth") <= 900
     page.set_viewport_size({"width": 1200, "height": 800})
-    page.wait_for_function("document.getElementById('trips').getBoundingClientRect().top < 200")
+    page.wait_for_function("Math.abs(document.getElementById('trips').getBoundingClientRect().top - document.getElementById('facets').getBoundingClientRect().top) < 2")
     assert_clean(page)
 
 
@@ -569,7 +570,8 @@ def test_home_edges_the_weeks_of_a_trip(page, site):
     weeks = page.locator(".hm-cell.trip-week[data-week]")
     assert weeks.evaluate_all("els => els.map((e) => e.dataset.week)") == ["2023-21", "2024-8"]
     assert weeks.first.get_attribute("title").endswith("Trip One")
-    assert "inset" in weeks.first.evaluate("e => getComputedStyle(e).boxShadow")
+    edge = "e => getComputedStyle(e, '::before').boxShadow"
+    assert weeks.first.evaluate(edge) != "none" == page.locator('.hm-cell[data-week="2024-9"]').evaluate(edge)
     assert page.locator("#trip-hint").is_visible()
     assert page.locator("#trips .minimap").count() == 0
     assert_clean(page)
@@ -874,7 +876,7 @@ def test_a_channel_without_trips_shows_nothing_about_them(page, german_site):
         shown = page.locator("body").inner_text().lower()
         assert not [w for w in ("trip", "route", "countr", "moment", "collection", "language", "on the globe",
                                 "undefined", "nan") if w in shown], (path, shown[:400])
-        assert page.locator("nav a:visible").all_inner_texts() == ["Streams", "Words", "Stats"], path
+        assert page.locator("nav a:visible").all_inner_texts() == ["Streams", "Words", "Stats", "Years"], path
         assert_clean(page, allow_404_under="/data/words/")
     look("index.html")
     assert page.locator("#videos > li, .rows > li").count() == 13
@@ -1351,7 +1353,7 @@ def moment_site(tmp_path_factory):
 
 def test_moments_page_filters_by_tag_and_trip(page, moment_site):
     goto(page, moment_site, "index.html")
-    page.get_by_role("link", name="Start with these moments").click()
+    page.get_by_role("link", name="All moments").click()
     page.locator("#cards .card").first.wait_for()
     cards = page.locator("#cards h3")
     assert page.locator("#start-cards h3").all_inner_texts() == ["Fish market"]
@@ -1599,7 +1601,7 @@ def test_trip_page_gives_no_number_of_failures_when_told_so(page, told_site):
 
 
 def test_trip_page_of_two_months_cuts_no_number(page, told_site):
-    """Bars narrower than their numbers: the first and the last number grow into the chart."""
+    """Bars narrower than their numbers: that of the first and of the last grow into the chart."""
     recaps = json.loads((told_site["root"] / "site/data/recap.json").read_text(encoding="utf-8"))
     recaps["2"]["days"] = [[f"2025-{4 + n // 30:02}-{n % 30 + 1:02}", 16 if n in (0, 57) else 9, 1] for n in range(58)]
     page.route("**/data/recap.json", lambda r: r.fulfill(json=recaps))
@@ -1613,10 +1615,10 @@ def test_trip_page_of_two_months_cuts_no_number(page, told_site):
         .map((e) => { r.selectNodeContents(e); const t = r.getBoundingClientRect(); return t.left >= b.left - 1 && t.right <= b.right + 1; })]; }"""
     for date in ("2025-04-01", "2025-05-28"):
         on(date)
-        assert chart.evaluate(cut) == [0, True], date
+        assert chart.evaluate(cut) == [0, True, True], date        # both are the highest
     page.set_viewport_size({"width": 390, "height": 800})
     on("2025-05-28")                                       # the day that was asked for is in sight
-    assert chart.evaluate(cut)[1:] == [True]
+    assert chart.evaluate(cut)[2:] == [True]
     page.wait_for_function("(() => { const d = document.querySelector('.dense'); return d.scrollWidth > d.clientWidth + 100; })()")
     assert page.evaluate("document.documentElement.scrollWidth") == 390
 
@@ -1633,7 +1635,7 @@ def test_trip_page_with_nothing_told_puts_the_day_beside_the_map(page, told_site
 
 
 def test_trip_page_on_a_phone(page, told_site):
-    """The moments come first, the six tabs stay in one line, nothing leaves the screen."""
+    """The moments come first, the seven tabs stay in one line, nothing leaves the screen."""
     page.set_viewport_size({"width": 390, "height": 800})
     goto(page, told_site, "trip.html")
     page.locator("#trip-cards .card").first.wait_for()
@@ -1646,7 +1648,7 @@ def test_trip_page_on_a_phone(page, told_site):
     assert sorted(places, key=top) == places
     assert page.locator("#tiles .stat-tile").count() == 2 and page.locator("#tiles-rest .stat-tile").count() == 3
     tabs = page.locator("nav a:visible")
-    assert tabs.all_inner_texts() == ["Streams", "Words", "Map", "Stats", "Trips", "Moments"]
+    assert tabs.all_inner_texts() == ["Streams", "Words", "Map", "Stats", "Years", "Trips", "Moments"]
     assert len({round(t.bounding_box()["y"]) for t in tabs.all()}) == 1
     assert page.evaluate("document.documentElement.scrollWidth") == 390
     page.set_viewport_size({"width": 1280, "height": 800})
@@ -1777,7 +1779,7 @@ def test_random_moment_shows_a_card_first_and_suggest_copies_a_line(browser, mom
 
 def test_no_moments_no_tab_and_switches_take_the_buttons_away(page, site):
     goto(page, site, "index.html")
-    assert page.locator("#nav-moments").is_hidden() and page.locator("#new-here").is_hidden()
+    assert page.locator("#nav-moments").is_hidden() and page.locator("#newcomer").is_hidden()
     assert page.locator("#this-year").is_visible(), "the year is offered without chosen moments too"
     page.get_by_role("button", name="Random moment").wait_for()          # from the chapters
     goto(page, site, "moments.html")
@@ -1825,7 +1827,7 @@ def test_every_control_fits_at_the_house_widths(browser, hot_site):
                       (e.getBoundingClientRect().right > w || e.getBoundingClientRect().left < 0))
                     .map((e) => e.id || e.className || e.textContent);
                   if (document.documentElement.scrollWidth > w) out.push('page scrolls sideways');
-                  for (const box of document.querySelectorAll('#heatmap, .rows, .records, #days, .page > aside')) {
+                  for (const box of document.querySelectorAll('#heatmap, .rows, .records, #days, .page aside')) {
                     if (box.scrollWidth > box.clientWidth) out.push(`${box.id} is cut`);
                   }
                   return out;
@@ -1879,7 +1881,7 @@ def test_chapters_that_match_show_with_their_time(page, trip_site):
     assert page.locator("#videos .chapters").count() == 0
     page.fill("#f-title", "INT")
     row = page.locator("#videos > li")
-    assert row.count() == 1 and page.inner_text("#f-count") == "1 of 3 videos, 1 chapter matches"
+    assert row.count() == 1 and page.inner_text("#f-count") == "1 video has it in the title or a chapter"
     hit = row.locator(".chapters > li")
     assert hit.locator("mark").inner_text() == "int"
     assert hit.locator("a.at").inner_text() == "0:00:05"

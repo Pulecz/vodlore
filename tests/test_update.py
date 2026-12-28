@@ -60,14 +60,14 @@ def test_update_full_chain_then_skip(env, capsys):
 def test_update_gets_pictures_within_its_limit_and_exports_without_them(env, capsys, monkeypatch, curl):
     root, yt = env
     asked = []
-    monkeypatch.setattr(pictures, "_get", lambda yid, tmp: asked.append(yid) or 429)
+    monkeypatch.setattr(pictures, "_get", lambda yid, tmp, where: asked.append(yid) or 429)
     if not curl:
         which = pictures.shutil.which
         monkeypatch.setattr(pictures.shutil, "which", lambda name: None if name == "curl" else which(name))
     monkeypatch.setattr(pictures, "wanted", lambda conn, root: ["A" * 11, "B" * 11])
     limits = []
     fetch = pictures.fetch
-    monkeypatch.setattr(pictures, "fetch", lambda conn, root, limit=None: limits.append(limit) or fetch(conn, root, limit))
+    monkeypatch.setattr(pictures, "fetch", lambda conn, root, limit=None, waiting=(): limits.append(limit) or fetch(conn, root, limit))
     yt.expect(stdout=flat("A" * 11, "B" * 11))
     expect_video(yt, root, "A" * 11)
     cli.main(["-C", str(root), "update", "--limit", "1"])

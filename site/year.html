@@ -14,6 +14,7 @@
 <script src="trips.js" defer></script>
 <script src="charts.js" defer></script>
 <script src="cards.js" defer></script>
+<script src="yearpicture.js" defer></script>
 <script src="show.js" defer></script>
 <script src="year.js" defer></script>
 </head>
@@ -21,7 +22,7 @@
 <a class="to-content" href="#year-page">Skip to the content</a>
 <header>
   <h1 id="site-title">&hellip;</h1>
-  <nav aria-label="pages"><a href="index.html">Streams</a> <a href="words.html">Words</a> <a id="nav-map" href="map.html" hidden>Map</a> <a href="stats.html">Stats</a> <a id="nav-trips" href="trip.html">Trips</a> <a id="nav-moments" href="moments.html" hidden>Moments</a></nav>
+  <nav aria-label="pages"><a href="index.html">Streams</a> <a href="words.html">Words</a> <a id="nav-map" href="map.html" hidden>Map</a> <a href="stats.html">Stats</a> <a id="nav-years" href="year.html" aria-current="page">Years</a> <a id="nav-trips" href="trip.html" hidden>Trips</a> <a id="nav-moments" href="moments.html" hidden>Moments</a></nav>
   <button id="theme-toggle" type="button" aria-label="theme">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
   </button>
@@ -30,9 +31,12 @@
 <main id="year-page">
   <div class="year-head"><h2 id="year-title"></h2><span id="year-when" class="side-meta"></span>
     <button id="show-it" type="button" hidden><svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1l7 4-7 4z" fill="currentColor"></path></svg><span>Show it</span></button>
+    <button id="save-picture" type="button" hidden>Save as a picture</button>
     <label id="f-year-box" hidden>Another year <select id="f-year"></select></label></div>
-  <div id="tiles" class="stat-row"></div>
+  <div id="year-sums"></div>
+  <section id="year-best"></section>
   <div id="year-top"></div>
+  <h2 id="months-title">Month by month</h2>
   <div id="year-months"></div>
   <div id="year-rest"></div>
   <p id="year-note" class="side-meta"></p>

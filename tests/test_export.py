@@ -422,10 +422,10 @@ def test_shard_counts_match_db(arch):
     stopwords = set(j(root, "data/meta.json")["stopwords"])
     shard_counts = {}
     for f in (root / "site" / "data" / "words").glob("index-*.json"):
-        for word, (n, slug) in json.loads(f.read_text()).items():
-            shard_counts[word] = n
-    db_counts = {w: n for w, n in conn.execute(
-        "SELECT w.word, SUM(p.n) FROM words w JOIN postings p ON p.word_id=w.id "
+        for word, (n, _, videos) in json.loads(f.read_text()).items():
+            shard_counts[word] = n, videos
+    db_counts = {w: (n, videos) for w, n, videos in conn.execute(
+        "SELECT w.word, SUM(p.n), COUNT(DISTINCT p.video_id) FROM words w JOIN postings p ON p.word_id=w.id "
         "JOIN videos v ON v.id=p.video_id WHERE v.hidden=0 GROUP BY w.word")
         if w not in stopwords}
     assert shard_counts == db_counts
@@ -494,7 +494,7 @@ def test_split_shards_keep_one_char_and_hangul_words_reachable(arch, monkeypatch
     assert {"index-w_c5.json", "index-w_ac.json", "index-w_4f.json"} <= files
     assert "index-w.json" not in files and "index-w_.json" not in files
     for f in words_dir.glob("index-*.json"):
-        for word, (_, slug) in json.loads(f.read_text()).items():
+        for word, (_, slug, _) in json.loads(f.read_text()).items():
             assert f.name == f"index-{export.shard_names(word, slug)[0]}.json", word
 
 

@@ -136,9 +136,10 @@ vodlore export
 vodlore serve                             # -> http://localhost:8000
 ```
 
-Click around: a square of the calendar filters by week, the bar below it by
-year, collection, language and title, and the Words page finds anything said
-(`?q=…` URLs are shareable). On the Trips page press a day to see its chapters.
+Click around: type a word into the field and press Enter, and the Words page shows every
+place where it was said (`?q=…` URLs are shareable). A square of the calendar filters by
+week, the buttons above the list by year, trip, country and language. On the Trips
+page press a day to see its chapters.
 Play a moment and press **Keep**: it goes into your own list on the Moments page, which plays
 one after another and is shared as a link.
 `vodlore export --dry-run` right after should report zero work. Then check

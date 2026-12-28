@@ -94,7 +94,7 @@ def cmd_update(args):
         settle.files(conn, root)
         fetch_mod.fetch(conn, cfg, root, limit=args.limit)
         indexer.index(conn, cfg, root)
-        pictures.fetch(conn, root, limit=args.limit)    # a refusal is told and stops nothing else
+        pictures.fetch(conn, root, limit=args.limit, waiting=geo.fresh(conn, geo.place_limit(cfg)))    # a refusal is told and stops nothing else
         (dirty,) = conn.execute(
             "SELECT (SELECT count(*) FROM videos WHERE export_dirty=1) "
             "+ (SELECT count(*) FROM dirty_words)").fetchone()
@@ -208,7 +208,7 @@ def cmd_pictures(args):
     root, cfg, conn = _open_archive(args)
     with archive.Lock(root):
         settle.corrections(conn, cfg, root)
-        done = pictures.fetch(conn, root, limit=args.limit, dry=args.dry_run)
+        done = pictures.fetch(conn, root, limit=args.limit, dry=args.dry_run, waiting=geo.fresh(conn, geo.place_limit(cfg)))
     conn.close()
     if not done:
         raise SystemExit(1)
@@ -571,7 +571,7 @@ def main(argv=None):
     for p in (rw, rc):
         p.add_argument("--dry-run", action="store_true", help="check only, write nothing")
 
-    pi = sub.add_parser("pictures", help="get each video's small picture from YouTube, once")
+    pi = sub.add_parser("pictures", help="get each video's small picture from YouTube, once, and the few that a page shows large")
     pi.add_argument("--limit", type=int, metavar="N", help="at most N pictures this time, the newest videos first")
     pi.add_argument("--dry-run", action="store_true", help="say how many are missing, get nothing")
     pi.set_defaults(func=cmd_pictures)

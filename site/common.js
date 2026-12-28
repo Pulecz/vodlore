@@ -135,14 +135,16 @@ function mountPage(meta, page, collections) {
   const tab = document.getElementById("nav-trips");
   tab.hidden = !meta.recap;                        // "Series" for a channel that does not travel
   tab.textContent = say(Object.values(collections).some((c) => c.kind === "trip") ? "Trips" : "Series");
+  document.getElementById("nav-years").hidden = !meta.years;
   document.getElementById("nav-map").hidden =
     !meta.countries && !Object.values(collections).some((c) => c.has_geo);
   const title = meta.site.title || say("Archive");
   document.title = page ? `${say(page)} — ${title}` : title;
   document.getElementById("site-title").textContent = title;
-  const footer = document.getElementById("site-footer");
-  footer.textContent = meta.site.footer || "";
-  footer.hidden = !footer.textContent;
+  const footer = document.getElementById("site-footer"), who = meta.site.made_by;
+  footer.replaceChildren(...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go? Tell {name}.", { name: who })]
+    .filter(Boolean).map((line) => elem("p", "", line)));
+  footer.hidden = !footer.childElementCount;
   mountThemeToggle(document.getElementById("theme-toggle"));
   if (features.random !== false && (meta.moments || meta.chapters)) mountRandom(meta);
   document.getElementById("theme-toggle").before(languageButton());
@@ -211,6 +213,12 @@ function partLine(name, have, all) {
   return line;
 }
 
+function pageLink(href, text) {
+  const a = elem("a", "", text);
+  a.href = href;
+  return a;
+}
+
 // A link into a video at a second. It opens its own tab, so the page keeps its place.
 function videoLink(v, t, className, text) {
   const a = elem("a", v.rm ? `${className} dead` : className, text);
@@ -238,6 +246,58 @@ function streamPicture(id, v, { t = 0, length = true } = {}) {
   }
   if (length && v.dur) a.append(elem("span", "clip-len", fmtTs(v.dur)));
   return a;
+}
+
+// The picture of a stream in a place of its own size: the browser takes the large one (D-150) where the
+// small one would be drawn too large. `sizes` says how wide the place is.
+function sizedPicture(id, v, sizes) {
+  const img = elem("img"), small = `data/pictures/${id}.jpg`;
+  img.alt = "";
+  img.loading = "lazy";
+  if (v.pic === 2) {
+    img.sizes = sizes;
+    img.srcset = `${small} 320w, data/pictures/large/${id}.jpg 1280w`;
+    img.addEventListener("error", () => img.removeAttribute("srcset"), { once: true });
+  }
+  img.src = small;
+  return img;
+}
+
+// A chosen moment as a picture with its name on it. A press plays it here, or opens YouTube where
+// "Play here" is off.
+function momentTile({ v: id, t, title, clip }, v, sizes, more) {
+  const plays = Boolean(clip || playButton(v, t, title)), tile = plays ? elem("button", "best-one") : videoLink(v, t, "best-one", "");
+  const words = elem("span", "on-pic"), what = elem("strong");
+  if (plays) {
+    tile.type = "button";
+    tile.title = say("Play here: {title}, {time}", { title, time: fmtTs(t) });      // its name is what it shows
+    tile.addEventListener("click", () => (clip ? openClip(v, t, title, `data/clips/${clip}.mp4`, tile) : openPlayer(v, t, title, tile)));
+    playSign(what);
+  }
+  what.append(elem("span", "", title));
+  words.append(what, elem("span", "", more));
+  if (v.pic) tile.append(sizedPicture(id, v, sizes));
+  tile.append(words);
+  return tile;
+}
+
+// What the index knows of a word: [count, slug, number of videos] | [video ids] | null. At most ONE
+// of the candidate files exists (split xor unsplit); the last one stays for the next letter typed.
+const shardFiles = new Map();
+async function shardEntry(word, base = "words/") {
+  for (const name of shardNames(word)) {
+    const url = `${base}${name}.json`;
+    if (!shardFiles.has(url)) {
+      if (shardFiles.size > 7) shardFiles.delete(shardFiles.keys().next().value);
+      shardFiles.set(url, loadData(url, null).catch((e) => {
+        shardFiles.delete(url);
+        throw e;
+      }));
+    }
+    const shard = await shardFiles.get(url);
+    if (shard) return Object.hasOwn(shard, word) ? shard[word] : null;
+  }
+  return null;
 }
 
 // --- one box at the lower right for the whole page: the player, or a random moment ---
@@ -292,9 +352,25 @@ function openBox(label, title, opener) {
   return box;
 }
 
+// `line` goes to the clipboard and `b` says so. Without the clipboard (a site that is not on https)
+// the line stands in the place of the button, marked for copying.
+async function copyLine(b, line, told, label, cls = "suggest") {
+  try {
+    await navigator.clipboard.writeText(line);
+    b.textContent = told;
+  } catch (_) {
+    const field = elem("input", cls);
+    field.readOnly = true;
+    field.value = line;
+    field.setAttribute("aria-label", label);
+    b.replaceWith(field);
+    field.focus();
+    field.select();
+  }
+}
+
 // "Suggest this moment" copies one line, a link and a name, to send to the streamer by hand:
-// no account, and this page sends nothing. Without the clipboard (a site that is not on
-// https) the line is shown, marked for copying.
+// no account, and this page sends nothing.
 function suggestButton(v, t, title) {
   if (v.rm) return "";
   if (features.suggest_changes === true) return changeButton(say("Suggest this moment"), { kind: "moment", v, t, title: "", about: streamName(v).name },
@@ -303,21 +379,31 @@ function suggestButton(v, t, title) {
   const b = elem("button", "suggest", say("Suggest this moment"));
   b.type = "button";
   b.title = say("copies a line that you can send to the streamer");
+  b.addEventListener("click", () => copyLine(b, `${ytLink(v.yt, t)} ${title}`, say("Copied. Send it to the streamer."), say("copy this line and send it to the streamer")));
+  return b;
+}
+
+// "Copy" takes the title and the link with its second, to paste into a chat; many play it there. Only the
+// last one pressed says "Copied", because only that one is in the clipboard. `label` writes the word.
+let copied = null;
+function copyButton(v, t, title, label = false) {
+  if (!v || !v.yt || v.rm) return "";
+  const b = elem("button", "copy");
+  b.type = "button";
+  b.title = say("copies the title and the link with its second");
+  const rest = () => {
+    b.innerHTML = '<svg width="11" height="12" viewBox="0 0 11 12" aria-hidden="true"><path d="M3.5 3.5h6.8v7.8H3.5zM7.5 3.5V.7H.7v7.8h2.8" ' +
+      'fill="none" stroke="currentColor" stroke-width="1.4"></path></svg>';
+    if (label) b.append(say("Copy"));
+    b.setAttribute("aria-label", say("Copy: {title}, {time}", { title, time: fmtTs(t) }));
+  };
   b.addEventListener("click", async () => {
-    const line = `${ytLink(v.yt, t)} ${title}`;
-    try {
-      await navigator.clipboard.writeText(line);
-      b.textContent = say("Copied. Send it to the streamer.");
-    } catch (_) {
-      const field = elem("input", "suggest");
-      field.readOnly = true;
-      field.value = line;
-      field.setAttribute("aria-label", say("copy this line and send it to the streamer"));
-      b.replaceWith(field);
-      field.focus();
-      field.select();
-    }
+    await copyLine(b, `${title} ${ytLink(v.yt, t)}`, say("Copied"), say("copy this line"));
+    if (copied) copied();
+    copied = b.isConnected ? rest : null;
+    if (b.isConnected) b.removeAttribute("aria-label");           // its text says it now
   });
+  rest();
   return b;
 }
 
@@ -353,7 +439,7 @@ function mountRandom(meta) {
     const again = elem("button", "", say("Another one"));
     again.type = "button";
     again.addEventListener("click", () => b.click());
-    foot.append(videoLink(v, m.t, "", say("Open at {time}", { time: fmtTs(m.t) })), playButton(v, m.t, m.title, true), keepButton(v, m.t, m.title), again,
+    foot.append(videoLink(v, m.t, "", say("Open at {time}", { time: fmtTs(m.t) })), playButton(v, m.t, m.title, true), keepButton(v, m.t, m.title), copyButton(v, m.t, m.title), again,
       suggestButton(v, m.t, m.title));
     text.append(elem("h3", "", m.title), elem("div", "side-meta", [v.date, streamName(v).name].filter(Boolean).join(" - ")), foot);
     box.appendChild(text);
@@ -459,10 +545,10 @@ function keepButton(v, t, title, seconds) {
 document.addEventListener("kept-list", () => { for (const b of document.querySelectorAll("button.keep")) b.show(); });
 
 // Hands the reader a file that this page made; nothing leaves the browser.
-function saveFile(name, what) {
+function saveFile(name, what, kind = "json") {
   const a = elem("a");
-  a.href = URL.createObjectURL(new Blob([`${JSON.stringify(what, null, 1)}\n`], { type: "application/json" }));
-  a.download = `${[...fold(name).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "")].slice(0, 60).join("") || "list"}.json`;
+  a.href = URL.createObjectURL(kind === "json" ? new Blob([`${JSON.stringify(what, null, 1)}\n`], { type: "application/json" }) : what);
+  a.download = `${[...fold(name).replace(/'/g, "").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "")].slice(0, 60).join("") || "list"}.${kind}`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   return a.download;
@@ -497,7 +583,7 @@ function openPlayer(v, t, title, opener) {
     `?autoplay=1&start=${Math.floor(t || 0)}`;
   const foot = elem("div", "player-foot");
   foot.append(elem("span", "", say("Plays from YouTube, which sees your visit.")),
-    videoLink(v, t, "", say("Open in a new tab")), keepButton(v, t, title), suggestButton(v, t, title));
+    videoLink(v, t, "", say("Open in a new tab")), keepButton(v, t, title), copyButton(v, t, title, true), suggestButton(v, t, title));
   box.append(frame, foot);
 }
 
@@ -508,7 +594,7 @@ function openClip(v, t, title, src, opener) {
   clip.controls = clip.autoplay = clip.playsInline = true;
   clip.src = src;
   const foot = elem("div", "player-foot");
-  foot.append(videoLink(v, t, "", say("Open the stream here")), keepButton(v, t, title), suggestButton(v, t, title));
+  foot.append(videoLink(v, t, "", say("Open the stream here")), keepButton(v, t, title), copyButton(v, t, title, true), suggestButton(v, t, title));
   box.append(clip, foot);
 }
 

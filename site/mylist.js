@@ -178,21 +178,7 @@ function mountList(host, { videos, trips, moments, chapters }) {
 
   // --- the link and the file -------------------------------------------------------------------
 
-  async function copy(list, b) {
-    const link = location.origin + location.pathname + listToLink(list);
-    try {
-      await navigator.clipboard.writeText(link);
-      b.textContent = say("Copied");
-    } catch (_) {                            // no clipboard: the line is there to be marked
-      const field = elem("input", "list-link");
-      field.readOnly = true;
-      field.value = link;
-      field.setAttribute("aria-label", say("the link of this list, copy it"));
-      b.replaceWith(field);
-      field.focus();
-      field.select();
-    }
-  }
+  const copy = (list, b) => copyLine(b, location.origin + location.pathname + listToLink(list), say("Copied"), say("the link of this list, copy it"), "list-link");
 
   function save(list) {
     const moments = list.items.map((i) => ({ video: i.y, t: fmtTs(i.t), seconds: i.s, title: about(i).title }));

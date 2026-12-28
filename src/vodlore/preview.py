@@ -18,6 +18,7 @@ ABOUT = {
     "year.html": ("Year", "One year in numbers: its days live, its countries and its chosen moments."),
     "trip.html": ("Trips", "Each trip or series in numbers: its days, its hours and what was said."),
     "moments.html": ("Moments", "Chosen moments. Each opens the video at that second."),
+    "guess.html": ("Which country is this?", "Ten pictures, four countries each, new ones every day."),
 }
 TITLE = "<title>{}</title>"
 ICON = '<link rel="icon" href="data:,">'
@@ -52,6 +53,14 @@ def links(site):
                                              and not any(part.startswith(".") for part in href.split("/"))):
             raise SystemExit(f"{where}: href = {href!r}: a path inside the site, like 'extra/guide/index.html', or an address that begins with https://")
     return [(e["title"].strip(), e["href"]) for e in found]
+
+
+def made_by(site):
+    """`[site] made_by`, whom to tell when something should go (D-149); it stands on every page."""
+    name = site.get("made_by", "")
+    if not isinstance(name, str) or not name.isprintable() or len(name) > 60 or name != name.strip():
+        raise SystemExit(f"vodlore.toml: site.made_by = {name!r}: one name, in quotes, of at most 60 letters")
+    return name
 
 
 def menu(page, text, own):

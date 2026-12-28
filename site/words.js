@@ -94,15 +94,6 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     }
   }
 
-  async function shardEntry(word, base = "words/") {
-    // at most ONE of the candidate shard files exists (split xor unsplit)
-    for (const name of shardNames(word)) {
-      const shard = await loadData(`${base}${name}.json`, null);
-      if (shard) return shard[word] || null;      // [count, slug] | [video ids] | absent
-    }
-    return null;
-  }
-
   // function declarations below, not const arrows: run() above already uses them
   function videoOf(vid) {
     return videos[String(vid)] || {};
@@ -484,9 +475,7 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
         if (live()) summary.textContent = say("No words yet: no stream here has captions.");
         return;
       }
-      const many = top.words < 1e6 ? fmtN(top.words) : language === "en" ? `${(top.words / 1e6).toFixed(1)} million`
-        : new Intl.NumberFormat(LANGUAGES[language].locale, { notation: "compact" }).format(top.words);
-      byId("how-many").textContent = say("{many} words, {n} different ones", { many, n: top.different });
+      byId("how-many").textContent = say("{many} words, {n} different ones", { many: inWords(top.words), n: top.different });
       const ways = [];
       if (top.word) ways.push(way(say("a word"), top.word[0], say("{times} in {videos}", { times: plural(top.word[1], "time"), videos: plural(top.word[2], "video") })));
       if (top.sentence) ways.push(way(say("a sentence, word for word"), top.sentence, say("found wherever it was said")));

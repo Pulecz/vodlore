@@ -24,7 +24,10 @@ condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Sou
 - **Moments.** Visitors keep moments in a list and send it as a link; `vodlore super` cuts
   the same list, or every time a word was said, into one video.
 - **A year on one page.** Its days, countries, months and chosen moments, and a show of it
-  over the whole screen for a stream: one thing at a time, by key, click or swipe.
+  over the whole screen for a stream: one thing at a time, by key, click or swipe. The
+  browser saves the year as one picture to post.
+- **Which country is this?** A game for a chat: ten pictures of streams a day, the same for
+  everybody.
 - **Counters.** Count what you like: how often a phrase falls, or how often something
   happened, each with its second in the video.
 - **A site of files.** No server program, no account, no cookies, no request to anybody else

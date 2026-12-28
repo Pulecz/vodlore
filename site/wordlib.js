@@ -363,6 +363,41 @@ function countryNamer() {
   };
 }
 
+// --- the game "Which country is this?" (D-155) --------------------------------------------------
+
+// A number from 0 to 1 that depends on `text` alone, so every browser draws the same lots.
+function lot(text) {
+  let h = 2166136261;
+  for (const c of text) h = Math.imul(h ^ c.codePointAt(0), 16777619);
+  h = Math.imul(h ^ (h >>> 16), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  return (((h ^ (h >>> 16)) >>> 0) + 1) / 4294967297;
+}
+
+// Ten questions [{id, code, answers: [four codes]}] for `seed`, or null where there are not enough.
+// `countries` are the rows of places.json. A stream in two countries is no question. A country with
+// many streams comes more often than one with few, but not as much more; a stream with a large picture
+// comes before one with a small. Two of the wrong answers are from the same part of the world.
+const QUESTIONS = 10;
+function guessRound(countries, videos, seed) {
+  const times = new Map(), been = countries.filter((c) => c[4].length);
+  for (const [, , , , on, way] of countries) for (const id of [...on, ...way]) times.set(id, (times.get(id) || 0) + 1);
+  const sorted = (list, text, weight = () => 1) => list.map((x) => [-Math.log(lot(`${seed} ${text(x)}`)) / weight(x), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x);
+  const pools = been.map(([code, , region, , on]) => ({ code, region, ids: on.filter((id) => times.get(id) === 1 && videos[id]?.pic && !videos[id].rm) })).filter((p) => p.ids.length);
+  if (been.length < 4 || pools.reduce((n, p) => n + p.ids.length, 0) < QUESTIONS) return null;
+  const order = sorted(pools, (p) => p.code, (p) => Math.min(p.ids.length, 2 * Math.sqrt(p.ids.length))), out = [];
+  for (const p of order) p.ids = sorted(p.ids, (id) => `${p.code} ${id}`, (id) => (videos[id].pic > 1 ? 3 : 1));
+  for (let n = 0; out.length < QUESTIONS; n++) {
+    for (const { code, region, ids } of order) {
+      if (n >= ids.length || out.length === QUESTIONS) continue;
+      const others = sorted(been.filter((c) => c[0] !== code), (c) => `${ids[n]} ${c[0]}`), near = others.filter((c) => c[2] === region).slice(0, 2);
+      const wrong = [...near, ...others.filter((c) => !near.includes(c))].slice(0, 3).map((c) => c[0]);
+      out.push({ id: String(ids[n]), code, answers: sorted([code, ...wrong], (c) => `${ids[n]} ${c} place`) });
+    }
+  }
+  return sorted(out, (q) => `${q.id} turn`);
+}
+
 // A point as [longitude, latitude] on the flat map of a year: Equal Earth (Savric, Patterson and
 // Jenny, 2018), on which every country has its true size. x goes to 2.707 at 180 degrees east, y
 // upwards to 1.317 at the pole.
@@ -525,5 +560,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, countryRows, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine };
+  module.exports = { fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, countryRows, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, lot, guessRound };
 }

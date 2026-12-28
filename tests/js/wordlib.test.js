@@ -311,3 +311,59 @@ test("a span of time is said as people say it", () => {
   const said = [[1, "1 second"], [45, "45 seconds"], [60, "1 minute"], [110, "1 minute 50"], [120, "2 minutes"], [3600, "1 hour"], [7320, "2 hours 2 minutes"]];
   for (const [s, text] of said) assert.equal(L.spanText(s), text);
 });
+
+// --- the game (T-108) ---
+
+// 40 streams in 8 countries of two regions; the first of each country has a large picture.
+const LAND = Array.from({ length: 8 }, (_, c) => [`C${c}`, `Land ${c}`, c < 4 ? "Europe" : "Asia", 1, Array.from({ length: c + 1 }, (_, n) => c * 10 + n), []]);
+const FILMS = Object.fromEntries(LAND.flatMap(([, , , , ids]) => ids.map((id, n) => [id, { pic: n ? 1 : 2 }])));
+const DAYS = Array.from({ length: 60 }, (_, d) => `day ${d}`);
+
+test("guessRound: ten questions, each stream once, the right country among four", () => {
+  const home = Object.fromEntries(LAND.flatMap(([code, , , , ids]) => ids.map((id) => [id, code]))), places = new Set();
+  for (const day of DAYS) {
+    const round = L.guessRound(LAND, FILMS, day);
+    assert.equal(round.length, 10);
+    assert.equal(new Set(round.map((q) => q.id)).size, 10);
+    assert.ok(new Set(round.map((q) => q.code)).size === 8, "every country once before one comes again");
+    for (const q of round) {
+      assert.equal(home[q.id], q.code);
+      assert.equal(new Set(q.answers).size, 4);
+      places.add(q.answers.indexOf(q.code));
+      const near = q.answers.filter((c) => (Number(c[1]) < 4) === (Number(q.code[1]) < 4));
+      assert.ok(near.length >= 3, "two wrong ones are from the same part of the world");
+    }
+  }
+  assert.deepEqual([...places].sort(), [0, 1, 2, 3], "the right one stands anywhere");
+});
+
+test("guessRound: the same for everybody on one day, another on the next", () => {
+  const turned = [...LAND].reverse().map((c) => [...c.slice(0, 4), [...c[4]].reverse(), []]);
+  assert.deepEqual(L.guessRound(LAND, FILMS, "2026-12-28"), L.guessRound(turned, FILMS, "2026-12-28"), "whatever the order of the files");
+  assert.equal(new Set(DAYS.map((d) => L.guessRound(LAND, FILMS, d).map((q) => q.id).join())).size, 60);
+});
+
+test("guessRound: no question from a stream that would be unfair or has nothing to show", () => {
+  const two = LAND.map((c) => [...c]), films = { ...FILMS, 71: { pic: 1, rm: 1 }, 72: {} };
+  two[6][4] = [...two[6][4], 70];                       // a day in two countries
+  two[5][5] = [73];                                     // and one that passed through another
+  delete films[74];
+  for (const day of DAYS) for (const q of L.guessRound(two, films, day)) assert.ok(!["70", "71", "72", "73", "74"].includes(q.id), q.id);
+});
+
+test("guessRound: null where there is no game", () => {
+  assert.equal(L.guessRound([], {}, "x"), null);
+  assert.equal(L.guessRound(LAND.slice(0, 3), FILMS, "x"), null, "three countries");
+  assert.equal(L.guessRound(LAND.slice(0, 3).concat([["ZZ", "Seen from a train", "Asia", 1, [], [1]]]), FILMS, "x"), null, "a layover is no country");
+  assert.equal(L.guessRound(LAND.slice(0, 4), Object.fromEntries(Object.entries(FILMS).filter(([id]) => id !== "0")), "x"), null, "nine streams");
+  assert.equal(L.guessRound(LAND.slice(0, 4), FILMS, "x").length, 10);
+});
+
+test("lot: a number from 0 to 1, and no number is preferred", () => {
+  const all = Array.from({ length: 4000 }, (_, i) => L.lot(`2026-12-28 ${i}`)), tenth = Array(10).fill(0);
+  for (const x of all) {
+    assert.ok(x > 0 && x <= 1);
+    tenth[Math.min(9, Math.floor(x * 10))]++;
+  }
+  assert.ok(Math.min(...tenth) > 320 && Math.max(...tenth) < 480, tenth.join());
+});
