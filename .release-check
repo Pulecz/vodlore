@@ -10,3 +10,4 @@ accept	vendored	site/vendor/maplibre-gl.css	1	its notice stands in site/vendor/L
 accept	vendored	site/vendor/pmtiles.js	1	its notice stands in site/vendor/LICENSES.txt, which every site carries
 accept	vendored	site/vendor/sprites	1	its notice stands in site/vendor/LICENSES.txt, which every site carries
 aur	none	no AUR package; it is started from its folder with uv
+read-through	6cfd11970106cc3bbd1bec69f6651f08183e7efc	2026-12-28
