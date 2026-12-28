@@ -1,0 +1,13 @@
+# Read by zabagit, the git host at git.pulec.foo: who wrote this project, and where its issues are.
+
+[provenance]
+design = "llm"
+code = "llm"
+text = "Vibecoded: pulec had it written by LLMs. It may contain hallucinated content."
+
+[mirror]
+url = "https://github.com/Pulecz/vodlore"
+
+[issues]
+url = "https://github.com/Pulecz/vodlore/issues"
+

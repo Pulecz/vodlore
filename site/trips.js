@@ -1,0 +1,72 @@
+// Trips, shared by the three pages: data/trips.json, a trip button, and the small SVG map.
+// No map library here; the pure helpers it uses are in wordlib.js, where they are tested.
+"use strict";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// [{cid, slug, title, bbox, facts, videos, days?, land?, km?}, ...], newest trip first, and
+// the land of all trips together. An archive without a trip loads nothing.
+async function loadTrips(collections, videos) {
+  const none = { trips: [], land: [] };
+  if (!Object.values(collections).some((c) => c.kind === "trip")) return none;
+  const data = await loadData("trips.json", null);
+  if (!data) return none;
+  const trips = Object.entries(data.trips).map(([cid, t]) => ({
+    cid: Number(cid), slug: collections[cid].slug, title: collections[cid].title,
+    bbox: collections[cid].bbox, tiles: collections[cid].has_tiles === 1,
+    facts: tripFacts(t, videos), ...t,
+  })).sort((a, b) => b.facts.last.localeCompare(a.facts.last));
+  return { trips, land: data.land || [] };
+}
+
+function tripButton(trip, on, onClick) {
+  const b = elem("button", "trip");
+  b.type = "button";
+  b.dataset.trip = trip.slug;
+  b.setAttribute("aria-pressed", String(on));
+  b.append(elem("span", "trip-name", trip.title), elem("span", "trip-meta", trip.facts.meta));
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function svgElem(tag, attrs = {}) {
+  const e = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+}
+
+// An SVG map of `bbox`: land, then one path per trip. Returns {svg, project, path} so a page
+// can draw on top. A trip drawn smaller than 14 px gets a ring, or nobody would see it.
+function miniMap({ width, height, bbox, land, trips, chosen, label, onTrip }) {
+  const project = fitBox(bbox, width, height, 24);
+  const svg = svgElem("svg", { viewBox: `0 0 ${width} ${height}`, role: "img",
+    "aria-label": label, class: "minimap" });
+  const path = (lines, close) => lines.map((line) =>
+    `M${line.map((p) => project(p).map((n) => n.toFixed(1)).join(" ")).join("L")}` +
+    (close ? "Z" : "")).join("");
+  svg.appendChild(svgElem("path", { d: path(land, true), class: "land" }));
+  for (const trip of trips) {
+    const g = svgElem("g", { class: chosen && chosen !== trip ? "way faint" : "way" });
+    g.dataset.trip = trip.slug;
+    g.appendChild(svgElem("path", { d: path(Object.values(trip.days).flat(), false) }));
+    const [x0, y1] = project([trip.bbox[0], trip.bbox[1]]);
+    const [x1, y0] = project([trip.bbox[2], trip.bbox[3]]);
+    if (Math.max(x1 - x0, y1 - y0) < 14) {
+      g.appendChild(svgElem("circle", { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, r: 9 }));
+    }
+    if (onTrip) {                       // the line is 3 px wide, too thin to hit
+      g.classList.add("pick");
+      g.appendChild(svgElem("path", { d: g.firstChild.getAttribute("d"), class: "hit" }));
+      g.appendChild(svgElem("title")).textContent = trip.title;
+      g.addEventListener("click", () => onTrip(trip));
+    }
+    svg.appendChild(g);
+  }
+  return { svg, project, path };
+}
+
+// The box around several trips' boxes.
+function unionBox(boxes) {
+  return [Math.min(...boxes.map((b) => b[0])), Math.min(...boxes.map((b) => b[1])),
+    Math.max(...boxes.map((b) => b[2])), Math.max(...boxes.map((b) => b[3]))];
+}

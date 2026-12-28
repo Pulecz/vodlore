@@ -1,0 +1,763 @@
+"""`vodlore admin`: one page on the operator's own computer for everything that waits for a
+person, and for doing by hand what automation got wrong (D-124, D-129, DESIGN section 24).
+
+It stands on the wizard's door (door.py) and writes through edits.py, so every change is one
+line under "Done today" with an "Undo". Nothing it writes is on the site before somebody
+presses "Put them on the site", which runs `vodlore index` and `vodlore export`.
+"""
+
+import contextlib, datetime, functools, hashlib, http.server, io, json, math, os, re, sqlite3, subprocess, sys, threading, time
+from pathlib import Path
+
+from . import archive, chapters, collections, counters, counting, db, door, edits, fixes, geo, inbox, moments, nights, overrides, proposals, recap, serve, settle, setup, sounds, streams, takeout, tiles, tokens, trips, twitch, yearly
+from .door import Refused
+from .export import data_dir_resolver
+from .listen import HEARD, is_heard
+from .report import EFF_DATE, EFF_TITLE, TODO_WHERE
+from .search import candidates, context, occurrences
+from .tokenizer import fold, tokenize
+
+LIST = 100                   # entries of one list on the page
+PROPOSED = 10                # moments proposed at a time
+MISTAKE = 6                  # words: a longer piece that was wrong once is not looked for elsewhere
+FEW_POINTS = 5000            # of a line drawn by hand
+YOUTUBE = "https://www.youtube-nocookie.com"
+NAME = "localhost"           # YouTube refuses to play on a page whose address is a number (journal 0044)
+
+
+class Desk:
+    """One archive, while its desk is open."""
+
+    def __init__(self, root, command="vodlore"):
+        self.root, self.command = Path(root), command
+        self.edits = edits.Edits(root)
+        self.inbox = inbox.Inbox(self)
+        self.streams_page = streams.Streams(self)
+        self.counting = counting.Counting(self)
+        self.years = yearly.Years(self)
+        self.job = Job(root)
+        self.setup = self.site = None
+        self.found = None, []                                # the proposals, and what they were read from
+        self.opening = threading.Lock()
+
+    @contextlib.contextmanager
+    def db(self, write=False):
+        """The archive's database; a page that only looks can not change it."""
+        path = (self.root / "archive.db").resolve()
+        conn = db.connect(path) if write else sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        try:
+            conn.execute("PRAGMA busy_timeout=5000")
+            yield conn
+        except sqlite3.Error as e:
+            raise Refused(409, f"The archive's database can not be used now: {e}")
+        finally:
+            conn.close()
+
+    def cfg(self):
+        with contextlib.redirect_stderr(io.StringIO()):       # its warnings were said when the command started
+            return archive.load_config(self.root / archive.CONFIG_NAME)
+
+    # --- the first page ------------------------------------------------------------------
+
+    def state(self):
+        cfg = self.cfg()
+        with self.db() as conn:
+            pending = self.edits.waiting(edits.runs(conn))
+            (videos,) = conn.execute("SELECT count(*) FROM videos").fetchone()
+            settings = self.setup is not None and bool(self.setup.settings.changed) and self.job.began < self.setup.last
+            return {"title": cfg.site.get("title") or self.root.resolve().name, "archive": str(self.root.resolve()),
+                    "videos": videos, "waiting": self.waiting(conn, cfg), "protected": protected(conn, cfg),
+                    "done": [{"id": i["id"], "at": time.strftime("%H:%M", time.localtime(i["at"])), "what": i["what"]}
+                             for i in self.edits.today()],
+                    "pending": [i["what"] if not i["undone"] else f"Taken back: {i['what']}" for i in pending],
+                    "site": self.see(), "settings": settings, "job": self.job.state(), "command": self.command}
+
+    def waiting(self, conn, cfg):
+        """[{key, head, text, button, copy or list}]: what a person has to look at."""
+        out = [{"key": "broken", "head": f"{name} is not read", "text": why + " What it said before still holds."}
+               for name, why in broken_files(self.root)]
+        out += self._new(conn)
+        if lost := fixes.lost(conn):
+            out.append({"key": "lost", "head": f"{_n(len(lost), 'correction')} {'does' if len(lost) == 1 else 'do'} not fit any more",
+                        "text": "New captions came, and the wrong words are gone from them. Look, then forget the correction or write it anew.",
+                        "button": "Look at it" if len(lost) == 1 else "Look at them",
+                        "list": [{"video": yid, "t": f.at, "title": title, "meta": f"{_day(date)}, {fixes.clock(f.at)}",
+                                  "text": f"\"{f.was}\" was \"{f.now}\"", "forget": {"at": f.at, "was": f.was}}
+                                 for yid, title, date, f in lost[:LIST]]})
+        if held := self._held(conn, cfg):
+            last = max((h["until"] or "9999") for h in held)
+            out.append({"key": "held", "head": f"Minutes of {_n(len(held), 'stream')} wait"
+                        + (f" until {_day(last)}" if last != "9999" else " until the stay is over"),
+                        "text": "Somebody said hotel, lobby or check in. The stay may still go on.", "button": "Read what waits",
+                        "list": [{"title": h["title"], "meta": _day(h["date"]), "video": h["video"], "t": 0,
+                                  "text": f"{_n(h['minutes'], 'minute')}, until " + (_day(h["until"]) if h["until"] else "the next place is known")}
+                                 for h in held[:LIST]]})
+        none = conn.execute(f"SELECT youtube_id, {EFF_TITLE}, {EFF_DATE} d FROM videos WHERE subs_status='none' "
+                            "AND off_site=0 ORDER BY d IS NULL, d DESC").fetchall()
+        if none:
+            out.append({"key": "silent", "head": f"{_n(len(none), 'stream')} {'has' if len(none) == 1 else 'have'} no captions",
+                        "text": "They are found by title and by day, not by what was said.", "button": "Show them",
+                        "list": [{"title": title, "meta": _day(date)} for _, title, date in none[:LIST]], "of": len(none)})
+        return out
+
+    def _new(self, conn):
+        since = (datetime.date.today() - datetime.timedelta(days=streams.NEW_DAYS)).isoformat()
+        (n,) = conn.execute(f"SELECT count(*) FROM videos WHERE {TODO_WHERE} AND {EFF_DATE} >= ?", (since,)).fetchone()
+        if not n:
+            return []
+        text, trip = f"Of the last {streams.NEW_DAYS} days.", streams.Streams.follow(conn)
+        if trip:
+            text += f" {trip['n']} of them began on days that belong to {trip['title']} or follow it."
+        return [{"key": "new", "head": f"{_n(n, 'new stream')} {'belongs' if n == 1 else 'belong'} to no trip yet", "text": text,
+                 "go": "#streams", "button": "Sort it" if n == 1 else "Sort them"}]
+
+    @staticmethod
+    def _held(conn, cfg):
+        """The streams that keep minutes back, and the first day on which each may show."""
+        rows = {vid: (yid, title, date, json.loads(held)["spans"]) for vid, yid, title, date, held in conn.execute(
+            f"SELECT id, youtube_id, {EFF_TITLE}, {EFF_DATE} d, held FROM videos WHERE held IS NOT NULL ORDER BY d DESC")}
+        rows = {vid: r for vid, r in rows.items() if r[3]}
+        until, today = {}, datetime.date.today()
+        delay = cfg.site.get("place_delay_days", geo.PLACE_DELAY_DAYS)
+        for n in range(delay + 2):
+            if not (left := rows.keys() - until.keys()):
+                break
+            day = today + datetime.timedelta(days=n)
+            for vid in left - geo.fresh(conn, geo.place_limit(cfg, day)):
+                until[vid] = day.isoformat()
+        return [{"video": yid, "title": title, "date": date, "until": until.get(vid),
+                 "minutes": max(1, round(sum(b - a for a, b in spans) / 60))} for vid, (yid, title, date, spans) in rows.items()]
+
+    def asked(self):
+        """The minutes in which somebody asks to keep something out, without those that are out
+        already or that the operator left."""
+        left, cuts = set(self.edits.left()), {}
+        with contextlib.suppress(*edits.BROKEN):         # a broken file is a row of its own
+            for c in edits.KINDS["cut"].entries(edits._text(self.root / overrides.FILE) or ""):
+                cuts.setdefault(c["video"], []).append(takeout.parse_span(c["cut"]))
+        with self.db() as conn:
+            found = [a for a in takeout.asks(conn) if f"{a['video']}:{a['from']}" not in left
+                     and not takeout.in_cut(a["t"], cuts.get(a["video"], ()))]
+        return {"of": len(found), "list": found[:LIST]}
+
+    def proposed(self):
+        """Moments that somebody may want to choose (T-079). It reads the words of some hundred
+        streams, so the page asks for it by a press, and the list is kept until the archive changes."""
+        clips = p.stat().st_mtime_ns if (p := self.root / twitch.LIST).exists() else 0
+        with self.db() as conn:
+            stamp = proposals.stamp(conn), clips
+            if self.found[0] != stamp:
+                left, have = set(self.edits.left()), self._chosen()
+                clipped = proposals.of_clips(conn, twitch.read(self.root), left, have)
+                self.found = stamp, clipped + proposals.find(conn, left, have + [(p["video"], p["t"]) for p in clipped])
+        out = proposals.open_ones(self.found[1], set(self.edits.left()), set(self._chosen()))
+        return {"list": out[:PROPOSED], "of": len(out)}
+
+    def _chosen(self):
+        try:
+            return [(b["video"], moments.seconds(b["t"])) for b in edits.KINDS["moment"].entries(edits._text(self.root / moments.FILE) or "")]
+        except edits.BROKEN:
+            return []                                       # a broken file is a row of its own
+
+    def propose(self, asked):
+        """Keep a proposal under the name that was typed, or say no to it."""
+        yid, chapter = _yid(asked), int(_number(asked.get("chapter"), 0, 10 ** 6))
+        if asked.get("keep"):
+            now = self.streams_page.stream(yid)
+            self.streams_page.moment({"video": yid, "mark": now["mark"], "t": moments.clock(int(_number(asked.get("t"), 0, 10 ** 6))), "title": asked.get("title")})
+        else:
+            self.edits.leave(proposals.key(yid, chapter))
+        return self.state() | {"proposed": self.proposed()}
+
+    def leave(self, asked):
+        yid, a = _yid(asked), _number(asked.get("from"), 0, 10 ** 6)
+        self.edits.leave(f"{yid}:{int(a)}")
+        return self.asked()
+
+    def told(self, asked):
+        """The answer to a helper was sent; it does not have to be shown again."""
+        self.edits.leave(f"told:{asked.get('id')}")
+        return self.inbox.list()
+
+    def cut(self, asked):
+        yid = _yid(asked)
+        a, b = (int(_number(asked.get(k), 0, 10 ** 6)) for k in ("from", "to"))
+        if b <= a:
+            raise Refused(422, "The end lies before the start.")
+        text = f"{takeout.clock(a)}-{takeout.clock(b)}"
+        self.edits.make(f"Taken out: {text} of {self._title(yid)}", [("cut", overrides.FILE, [], [{"video": yid, "cut": text}])], index=True)
+        return self.state()
+
+    # --- subtitles -----------------------------------------------------------------------
+
+    def streams(self, query):
+        want = fold(query or "").split()
+        with self.db() as conn:
+            rows = conn.execute(f"SELECT youtube_id, {EFF_TITLE}, {EFF_DATE} d, duration, {HEARD} FROM videos WHERE subs_status='fetched' "
+                                "ORDER BY d IS NULL, d DESC, id DESC").fetchall()
+        hits = [r for r in rows if all(w in fold(f"{r[1] or ''} {r[2] or ''} {r[0]}") for w in want)]
+        here, done = {p.stem for p, _ in sounds.kept(self.root)}, sounds.checked(self.root)
+
+        def row(y, t, d, s, heard):
+            return {"video": y, "title": t, "date": d, "dur": s, "heard": bool(heard), "sound": y in here, "checked": done.get(y)}
+        check = [] if want else [r for r in rows if r[4] and r[0] not in done]
+        return {"of": len(hits), "list": [row(*r) for r in hits[:LIST]], "unchecked": len(check),
+                "check": [row(*r) for r in sorted(check, key=lambda r: r[0] not in here)[:LIST]]}
+
+    def _stream(self, yid):
+        """(row, words of the caption file, the text of its fixes, rev)."""
+        with self.db() as conn:
+            row = conn.execute(f"SELECT id, {EFF_TITLE}, {EFF_DATE}, duration, subs_path, yt_removed_at FROM videos "
+                               "WHERE youtube_id=? AND subs_status='fetched' AND subs_path IS NOT NULL", (yid,)).fetchone()
+        path = self.root / row[4] if row else None
+        if not row or not path.is_file():
+            raise Refused(404, "This stream has no captions.")
+        cfg = self.cfg()
+        words = _parsed(path, path.stat().st_mtime_ns, cfg.collapse_gap, cfg.censor_token)
+        try:
+            text = fixes.path_of(self.root, yid).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = ""
+        return row, words, text, hashlib.sha1(f"{path}{path.stat().st_mtime_ns}\0{text}".encode()).hexdigest()[:16]
+
+    def subs(self, yid):
+        (_, title, date, dur, path, removed), words, text, rev = self._stream(yid)
+        try:
+            have = fixes.parse(text)
+        except fixes.Broken as e:
+            raise Refused(409, f"{fixes.DIR}/{yid}.toml can not be read: {e}. Correct it by hand first.")
+        return {"video": yid, "title": title, "date": date, "dur": dur, "rev": rev, "fixes": len(have), "removed": bool(removed),
+                "pic": (self.root / f"data/pictures/{yid}.jpg").is_file(), "lines": fixes.lines(words, have), "heard": is_heard(path),
+                "sound": sounds.of(self.root, yid) is not None, "checked": sounds.checked(self.root).get(yid), "command": self.command, **self.counting.of_stream(yid)}
+
+    def checked(self, asked):
+        """A person listened, and the words are good enough. The sound is not needed any more."""
+        yid = _yid(asked)
+        self._stream(yid)
+        sounds.check(self.root, yid)
+        freed = sounds.drop(self.root, yid)
+        return self.subs(yid) | {"freed": freed}
+
+    def _line(self, asked):
+        """What a line on the page asks for: (its stream, its words, blocks that go, fixes that come)."""
+        yid, text = _yid(asked), asked.get("text")
+        if not isinstance(text, str) or len(text) > fixes.MAX_TEXT:
+            raise Refused(422, f"A line has at most {fixes.MAX_TEXT} letters.")
+        _, words, old, rev = self._stream(yid)
+        if asked.get("rev") != rev:
+            raise Refused(409, "This stream's captions or corrections changed since the page read them. It shows them as they are now: "
+                               "look again, then save.", ask="reload")
+        pieces, have = fixes.split(words), fixes.entries(old)
+        a, b = (int(_number(asked.get(k), 0, len(pieces))) for k in ("from", "to"))
+        if a >= b:
+            raise Refused(400, "no such line")
+        where, _ = fixes.find(pieces, sorted(have))
+        inside = [f for f, (i, j) in where.items() if i < b and a < j]
+        return yid, pieces, [have[f] for f in inside], fixes.of_line(pieces, a, b, "".join(c for c in text if c.isprintable()))
+
+    def fix(self, asked):
+        yid, _, drop, new = self._line(asked)
+        saved = self.write_fixes(yid, drop, new)["id"] if [fixes.one(e) for e in drop] != new else None
+        return self.subs(yid) | {"saved": saved}
+
+    def write_fixes(self, yid, drop, new, by="", answer=None):
+        what = "; ".join(f"\"{f.was}\" is now \"{f.now}\"" if f.now else f"nobody said \"{f.was}\"" for f in new) or "as the captions have it"
+        return self.edits.make(f"Subtitle: {_short(what)}, in {self._title(yid)}{by}", [("fix", _fixes(yid), drop, [fixes.entry(f) for f in new])],
+                               index=True, answer=answer)
+
+    def forget(self, asked):
+        yid, want = _yid(asked), (asked.get("at"), asked.get("was"))
+        text = self._stream(yid)[2]
+        gone = [e for f, e in fixes.entries(text).items() if (f.at, f.was) == want]
+        if gone:
+            self.edits.make(f"Correction forgotten: \"{_short(gone[0]['was'])}\", in {self._title(yid)}", [("fix", _fixes(yid), gone, [])], index=True)
+        return self.state()
+
+    def elsewhere(self, asked):
+        """Where the words that this line corrects stand too, in the whole archive."""
+        yid, pieces, _, new = self._line(asked)
+        out = []
+        with self.db() as conn:
+            for f in [f for f in new if _wrong(f)][:3]:
+                out.append({"was": f.was, "now": f.now, **self._find(conn, f.was)})
+        return {"list": out}
+
+    def _find(self, conn, was):
+        ids = candidates(conn, was)
+        if len(ids) > fixes.EVERYWHERE:
+            return {"streams": len(ids), "times": None, "first": []}
+        streams, times, first = 0, 0, []
+        for _, yid, title, date, words, hits in self._places(conn, was, ids):
+            streams, times = streams + 1, times + len(hits)
+            first += [{"video": yid, "title": title, "date": date, "t": s, "text": context(words, s, e, 2.0)} for s, e in hits[:LIST - len(first)]]
+        return {"streams": streams, "times": times, "first": first}
+
+    @staticmethod
+    def _places(conn, was, ids):
+        """The streams of `ids` in which these words stand side by side, the oldest first."""
+        near = re.compile(".{0,40}?".join(map(re.escape, tokenize(was))), re.S)     # looked for first: 20 times cheaper than to read each word
+        for vid, yid, title, date in conn.execute(f"SELECT id, youtube_id, {EFF_TITLE}, {EFF_DATE} d FROM videos ORDER BY d IS NULL, d, id").fetchall():
+            if vid not in ids:
+                continue
+            words = tokens.decode(conn.execute("SELECT blob FROM tokens WHERE video_id=?", (vid,)).fetchone()[0])
+            if near.search(fold(" ".join(w for _, w in words))) and (hits := list(occurrences(words, was))):
+                yield vid, yid, title, date, words, hits
+
+    def everywhere(self, asked):
+        was, now = (asked.get(k) if isinstance(asked.get(k), str) else "" for k in ("was", "now"))
+        was, now = (" ".join("".join(c for c in t if c.isprintable()).split()) for t in (was, now))
+        if not tokenize(was) or not now or max(len(was), len(now)) > fixes.MAX_TEXT:
+            raise Refused(422, "Both the wrong words and the right ones are needed.")
+        with self.db() as conn:
+            ids = candidates(conn, was)
+            if len(ids) <= fixes.EVERYWHERE:
+                yids = [yid for _, yid, *_ in self._places(conn, was, ids)]
+        if len(ids) > fixes.EVERYWHERE:
+            raise Refused(409, f"\"{was}\" stands in {len(ids):,} streams. That many are not changed with one press: it is surely right in some of them.")
+        changes, n, saved = [], 0, None
+        for yid in yids:
+            _, words, text, _ = self._stream(yid)
+            if new := fixes.everywhere(fixes.split(words), was, now, sorted(fixes.entries(text))):
+                changes.append(("fix", _fixes(yid), [], [fixes.entry(f) for f in new]))
+                n += len(new)
+        if changes:
+            saved = self.edits.make(f"Subtitle: \"{_short(was)}\" is now \"{_short(now)}\", {_n(n, 'time')} in {_n(len(changes), 'stream')}", changes, index=True)["id"]
+        return {"times": n, "streams": len(changes), "saved": saved}
+
+    def _title(self, yid):
+        with self.db() as conn:
+            row = conn.execute(f"SELECT {EFF_TITLE} FROM videos WHERE youtube_id=?", (yid,)).fetchone()
+        if not row:
+            raise Refused(404, "no such stream")
+        return _short(row[0] or yid)
+
+    # --- the map -------------------------------------------------------------------------
+
+    def trips(self):
+        with self.db() as conn:
+            rows = conn.execute(f"""SELECT c.slug, COALESCE(c.title, c.slug), max({EFF_DATE}) last FROM collections c
+                LEFT JOIN video_collections m ON m.collection_id=c.id LEFT JOIN videos ON videos.id=m.video_id
+                WHERE c.kind='trip' GROUP BY c.id ORDER BY last IS NULL, last DESC""").fetchall()
+        return {"list": [{"slug": s, "title": t} for s, t, _ in rows]}
+
+    def _trip(self, conn, slug):
+        row = conn.execute("SELECT id, COALESCE(title, slug) FROM collections WHERE slug=? AND kind='trip'", (slug,)).fetchone()
+        if not row:
+            raise Refused(404, "There is no trip of this name.")
+        return row
+
+    def trip(self, slug, note=None):
+        """A trip as it was, and what visitors get to see of it."""
+        cfg, folder = self.cfg(), self.root / geo.DIR / slug
+        with self.db() as conn:
+            cid, title = self._trip(conn, slug)
+            true = geo.build(conn, None, None, only=cid).get(cid, {"lines": {}, "markers": [], "bbox": None})
+            seen = geo.build(conn, None, nights.on(cfg), only=cid).get(cid, {"lines": {}})
+            videos = {}
+            for day, yid, name, date in conn.execute(
+                    f"SELECT m.day, youtube_id, {EFF_TITLE}, {EFF_DATE} FROM video_collections m JOIN videos ON videos.id=m.video_id "
+                    "WHERE m.collection_id=? AND m.day IS NOT NULL ORDER BY m.day, m.part, videos.id", (cid,)):
+                videos.setdefault(day, []).append({"video": yid, "title": name, "date": date})
+            zones = [{"kind": k, "lng": x, "lat": y, "km": km} for k, x, y, km in conn.execute(
+                "SELECT kind, lng, lat, km FROM hidden_zones WHERE used=1") if k == "private" or nights.on(cfg)]
+        try:
+            hand, drawn = geo.read_hand(folder), self._drawn(slug)
+        except geo.GeoError as e:
+            raise Refused(409, str(e))
+        all_days = {*videos, *true["lines"]}
+        days = []
+        for d in range(min(all_days), max(all_days) + 1) if all_days else ():
+            km, shown = (sum(geo.Spine(line).cum[-1] for line in t["lines"].get(d, ())) for t in (true, seen))
+            days.append({"day": d, "date": next((v["date"] for v in videos.get(d, ())), None), "videos": videos.get(d, []),
+                         "by": "hand" if d in drawn else "file" if d in true["lines"] else None, "km": round(km, 1), "seen": round(shown, 1)})
+        lines = {d: [[p[:2] for p in (line[i] for i in geo.thin(line, geo.ROUTE_ERROR_M / 111_200))] for line in ls]
+                 for d, ls in true["lines"].items()}
+        own = {(b.get("name", b.get("of")), b.get("lat", (b.get("at") or [0, 0])[0]), b.get("lng", (b.get("at") or [0, 0])[1])): b for b in hand}
+        places = []
+        for m in true["markers"]:
+            b = own.get((m["name"], m["lat"], m["lng"]))
+            ref = {"of": m["name"], "at": [m["lat"], m["lng"]]} if b is None else {"of": b["of"], "at": b["at"]} if "of" in b else {"own": b}
+            places.append({"name": m["name"], "lat": m["lat"], "lng": m["lng"], "moments": len(m["m"]), "ref": ref, "changed": b is not None})
+        private = [{"name": e.get("name", ""), "lat": e["lat"], "lng": e["lng"], "km": e.get("radius_km", 1), "ref": e}
+                   for e in edits.KINDS["private"].entries(edits._text(self.root / nights.FILE) or "")]
+        box = true["bbox"] or [-10, 35, 30, 60]
+        return {"slug": slug, "title": title, "days": days, "lines": lines, "zones": zones, "places": places, "private": private,
+                "hidden": [b for b in hand if b.get("hidden")], "bbox": box, "note": note, "nights": nights.on(cfg),
+                "land": trips.land(box), "tiles": [n for n in ("world", slug) if (self.root / tiles.TILES / f"{n}.pmtiles").is_file()]}
+
+    def _drawn(self, slug):
+        """{day: its entry} of the days drawn by hand."""
+        text = edits._text(self.root / geo.DIR / slug / geo.HAND_LINES)
+        return {e["day"]: e for e in edits.KINDS["line"].entries(text or "")}
+
+    def _map(self, slug, what, changes, answer=None):
+        """Write a change of the map and let the database read it, so the page can say what
+        visitors will see."""
+        item = self.edits.make(what, changes, answer=answer)
+        return self.trip(slug, self.reread()) | {"saved": item["id"]}
+
+    def reread(self):
+        """None, or why the database could not read the operator's files now."""
+        try:
+            with archive.Lock(self.root), self.db(write=True) as conn, contextlib.redirect_stdout(io.StringIO()):
+                settle.corrections(conn, self.cfg(), self.root)
+                settle.files(conn, self.root)
+        except SystemExit as e:
+            return f"Saved. The numbers here are from before: {e}"
+
+    def day(self, asked):
+        slug, day, line = asked.get("trip"), asked.get("day"), asked.get("line")
+        with self.db() as conn:
+            _, title = self._trip(conn, slug)
+        if isinstance(day, bool) or not isinstance(day, int) or not 0 <= day < 10_000:
+            raise Refused(400, "no such day")
+        old = self._drawn(slug).get(day)
+        if line is None:
+            what, new = f"The line drawn for day {day} of {_short(title)} is taken away", []
+        else:
+            if not isinstance(line, list) or not 2 <= len(line) <= FEW_POINTS:
+                raise Refused(422, f"A line has 2 to {FEW_POINTS:,} points.")
+            line = [[round(_number(p[0], -180, 180), 6), round(_number(p[1], -90, 90), 6)]
+                    if isinstance(p, list) and len(p) == 2 else _bad() for p in line]
+            km = geo.Spine(line).cum[-1]
+            what, new = f"Day {day} of {_short(title)} has a line, {km:.0f} km", [{"day": day, "line": line}]
+        if (old and [old]) == new or not (old or new):
+            return self.trip(slug)
+        return self._map(slug, what, [("line", f"{geo.DIR}/{slug}/{geo.HAND_LINES}", [old] if old else [], new)])
+
+    def place(self, asked, by="", answer=None):
+        """Add, change, hide or take away a place. `ref` says which: {"own": its block}, or the
+        name and position that a file gave it."""
+        slug, ref, do = asked.get("trip"), asked.get("ref"), asked.get("do")
+        with self.db() as conn:
+            _, title = self._trip(conn, slug)
+        have = geo.read_hand(self.root / geo.DIR / slug)
+        raw = edits.KINDS["place"].entries(edits._text(self.root / geo.DIR / slug / geo.HAND_PLACES) or "")
+        old = None
+        if ref is not None:
+            if not isinstance(ref, dict):
+                raise Refused(400, "no such place")
+            want = ref.get("own") or ref
+            old = next((r for r, b in zip(raw, have) if b == want or "of" in b and (b["of"], b["at"]) == (want.get("of"), want.get("at"))), None)
+            if "own" in ref and old is None:
+                raise Refused(409, "This place changed meanwhile. The page shows it as it is now.", ask="reload")
+        new = {k: v for k, v in (old or {}).items() if k != "hidden"} or ({"of": _line_of(ref.get("of")), "at": _spot(ref.get("at"))} if ref else {})
+        if do in ("save", "add"):
+            new |= {"name": _line_of(asked.get("name")), "lat": round(_number(asked.get("lat"), -90, 90), 6),
+                    "lng": round(_number(asked.get("lng"), -180, 180), 6)}
+            what = f"Place {'added' if ref is None else 'changed'}: {_short(new['name'])}"
+        elif do == "hide" and ref and "own" not in ref:
+            new = {k: new[k] for k in ("of", "at")} | {"hidden": True}
+            what = f"Place hidden: {_short(new['of'])}"
+        elif do == "back" and old:
+            what, new = f"Place as the files have it: {_short(old.get('of') or old['name'])}", None
+        elif do == "away" and old and "of" not in old:
+            what, new = f"Place taken away: {_short(old['name'])}", None
+        else:
+            raise Refused(400, "nothing to do")
+        if old == new:
+            return self.trip(slug)
+        return self._map(slug, f"{what}, on the map of {_short(title)}{by}",
+                         [("place", f"{geo.DIR}/{slug}/{geo.HAND_PLACES}", [old] if old else [], [new] if new else [])], answer)
+
+    def private(self, asked):
+        """A private place: inside its circle nothing shows, on no trip and no day (D-123)."""
+        slug, ref = asked.get("trip"), asked.get("ref")
+        have = edits.KINDS["private"].entries(edits._text(self.root / nights.FILE) or "")
+        if ref is not None:
+            if ref not in have:
+                raise Refused(409, "This place changed meanwhile. The page shows it as it is now.", ask="reload")
+            if not asked.get("sure"):
+                raise Refused(409, "Everything inside this circle can then be on the site again.", ask="Take the private place away")
+            return self._map(slug, "A private place taken away", [("private", nights.FILE, [ref], [])])
+        new = {"name": _line_of(asked.get("name")), "lat": round(_number(asked.get("lat"), -90, 90), 6),
+               "lng": round(_number(asked.get("lng"), -180, 180), 6), "radius_km": _number(asked.get("km"), 0.2, 50)}
+        return self._map(slug, "A private place added", [("private", nights.FILE, [], [new])])
+
+    def see(self):
+        """The address at which this computer shows the finished site, None before there is one."""
+        folder = self.root / "site"
+        if self.site is None and (folder / "index.html").is_file():
+            self.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(folder)))
+            self.site.daemon_threads = True
+            threading.Thread(target=self.site.serve_forever, args=(0.1,), daemon=True).start()
+        return self.site and f"http://{NAME}:{self.site.server_port}/"
+
+    def close(self):
+        self.counting.close()
+        for server in filter(None, (self.setup, self.site)):
+            server.shutdown()
+            server.server_close()
+
+    # --- taking back, and the site ---------------------------------------------------------
+
+    def undo(self, asked):
+        ids = asked.get("ids")
+        if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+            raise Refused(400, "no such change")
+        self.edits.undo(ids)
+        self.reread()
+        return self.state()
+
+    def write(self, asked):
+        self.job.start()
+        return {"job": self.job.state()}
+
+    def settings(self, asked):
+        """Open the wizard beside the desk, once."""
+        if self.setup is not None and self.setup.closed.is_set():
+            self.setup.shutdown()
+            self.setup.server_close()
+            self.setup = None
+        if self.setup is None:
+            self.setup = setup.Server(self.root, command=self.command).open()
+        self.setup.last = time.monotonic()
+        return {"address": self.setup.address}
+
+
+class _Quiet(serve.RangeHandler):
+    def log_message(self, *args):
+        pass
+
+
+class Job:
+    """`vodlore index`, then `vodlore export`, as programs of their own: what they need of memory
+    is given back, and what they say is shown when they fail."""
+
+    STEPS = (("index", "Reading the captions"), ("export", "Writing the pages"))
+
+    def __init__(self, root):
+        self.root, self.thread, self.said, self.failed, self.began = Path(root), None, None, None, 0.0
+
+    @property
+    def runs(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def state(self):
+        return {"runs": self.runs, "said": self.said, "failed": self.failed, "seconds": round(time.monotonic() - self.began)}
+
+    def start(self):
+        if not self.runs:
+            self.failed, self.said, self.began = None, self.STEPS[0][1], time.monotonic()
+            self.thread = threading.Thread(target=self._run)
+            self.thread.start()
+
+    def _run(self):
+        for step, said in self.STEPS:
+            self.said = said
+            r = subprocess.run([sys.executable, "-m", "vodlore.cli", "-C", str(self.root), step], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=os.environ | {"NO_COLOR": "1"})
+            if r.returncode:
+                self.failed = "\n".join(r.stdout.decode("utf-8", "replace").strip().splitlines()[-6:]) or f"{step} ended with {r.returncode}"
+                return
+
+
+# --- small things --------------------------------------------------------------------------
+
+_cache = {}
+
+
+def _parsed(path, stamp, gap, censor):
+    """The words of a caption file; the last one read is kept, a stream has up to 50,000."""
+    from .subs import parse_sub
+    key = (str(path), stamp, gap, censor)
+    if key not in _cache:
+        words = parse_sub(path, gap, censor)
+        _cache.clear()
+        _cache[key] = words
+    return _cache[key]
+
+
+def protected(conn, cfg):
+    """[{on, name, text}]: what the site keeps to itself, and what an operator switched off."""
+    zones = dict(conn.execute("SELECT kind, count(*) FROM hidden_zones WHERE used=1 GROUP BY kind"))
+    (days,) = conn.execute("SELECT count(*) FROM geo_routes").fetchone()
+    (words,) = conn.execute("SELECT count(*) FROM blocked_words").fetchone()
+    delay = cfg.site.get("place_delay_days", geo.PLACE_DELAY_DAYS)
+    loud = {k: s.split(": ", 1)[1] for s in geo.loud(cfg) for k in ("hide_nights", "place_delay_days", "hold_minutes") if k in s.split(":")[0]}
+
+    def row(key, name, text):
+        return {"on": key not in loud, "name": name, "text": loud.get(key, text)}
+    return [row("hide_nights", "Nights are not on the map", f"{_n(days, 'day')} of the routes, {_n(zones.get('night', 0), 'hidden zone')}"),
+            row("hold_minutes", "Minutes about hotels wait", f"{_n(delay, 'day')}, with others by chance" if delay else "nothing waits with 0 days"),
+            row("place_delay_days", "Places wait until a stay is over", _n(delay, "day")),
+            {"on": bool(zones.get("private")), "none": not zones.get("private"), "name": "Private places",
+             "text": f"{_n(zones['private'], 'place')}, on no page" if zones.get("private") else
+             "none given: a home on a route shows until it is marked on the map"},
+            {"on": bool(words), "none": not words, "name": "Words that never appear", "text": _n(words, "word") if words else "none given"}]
+
+
+def broken_files(root):
+    """[(file, what is wrong)] of the operator's own files that a command would skip."""
+    out = []
+    root = Path(root)
+    checks = [(overrides.FILE, "cut"), (nights.FILE, "private"), ("data/diary/moments.toml", "moment"),
+              (str(counters.FILE), "counter"), (str(recap.FILE), "challenge")]
+    checks += [(str(p.relative_to(root)), "fix") for p in sorted((root / fixes.DIR).glob("*.toml"))]
+    checks += [(str(p.relative_to(root)), "chapter") for p in sorted((root / chapters.DIR).glob("*.toml"))]
+    checks += [(str(p.relative_to(root)), "member") for p in sorted((root / collections.DIR).glob("*.toml"))]
+    checks += [(str(p.relative_to(root)), "place") for p in sorted((root / geo.DIR).glob(f"*/{geo.HAND_PLACES}"))]
+    for name, kind in checks:
+        try:
+            edits.KINDS[kind].check(edits._text(root / name) or "")
+        except (*edits.BROKEN, Refused) as e:
+            out.append((name, f"{e}."))
+    return out
+
+
+def _wrong(f):
+    """Whether these words are wrong wherever they stand. A word that was only missing here says
+    nothing about other places."""
+    was, now = tokenize(f.was), tokenize(f.now)
+    return 0 < len(was) <= MISTAKE and now and was != now and now[:len(was)] != was and now[-len(was):] != was
+
+
+def _day(iso):
+    if not iso:
+        return "undated"
+    d = datetime.date.fromisoformat(iso)
+    return f"{d.day} {d:%B %Y}"
+
+
+def _n(n, word):
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
+
+
+def _short(text, most=60):
+    return text if len(text) <= most else text[:most - 3].rstrip() + "..."
+
+
+def _fixes(yid):
+    return f"{fixes.DIR}/{yid}.toml"
+
+
+def _yid(asked):
+    yid = asked.get("video")
+    if not isinstance(yid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", yid):
+        raise Refused(400, "no such stream")
+    return yid
+
+
+def _asked(query):
+    """A question about a line that came in the address: it writes nothing and needs no lock."""
+    try:
+        return query | {k: int(query[k]) for k in ("from", "to")}
+    except (KeyError, ValueError):
+        return _bad()
+
+
+def _bad():
+    raise Refused(400, "not a position")
+
+
+def _number(v, low, high):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not low <= v <= high:
+        raise Refused(422, f"A number from {low} to {high} is needed.")
+    return v
+
+
+def _spot(at):
+    return [_number(at[0], -90, 90), _number(at[1], -180, 180)] if isinstance(at, list) and len(at) == 2 else _bad()
+
+
+def _line_of(text):
+    text = " ".join("".join(c for c in text if c.isprintable()).split()) if isinstance(text, str) else ""
+    if not 0 < len(text) <= 200:
+        raise Refused(422, "A name of one line is needed, at most 200 letters.", "name")
+    return text
+
+
+# --- the door ------------------------------------------------------------------------------
+
+FILES = {"": ("admin_page/index.html", "text/html"), "door.js": ("setup_page/door.js", "text/javascript"),
+         "player.js": ("site/player.js", "text/javascript"),
+         "app.css": ("site/app.css", "text/css"), "admin.css": ("admin_page/admin.css", "text/css"),
+         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "counters", "year")}}
+TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
+         ".pbf": "application/x-protobuf"}
+
+
+class Server(door.Server):
+    name = NAME
+
+    def __init__(self, root, port=0, command="vodlore"):
+        super().__init__(Handler, port)
+        self.desk = Desk(root, command)
+
+
+class Handler(door.Handler):
+    max_body = 1024 * 1024
+    # the map library works in a blob of its own and hands pictures over as blobs; YouTube's
+    # player is the only thing from outside, and it is there after a press
+    policy = door.policy(img_src="'self' data: blob:", media_src="'self'", worker_src="blob:", child_src="blob:", frame_src=YOUTUBE)
+
+    def page(self, name):
+        if name in FILES:
+            path, kind = FILES[name]
+            folder, _, file = path.partition("/")
+            return data_dir_resolver(folder) / file, kind + "; charset=utf-8"
+        root = self.server.desk.root
+        if m := re.fullmatch(r"tiles/([a-z0-9-]{1,64}\.pmtiles)", name):
+            return root / tiles.TILES / m[1], "application/octet-stream"
+        if m := re.fullmatch(r"pictures/([A-Za-z0-9_-]{11}\.jpg)", name):
+            return root / "data/pictures" / m[1], "image/jpeg"
+        if m := re.fullmatch(r"sound/([A-Za-z0-9_-]{11})", name):
+            path = sounds.of(root, m[1])
+            return path and (path, sounds.TYPES[path.suffix])
+        if name.startswith("vendor/"):
+            vendor = (data_dir_resolver("site") / "vendor").resolve()
+            path = (vendor / name[7:].replace("%20", " ")).resolve()
+            if path.is_relative_to(vendor) and path.suffix in TYPES:
+                return path, TYPES[path.suffix]
+
+    def get(self, name, query):
+        d = self.server.desk
+        kind, _, rest = name.partition("/")
+        if kind == "subs" and re.fullmatch(r"[A-Za-z0-9_-]{11}", rest):
+            return lambda: d.subs(rest), True
+        if kind == "trip" and re.fullmatch(r"[a-z0-9-]{1,64}", rest):
+            return lambda: d.trip(rest), True
+        if kind == "stream" and re.fullmatch(r"[A-Za-z0-9_-]{11}", rest):
+            return lambda: d.streams_page.stream(rest), True
+        if name == "sort":
+            return lambda: d.streams_page.list(query), False
+        if name == "places":
+            return lambda: d.counting.places(query), False
+        if name in ("year", "month"):
+            return lambda: {"year": d.years.list, "month": d.years.month}[name](query), False
+        return {"state": (d.state, True), "counters": (d.counting.list, True), "suggested": (d.inbox.list, True), "asked": (d.asked, False), "proposed": (d.proposed, False), "trips": (d.trips, True),
+                "job": (d.job.state, False), "elsewhere": (lambda: d.elsewhere(_asked(query)), False), "streams": (lambda: d.streams(query.get("q")), False)}.get(name)
+
+    def post(self, name, asked):
+        d = self.server.desk
+        do = {n: getattr(d, n) for n in ("fix", "checked", "forget", "everywhere", "cut", "leave", "propose", "told", "day", "place", "private",
+                                         "undo", "write", "settings")}.get(name)
+        do = do or {"open": d.inbox.open, "accept": d.inbox.accept, "refuse": d.inbox.refuse}.get(name)
+        do = do or {n: getattr(d.streams_page, n) for n in ("put", "out", "about", "chapters", "moment")}.get(name)
+        do = do or {n: getattr(d.counting, n) for n in ("counter", "count", "challenge")}.get(name)
+        do = do or {n: getattr(d.years, n) for n in ("pick", "word")}.get(name)
+        return do and (lambda: do(asked))
+
+
+def run(root, port=0, browser=True, idle=door.IDLE, chdir=None):
+    """Serve the desk until it is closed, Ctrl-C, or `idle` seconds without a request."""
+    root = Path(root)
+    archive.load_config(root / archive.CONFIG_NAME)     # a broken file is said here, not in the page
+    db.connect(root / "archive.db").close()             # an archive from before gets today's tables
+    try:
+        server = Server(root, port, door.started_as(chdir))
+    except OSError as e:
+        raise SystemExit(f"admin: port {port} can not be used ({e.strerror}) - leave --port away, or name another")
+    desk = server.desk
+
+    def busy():
+        return desk.job.runs or desk.setup is not None and time.monotonic() - desk.setup.last < idle
+    said = door.stay(server, "The admin's desk", root, browser, idle, busy)
+    desk.close()
+    if desk.job.runs:
+        print("The site is still being written; this ends when it is done.", flush=True)
+        desk.job.thread.join()
+    with desk.db() as conn:
+        left = len(desk.edits.waiting(edits.runs(conn)))
+    print(f"The desk is {said}." if said == "closed" else f"The desk {said}.",
+          f"{_n(left, 'change')} not on the site yet: run  {desk.command} index  and  {desk.command} export" if left else "Every change is on the site.")

@@ -1,0 +1,58 @@
+# What can be achieved (D-102). An archive adds its own in data/diary/achievements.toml:
+#   [[achievement]]
+#   name = "The Nordic countries"
+#   countries = ["DK", "FI", "IS", "NO", "SE"]
+#   count = 3            # leave out for all of them
+# Instead of `countries`: of = "countries", "continents", "un", or the name of a continent.
+
+[[achievement]]
+name = "10 countries"
+of = "countries"
+count = 10
+
+[[achievement]]
+name = "25 countries"
+of = "countries"
+count = 25
+
+[[achievement]]
+name = "50 countries"
+of = "countries"
+count = 50
+
+[[achievement]]
+name = "100 countries"
+of = "countries"
+count = 100
+
+[[achievement]]
+name = "A stream on every continent"
+of = "continents"
+
+[[achievement]]
+name = "Every country of Asia"
+of = "Asia"
+
+[[achievement]]
+name = "Every country of Europe"
+of = "Europe"
+
+[[achievement]]
+name = "Every country of Africa"
+of = "Africa"
+
+[[achievement]]
+name = "Every country of North America"
+of = "North America"
+
+[[achievement]]
+name = "Every country of South America"
+of = "South America"
+
+[[achievement]]
+name = "Every country of Oceania"
+of = "Oceania"
+
+[[achievement]]
+name = "Every UN member"
+of = "un"

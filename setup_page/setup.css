@@ -1,0 +1,102 @@
+/* The setup wizard (D-111). Colours and controls come from the site's app.css, loaded first:
+   a class name used there must not be used here for something else. */
+.setup { font-size: 15px; align-items: center; padding: 40px 24px; }
+.setup main {
+  flex: none; width: 100%; max-width: 760px;
+  display: flex; flex-direction: column; gap: 18px;
+  padding: 28px 32px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+}
+.setup main.step { min-height: 680px; }
+.setup main.start { padding: 36px 32px; gap: 20px; }
+.setup h1 { margin: 0; font-size: 24px; line-height: 1.5; overflow-wrap: anywhere; }
+.setup h1:focus { outline: none; }        /* focused by the script for screen readers, not a control */
+.setup .start h1 { font-size: 28px; }
+.setup p { margin: 0; }
+.setup .lead { margin-top: 6px; color: var(--muted); }
+.setup .small { font-size: 13px; color: var(--muted); }
+.setup .rule { border-top: 1px solid var(--line); padding-top: 14px; }
+.setup .writes { margin-top: auto; }
+.setup code { color: var(--fg); }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
+.top a { margin-left: auto; }
+.progress { display: flex; gap: 6px; }
+.progress span { width: 28px; height: 4px; border-radius: 2px; background: var(--line); }
+.progress .on { background: var(--accent); }
+
+.setup form { display: flex; flex-direction: column; gap: 18px; flex: 1; }
+.setup input[type="text"], .setup input[type="number"], .setup textarea {
+  font: inherit; padding: 10px 12px;
+  background: var(--field); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 6px;
+}
+.setup textarea { width: 100%; resize: vertical; }
+.setup [aria-invalid="true"] { border-color: var(--bad) !important; }
+.setup button, .setup .button {
+  display: inline-block; min-height: 44px; padding: 10px 18px;
+  background: var(--field); color: var(--fg);
+  border: 1px solid var(--line); border-radius: 6px; line-height: 22px;
+}
+.setup .go { border-color: var(--accent); }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px 12px; }
+.buttons .skip { margin-left: auto; }
+.start .buttons button { min-width: 190px; }
+.start ol { margin: 0; padding-left: 22px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
+.start ol a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--muted); }
+
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pair { display: flex; flex-wrap: wrap; gap: 16px; }
+.pair .field { flex: 1 1 240px; }
+.inline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.inline input { width: 84px; }
+.setup fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.setup legend { padding: 0; margin-bottom: 8px; }
+.choice { display: flex; gap: 12px; align-items: flex-start; }
+.choice input { flex: none; width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--accent); }
+.choice .small { display: block; }
+
+.setup .which { margin-left: 30px; display: flex; flex-direction: column; gap: 10px; }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips input { flex: 1 1 200px; min-width: 0; }
+.chip {
+  display: inline-flex; gap: 8px; align-items: center; min-height: 44px; min-width: 0;
+  padding: 4px 6px 4px 12px; font-size: 14px; overflow-wrap: anywhere;
+  background: var(--field); border: 1px solid var(--line); border-radius: 14px;
+}
+.setup .chip button { min-height: 0; width: 28px; height: 28px; padding: 0; background: none; border-color: transparent; color: var(--muted); }
+.setup .chip button:hover { border-color: var(--accent); color: var(--fg); }
+.setup summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.setup details { margin: -8px 0 0 30px; }
+.setup details .chips { margin: 10px 0 6px; }
+
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.setup .swatch { width: 44px; height: 44px; padding: 0; border: 3px solid var(--panel); border-radius: 22px; outline: 2px solid var(--line); }
+.setup .swatch[aria-pressed="true"] { outline-color: var(--fg); }
+.setup .swatch:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.swatches label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.swatches label input { width: 110px; font-size: 13px; }
+
+/* one small page in each theme; the script sets the colours, read from app.css */
+.previews { display: flex; flex-wrap: wrap; gap: 14px; }
+.preview { flex: 1 1 300px; min-width: 0; overflow: hidden; font-size: 13px; border: 1px solid var(--p-line); border-radius: 8px; background: var(--p-bg); color: var(--p-fg); }
+.preview > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 12px; border-top: 1px solid var(--p-line); overflow-wrap: anywhere; }
+.preview > div:first-child { border-top: 0; background: var(--p-panel); }
+.preview .tab { padding: 3px 9px; border-radius: 6px; background: var(--p-field); box-shadow: inset 0 0 0 1px var(--p-accent); }
+.preview .dim { color: var(--p-muted); }
+.preview .linked { color: var(--p-accent); }
+
+.tiles { display: flex; flex-wrap: wrap; gap: 14px; }
+.tiles > div { flex: 1 1 200px; display: flex; flex-direction: column; padding: 12px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.tiles .big { font-size: 26px; font-weight: 600; line-height: 1.3; }
+.box { padding: 10px 14px; font-size: 14px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+
+.error, .warned { color: var(--bad); font-size: 14px; }
+.problem { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--bad); border-radius: 8px; }
+
+.answers > div { display: flex; flex-wrap: wrap; gap: 2px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.answers span:first-child { flex: 0 0 180px; }
+.answers span:nth-child(2) { flex: 1 1 240px; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.answers a { font-size: 13px; }
+.setup pre { margin: 0; padding: 12px 14px; overflow-x: auto; font: 14px/1.5 ui-monospace, monospace; background: var(--field); border: 1px solid var(--line); border-radius: 6px; }

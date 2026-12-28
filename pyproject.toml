@@ -1,0 +1,52 @@
+[project]
+name = "vodlore"
+version = "0.6.0"
+description = "Makes a searchable website out of a streamer's YouTube archive: every word, every trip, every day"
+requires-python = ">=3.12"
+license = "AGPL-3.0-or-later"   # plus LICENSE-EXCEPTION: a website made with it is free (D-125)
+license-files = ["LICENSE", "LICENSE-EXCEPTION", "site/vendor/LICENSES.txt"]
+authors = [{ name = "pulec", email = "6934208+Pulecz@users.noreply.github.com" }]
+# Build-side deps: uv-installable + actively maintained only (rev 7 lifted stdlib-only).
+# The generated SITE stays dependency-free (vanilla JS, vendored libs) - separate decision.
+dependencies = [
+    "rich>=13",
+    "tomlkit>=0.15.3",
+]
+
+[project.scripts]
+vodlore = "vodlore.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# The site shell, the wizard's page + stopwords ship INSIDE the wheel (export copies the shell into
+# each archive's site/). export.data_dir_resolver checks vodlore/<name> first,
+# then falls back to the repo checkout for editable installs.
+[tool.hatch.build.targets.wheel.force-include]
+site = "vodlore/site"
+setup_page = "vodlore/setup_page"
+admin_page = "vodlore/admin_page"
+"stopwords.txt" = "vodlore/stopwords.txt"
+
+[dependency-groups]
+# playwright drives the system chromium for tests/test_browser.py (`make test-browser`,
+# D-053; no browser download). html5lib was dropped: upstream dead
+# since 2020, and `tidy` (system binary) is the strict-HTML gate instead.
+dev = ["ruff", "pytest", "playwright"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# `make test` excludes browser tests (chromium + a served export); `make test-browser` runs them.
+markers = ["browser: real-browser tests (playwright chromium)"]
+addopts = "-m 'not browser'"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+# Pinned to the pre-0.16 default rule set: the copied modules are verbatim from the
+# old repo and must not churn for lint's sake. Revisit when the copies get rewired.
+select = ["E4", "E7", "E9", "F"]
+# Copied modules keep terse single-line imports (E401).
+ignore = ["E401"]

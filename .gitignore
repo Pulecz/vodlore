@@ -1,0 +1,31 @@
+# uv / python
+.venv/
+__pycache__/
+*.pyc
+
+# per-streamer archives are local data, never committed
+/archives/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# generated site data (committed shell lives in site/, data does not)
+/site/data/
+
+# scratch
+*.mp4
+*.edl
+
+# the made-up streamer of `make demo`
+/demo/
+
+# real practice archive + scratch notes live in the checkout but never commit
+/practice/
+/todo.md
+/yt_cookies*.txt
+
+# spike outputs hold caption text (non-ASCII); the verdict lives in RESULTS.md
+/spikes/*/out/
+
+# dashboard summary written by a local model; a hint, never the record
+/STATUS.md

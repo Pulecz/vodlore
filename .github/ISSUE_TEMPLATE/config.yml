@@ -1,0 +1,6 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem, or a way around a protection of the streamer
+    url: https://github.com/Pulecz/vodlore/security/advisories/new
+    about: Report it privately here, never as a public issue.
+

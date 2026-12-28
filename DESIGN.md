@@ -1,0 +1,2621 @@
+# vodlore - Design
+
+Living design record + decision ledger. Source of truth for WHAT this is, WHY it is that
+way, and what is still UNDECIDED. When "why does it not do X" comes up, the answer is here
+or gets added here.
+
+Related documents: `POSTMORTEM.md` (lessons), `JOURNAL.md` + `docs/journal/` (per-chunk
+teaching entries with ledgers), `spikes/` (PASS/FAIL prototypes), `TASKS.md` (work from
+rulings), `TODO_human.md` (the owner's queue), `CLAUDE.md` (session rules),
+`docs/MANUAL.md` + `docs/TUTORIAL.md` (operator docs; must never claim more than this
+file backs).
+
+Status legend: DECIDED (D-nnn, date), PROTOTYPE (exists, unvalidated), UNDECIDED (open
+question or spike named), REJECTED (reason), TO FILL (owner input needed). Section
+headings may still carry `[draft]`; that means UNDECIDED in the legend above.
+
+Decisions are cited by id (`D-nnn`, ledger near the end), never by section number.
+The revision history that produced them (rev 2 to rev 12) is kept as Appendix A.
+
+## 1. Why this exists, honestly
+
+A streamer's YouTube VOD channel holds years of streams: thousands of videos, tens of
+thousands of hours. Nobody can answer "when did they say X", "what happened in March
+2024" or "show me every time they said Y" from YouTube itself. vodlore turns one channel
+into a searchable static site with three axes (title/name, location, time) and all
+their combinations, plus command-line search and supercuts.
+
+Pipeline: `init` -> `discover`/`fetch` (or file ingest) -> `index` -> `export` -> static
+site. New streams are added later; only new or dirty videos are reprocessed. Trips and
+series are collections; only some carry GPS. Output is white-label.
+
+Searches: for the tool as a whole, one on 2026-12-25, long after the first line was written:
+programs that search the captions of a channel, on the web and on GitHub, each read in its
+README, none installed. Nothing found makes a site for visitors out of one channel, with
+trips and days. vodlore succeeds the owner's own wayword (section 2). For the places and
+achievements of section 19: eleven web searches on 2026-11-10 (travel trackers,
+country-counting clubs, visit rules, place-list licences), each query and its findings in
+`RESEARCH_travel_trackers.md`.
+
+| Existing option | What it gives | Where it stops |
+|---|---|---|
+| YouTube search + transcript panel | per-video transcript, title search | no cross-video word search, no time axis, gone when a video is removed |
+| yt-dlp + grep over subtitle files | finds a word in files on disk | no index, no timing merge, no site, rolling-duplicate captions |
+| wayword (the predecessor, never published) | word map + supercuts for ONE trip | flat files, one instance per trip, no incremental store; hottest word file 4.3 MB at 450 h |
+| Fan VOD archive sites (R) | browse by date and title | no spoken-word index, no supercut (claim needs a research doc) |
+| [yt-fts](https://github.com/NotJoeMartinez/yt-fts) 0.1.62 | search in the captions of whole channels, by words and by meaning | a command line program for whoever installed it; calls itself abandoned |
+| [SubTubular](https://github.com/h0lg/SubTubular) 5.0.0 | the same with a window, and it is kept up | no page for others, no places, no days |
+| [Tube Archivist](https://github.com/tubearchivist/tubearchivist) 0.6.1 | a media server that keeps the videos and searches their captions | a server with Docker, ElasticSearch and a login for each visitor; the videos themselves (D-008) |
+| [Filmot](https://filmot.com) | a website that searches the captions of millions of videos | somebody else's; no trips, nothing the streamer can take out |
+| Search-server stacks (Meilisearch and similar) | fast full-text search | need a backend at runtime; REJECTED (D-011) |
+
+"Why not the predecessor plus a small extension": it was the starting point and its
+proven code was copied here. Its flat-file design could not take ~3000 videos
+incrementally; that claim rests on the measured numbers in section 3, not on research.
+
+## 2. Place in the ecosystem, non-goals
+
+- **Target**: travel / IRL / event streamers, anyone whose content maps onto places
+  and dates. Twitch VODs expire (7/14/60 days by account tier), so the durable norm
+  among IRL streamers is a YouTube VOD archive channel: exactly the source vodlore
+  consumes. Honest weak fit: a desktop-only streamer gets word + time search but the
+  location axis, the differentiator, stays empty.
+- **Also serves the solo recorder**: a record-only trip (no stream, no chat); file
+  ingest of the recordings plus locally produced SRTs gives words, places, time and
+  supercuts. No chat replay means moments stay hand-curated.
+- **Scale**: one archive per streamer, one machine. Three kinds of people use it (D-124):
+  the fan who watches and finds, the admin who keeps the archive, and the helper whom the
+  admin lets correct things (section 24). Multi-channel archives, accounts and a server that
+  strangers can reach are non-goals.
+- **Beta status**: everything through the last designed milestone is a BETA. The first
+  production cleanup of a real ~3000-video archive is EXPECTED to force design
+  revisions; that feedback loop is the plan. Changes go through this file first.
+- **Extension points** (recorded, no plugin architecture yet): platform fetchers,
+  suggestion importers, feature-flagged site pages. A plugin story is designed post
+  beta, when a second streamer's real needs exist to test it against.
+- **Open source**: AGPLv3 (D-014). White-label holds absolutely (D-003).
+- **Complexity budget**: it goes to the word index and the incremental pipeline. The
+  site stays dumb static files.
+
+Non-goals:
+
+- Search servers: REJECTED (D-011). The published site has no backend to query;
+  FTS5 sees one document per video (~2700), answers in milliseconds, and is itself
+  only an optional accelerator over the sufficient `postings` table.
+- Bulk VOD download: REJECTED (D-008). Metadata and captions only; clip-range fetch at
+  supercut time is in scope; full VODs stay operator-supplied via `local_path`. The sound
+  alone, one stream at a time and deleted after use, may be loaded for speech recognition
+  (D-126, section 25).
+- Satellite basemaps from a third party: REJECTED (D-004, they force a consent banner). A
+  self-hosted picture is in scope (D-080).
+- Playing moments in mpv, and supercuts with captions or a map inset: REJECTED (D-083).
+- Live-stream interaction of any kind (post-hoc principle, section 19).
+- Publishing prep (CI, public README) and phrases-everywhere client search without a
+  content word: out of scope for now.
+- Translating everything into any language: post v1 (D-042). The design must not
+  block it.
+
+## 3. Owner constraints (measured, 2026-10-01)
+
+Every capacity claim elsewhere cites this section.
+
+- **People**: one owner, who is operator and reviewer; code is written in sessions and
+  read by the owner through the journal. The eventual admin of a real deployment may
+  be an amateur meeting the tool for the first time (section 9).
+- **Machine**: one Linux workstation (Arch), one ordinary connection.
+  External tools: `yt-dlp` (git build), `ffmpeg`/`ffprobe`, `deno`, `tidy`, the owner's
+  `vid2text` speech-recognition wrapper.
+- **The first real channel** (`practice/`, gitignored; not the final archive, D-040):
+  some thousand videos, a quarter of them with captions on 2026-10-01. It is a re-upload
+  channel: every fetched video is `live_status=not_live`, so YouTube's timestamp is the
+  upload time. Every title carries the recording date, most as a prefix, the others as a
+  suffix. Nearly all is spoken in one language; a few tracks are labelled with another one
+  and bilingual.
+- **Archive size**: 3.2 GB at 716 tracks (subs + info + DB + exported site). Index run
+  over 706 videos: 21.2 M tokens, 122,000 distinct words.
+- **Throughput seen**: 566 caption fetches in one hour (2026-09-18) without a refusal;
+  auto-TRANSLATED tracks passed about 1 request per 2 minutes by day on 2026-10-01
+  and failed 11 times out of 13 that night (spike S1); no sustained rate known.
+  The 2026-11-10 backlog fetch was refused silently from 21:45 on (defect D15). On
+  2026-12-12, right after a yt-dlp update, `fetch --retry-none` asked 1319 videos in
+  73 min: 12 refusals, never 3 in a row.
+- **Export, measured 2026-10-01** on a copy of the practice DB (726 indexed videos,
+  21.9 M tokens, 123,000 words; NVMe, ext4): first export 58.0 s, peak memory
+  0.64 GB, 128,083 files, 1.4 GB. Before T-017 the same export took 511.2 s and
+  2.69 GB. An export or a dry-run with nothing dirty: 1.1 s.
+- **Full size, measured 2026-12-23** on an emptied copy of the practice DB (spike S3:
+  1968 indexed videos, 54 M tokens, 200,000 words; same drive, PC under load): index
+  642 s, 0.16 GB; `export --full` 221 s, 0.74 GB (317 s and 2.86 GB before D17 was
+  fixed), 217,240 files, 4.1 GB with 1.7 GB of tiles; one new stream 8.6 s to index and
+  107 s to export, 0.58 GB; an export with nothing dirty 3.5 s.
+- **Disk**: `practice/` was 4.6 GB at 726 tracks on 2026-10-01: caption files 2.5 GB,
+  info files 0.45 GB, DB 0.21 GB, site 1.4 GB. A straight-line projection to 2700 videos
+  was about 17 GB, too tight for the disk as it was then (UNVERIFIED: it assumes old
+  streams are as long as recent ones). Flagged in H-1; open question O-10. Measured
+  2026-12-12 with every video asked: `practice/` is 14 GB (caption files 6.2 GB for 1968
+  videos, 3.15 MB each; info files 1.2 GB; DB 0.55 GB; site 4.6 GB; the tile files are
+  mostly hard links to wayword's), and the disk has room for it. Caption files stay
+  uncompressed (D-075).
+- **Calibration from the predecessor**: 1061 h -> 1.66 M indexed occurrences (about
+  1565 per hour); about 2200 raw tokens per hour; hottest per-word file 4.3 MB at
+  450 h. Target scale: ~3000 videos, 15-25 k hours, ~31 M occurrences.
+
+## 4. Design principles
+
+1. **What was SAID is the product.** The index holds the original speech, with real
+   timing (D-033). Anything derived (translation) is marked as derived.
+2. **Files are canonical for everything a human edits** (subtitle files, collection and
+   override TOMLs). The database is the incremental store and a cache of derived data.
+3. **Static, white-label, zero third-party** on the publish side (D-002, D-003, D-004).
+4. **Incremental and resumable.** Status columns are the checkpoint; an interrupted or
+   halted run loses nothing and resumes where it stopped.
+5. **Fail loudly.** Every error names the file, the line and the fix; no silent
+   fallbacks. A failing video is parked, never allowed to block the queue (D-034).
+6. **The owner runs full-scale real-data work** (D-039). Sessions prepare exact
+   commands and run only small local smokes, unless the owner hands an `H-n` over:
+   the session then runs it after a backup and a scratch run. A run that goes to
+   YouTube with the owner's cookies stays the owner's (D-072).
+7. **No tier 2 code without a section here; no tier 3 code without a PASS spike.**
+8. **A recorded defect or diagnosis cites its evidence** (`path:line`, or a command and
+   its output) or is marked UNVERIFIED. Network failures are diagnosed by probes that
+   change one variable and control request order (earned by the 2026-10-01 postmortem).
+
+## 5. Domain model
+
+- **Archive** = one directory per streamer: `vodlore.toml`, `archive.db`, `data/`,
+  `site/`. Relocatable as a whole (D-040); never rebuilt from scratch (D-010).
+- **Video** = one row, permanent integer id (the export-wide key) plus `youtube_id`.
+  Carries a recording date with its source, a caption status, and two dirty bits.
+- **Caption track** = one file per video in `data/subs/`, in the original spoken
+  language; a hand-edited SRT beside it wins. Translated tracks are a planned second
+  class of track (section 20).
+- **Words** = the fold of every token in every track; `postings` say which video holds
+  which word how often; per-video token blobs keep raw text and timing.
+- **Collection** = operator-curated set of videos (trip or tag) from a TOML file; a
+  video can sit in many; day/part are per collection; trips may carry geo.
+- **Export** = deterministic static files derived from the above; only what changed is
+  rewritten.
+
+## 6. Architecture
+
+| Block | Location | Tag | Notes |
+|---|---|---|---|
+| CLI dispatch | `src/vodlore/cli.py` | KEEP | argparse only; nothing imports it |
+| Archive context | `src/vodlore/archive.py` | KEEP | root resolve, config, lock, init |
+| Store | `src/vodlore/db.py` | KEEP | schema, migrations, date chain (D-038) |
+| Overrides | `src/vodlore/overrides.py` | KEEP | files-canonical full sync |
+| Collections | `src/vodlore/collections.py` | KEEP | smoked with one real trip only |
+| Reports | `src/vodlore/report.py` | KEEP | status, videos, todo, search, check |
+| Fetch | `src/vodlore/fetch.py` | KEEP | discover, combined fetch, clip fetch; clip exactness verified on one yt-dlp version |
+| Ingest | `src/vodlore/ingest.py` | UNVALIDATED | unit-tested; no real-archive run recorded |
+| Caption parsers | `src/vodlore/subs.py` | KEEP | copied, pinned by tests |
+| Matcher | `src/vodlore/search.py` | KEEP | copied + DB prefilter |
+| Tokenizer | `src/vodlore/tokenizer.py` | KEEP | rule + REV; JS mirror in `site/wordlib.js` |
+| Token blobs | `src/vodlore/tokens.py` | KEEP | zlib + JSON codec |
+| Indexer | `src/vodlore/indexer.py` | KEEP | 706 real videos, 21.2 M tokens |
+| Export | `src/vodlore/export.py` | KEEP | 1968 real videos, 217,240 files, equal to the archive built in pieces (S3); a full export peaks at 0.74 GB (B-6) |
+| Supercut | `src/vodlore/supercut.py` | KEEP | bake verified on real clips; `.edl`/`.xml` on a real local VOD untested |
+| Preview server | `src/vodlore/serve.py` | KEEP | Range + gzip |
+| Site validator | `src/vodlore/checksite.py` | KEEP | tidy hard gate |
+| Output helpers | `src/vodlore/ui.py` | KEEP | rich console + progress |
+| Geo | `src/vodlore/geo.py`, `trips.py` | KEEP | built in M5, section 21 |
+| Diary | (not written) | UNDECIDED | designed, section 19; T-038 |
+| Site shell | `site/` | KEEP | three pages in the house look (D-064) |
+| Tests | `tests/` | KEEP | pytest, deno parity, real-browser suite |
+
+Known defects (as of tag `v0.4.0`; each is a task or a spike, none fixed silently):
+
+- **D1** Every date on a re-upload channel is the upload time labelled `'stream'`.
+  Evidence: `src/vodlore/db.py:154` takes `release_timestamp or timestamp` and returns
+  `'stream'`; in `practice/` all 756 info files are `live_status=not_live`, and 127
+  fetched videos have a title year different from their `stream_date` year. FIXED by
+  T-001 (journal 0006, D-038).
+- **D2** When a video has two caption files, the alphabetically first one wins, so a
+  stale `<id>.en.json3` shadows a newer `<id>.ko-orig.json3`. Evidence:
+  `src/vodlore/fetch.py:368-372` (`sorted(glob)`, first match per extension); hit
+  during the rev 12 repair, worked around by deleting two files. Also live in
+  `practice/` on 2026-12-12: an auto-dubbed English stream indexed from its German
+  dub. FIXED by T-003 (journal 0018, D-065).
+- **D3** Clip fetch halts on the first 429 while the caption fetch tolerates N in a
+  row. Evidence: `src/vodlore/fetch.py:437` raises `RateLimitHalt(1)`. FIXED by T-004
+  (journal 0016).
+- **D4** Clip fetch shows count and elapsed time but no byte progress; a slow clip
+  looks frozen. Evidence: `src/vodlore/supercut.py:458`; journal 0002 ledger.
+  FIXED by T-006 (journal 0016).
+- **D5** Home-page heatmap cells are 3 px wide: fine for the browser tests, poor for
+  people. Evidence: `site/app.css:259`; journal 0000 ledger. FIXED by T-012
+  (journal 0029, D-079).
+- **D6** Speech in another language inside an English-labelled stream is missing from
+  the captions. Evidence: 80 sampled English-labelled tracks, 2,296,876 words, 0
+  in another script; tracks labelled with another language are half English. This is a
+  YouTube limit, not a vodlore bug; spike S2 decides whether it is recoverable.
+- **D7** `make check-site` passes with a tidy warning (`<a> proprietary attribute
+  "aria-current"`, `site/index.html:16`). Harmless. FIXED by T-012 (journal 0029): the
+  check drops that one line, which is valid HTML, and fails on any other warning.
+
+Found by the owner's first export at real vocabulary (2026-10-01, 726 indexed videos;
+D10 to D13 FIXED by T-017, journal 0009, D-047):
+
+- **D10** Stopword word files were exported although section 15 says they are not and
+  the page cannot reach them. Evidence: the old `_sweep` had no stopword filter; the
+  index shards leave stopwords out (`_emit_word_index`), `site/words.js` `shardEntry`
+  is the only way to a word file. 10,389,726 of 21,943,524 occurrences (47.3%) and
+  1382 files were stopwords.
+- **D11** Peak memory 2.69 GB against the 500 MB bet of section 15. Evidence: the
+  owner's run (`2687548 KB max RSS`) and the scratch baseline; one Python list and
+  one string per occurrence, 11.3 M occurrences in year 2025.
+- **D12** One SQLite commit, and so one fsync, per exported file. Evidence: 400
+  single-row commits took 1.48 s on the owner's disk (3.69 ms each), 400 rows in one
+  commit 4 ms; the same export took 108.8 s in memory-backed /tmp and 511.2 s on
+  disk. Also every emitted file was read back and hashed although `export_state`
+  already held its sha.
+- **D13** One SQL variable per dirty word in `IN (?,?,...)` lists. Evidence:
+  `sqlite3` limit 250,000 on this machine; 123,000 words at 726 videos, growing about
+  1000 per 10 videos. Not yet hit; a test now exports under a limit of 50.
+
+- **D8** A word file name had no length bound: a 649-letter word became a 656-byte
+  name and the export died with `OSError: [Errno 36] File name too long`. Evidence:
+  the owner's traceback; `max(length(slug))` = 656 in `practice/archive.db`; the old
+  `slugify` did not cut the readable part. FIXED by T-016 (journal 0008, D-046).
+- **D9** 11 pairs of words shared one slug, so one word's file silently overwrote the
+  other. Evidence: `SELECT slug FROM words GROUP BY slug HAVING count(*)>1` = 11
+  groups, all of the form `w_<6 hex>`; 14,883 words with no ASCII letter share the
+  readable part `w`, and a 24-bit hash collides among that many. FIXED by T-016.
+- **D14** After an index shard splits, a word whose readable slug part is one
+  character is listed in `index-<c>_.json` by the build but looked up as
+  `index-<c>.json` by the page. Evidence: `src/vodlore/export.py` keys the split by
+  `slug[:2]`, `site/wordlib.js` `shardNames` returns one name for a one-char clean
+  form; 15,045 such words in `practice/` (all Hangul words are among them). Latent:
+  the largest shard is 166 KB against a 1 MB split threshold. FIXED by T-018
+  (journal 0020, D-067).
+
+Found reading the owner's backlog fetch of 2026-11-10 (2015 videos asked):
+
+- **D15** A refused player request was stored as "no captions". Evidence: 1280 of
+  the 2015 came back `none`. 895 of those info.json files list no playable format
+  (763 an empty list, 132 storyboard images only) and no caption tracks, while all
+  40 earlier `none` videos list streams. 365 videos got captions in the 15 minutes
+  before 21:45, and 24 in the 15 after. `fetch` passes `--ignore-no-formats-error`,
+  so the refusal exits 0, and `_apply_success` took "no caption file" for "no
+  captions". The other 425 list streams but no captions; 15 of them are lake-2023
+  videos that wayword holds captions for, so some are refusals too, undetectable
+  locally. FIXED by T-029 (journal 0023, D-070); all 1320 rows heal with `fetch
+  --retry-none` (H-1). Healed 2026-12-12 (journal 0026): of the 1319 asked again,
+  507 came back with captions, 799 list streams and no caption track at all, 12 were
+  refused again (parked) and 1 is unavailable. The 1320th row is a video removed from
+  YouTube, which the fetch no longer asks about.
+- **D16** A video whose only captions are uploaded by the channel (no automatic
+  track) is stored as "no captions": `fetch` passes `--write-auto-subs` and never
+  `--write-subs`. Evidence: 1 of the 799 `none` rows of 2026-12-12 lists an uploaded
+  `en` track. Not fixed: asking for uploaded tracks by language collides with D-033
+  (a fixed language brings machine translations), and it is one video.
+- **D17** FIXED 2026-12-23 (D-085): a first export or `export --full` peaked at 2.86 GB of
+  memory at full size, over the 2 GB budget of spike S3. The cause was the phrase counters
+  behind `ngrams.json`, a file no page read. Without them it peaks at 0.74 GB (B-6).
+
+## 7. Archive layout & config
+
+**The cwd is the archive** - vodlore is an installed package, the operator picks any
+directory per streamer. `vodlore init .` creates `vodlore.toml`, `archive.db`, and
+`data/{info,subs,clips}/`; every command runs from inside that dir (`-C DIR` git-style
+escape hatch; no parent-directory walking). Optional dirs appear when their feature
+is used: `data/collections/` (collection TOMLs, M3), `data/overrides.toml`
+(per-video overrides, M1), `data/chat/` (chat replays, M7), `data/diary/`
+(diary TOMLs, M7).
+
+`vodlore.toml` (TOML - stdlib `tomllib`), schema sketch:
+
+```toml
+[channel]
+urls = ["https://www.youtube.com/@streamer/streams"]  # discover input(s)
+sub_lang = ".*-orig"    # yt-dlp --sub-langs expr; default = original spoken language
+
+[parse]                 # part of parse_fp - changing these re-indexes
+collapse_gap = 0.5      # a word right after itself within N seconds counts once
+censor_token = "[censored]"
+# stopwords = "path/to/custom.txt"   # default: packaged stopwords.txt
+
+[export]
+gzip = false            # opt-in .gz siblings for nginx gzip_static
+ctx_pad = 1.5           # seconds around a hit in `vodlore search`
+
+[site]                  # white-label: ALL branding comes from here
+title = "..."
+# footer = "..."
+# [site.colors]         # any page colour by token name, both themes (D-078)
+# accent = "#4ea1ff"    # one theme: [site.colors.dark] / [site.colors.light]
+
+[features]              # page gates -> meta.json
+
+[ytdlp]
+extra_args = []         # PO-token / rate workarounds, passed through
+# cookies = "cookies.txt"  # Netscape export, archive-relative; --cookies overrides
+sleep_min = 0.5         # random inter-call sleep window (0.2/0.8 with cookies)
+sleep_max = 2.0
+halt_after_consecutive_rate_limits = 3
+retry_none_days = 14    # 'none' rows younger than this auto-retry (caption lag)
+error_attempts = 5      # consecutive failures before 'unavailable'
+```
+
+Disk footprint: `archive.db` ~0.7-1.2 GB incl. FTS; `data/info` + `data/subs` a few
+GB. **Videos are never stored** - only optional operator-supplied `local_path` files
+and the bounded, deletable `data/clips/` supercut cache.
+
+- **Path portability** (D-040): every stored path (`subs_path`, `info_path`,
+  `export_state` paths, config `stopwords`, `cookies`) is **relative to the archive
+  root** - the directory can move to another place or machine and everything still
+  resolves; a test moves an exported archive and requires `check` clean, the same
+  search results and an empty `export --dry-run`. Moving the folder is how a practice
+  archive becomes the real one; nothing is refetched.
+  Exception: `local_path` may be absolute (VODs often live on another drive);
+  relative preferred when possible.
+- **Backup matrix**: back up `archive.db`, `vodlore.toml`, `data/subs/` (hand-edited SRTs
+  are irreplaceable), `data/collections/`, `data/geo/` (D-057), `data/overrides.toml`,
+  `data/fixes/`, `data/private.toml`, `data/diary/`, `site/extra/`. Rebuildable, skip:
+  `data/info/`, `data/chat/` (re-fetchable), `data/clips/` (cache), `data/tiles/`
+  (re-cut), `site/data/` (re-export).
+- **Site assembly**: `export` writes `site/` INSIDE the archive dir - it copies
+  in the page shell packaged with vodlore (html/js/css; white-label values enter
+  ONLY via meta.json), emits `site/data/`, and leaves `site/extra/` (operator
+  assets: recap SVGs/videos, custom css) untouched - the deletion pass manages
+  only export_state-tracked paths. Deploy = rsync `site/`.
+- **Locking**: one `.vodlore.lock` per archive covers ALL mutating commands
+  (update/fetch/index/export/collection import); pid-based stale-lock detection;
+  read-only commands (search, status) run lock-free. Cron `update` + a manual
+  `index` cannot race.
+- **Upgrades**: schema migrations run automatically at DB open
+  (`PRAGMA user_version`, stepwise). Unknown config keys warn, never fail.
+
+## 8. Collections - curation workflow
+
+Membership is **operator-curated, files-canonical**. YouTube playlists are messy
+(wrong order, missing parts, stray videos) - organizing video ids is the user's
+job, not the channel's. This is the operator's single largest task; the tooling
+makes it seedable, never automatic.
+
+- **Source of truth**: `data/collections/<slug>.toml` - `title`, `kind` trip|tag,
+  `color`, `sort`, then ordered `[[videos]]` entries: `youtube_id` + optional
+  `day`/`part` (maps 1:1 onto `video_collections`).
+- **Seed from a playlist**: `vodlore collection seed river-2025 --playlist <URL>`
+  -- flat yt-dlp scan writes a STARTER toml with ids in playlist order; the
+  operator hand-edits from there. The source may be a dedicated trip playlist
+  (one of the trips has one) or a generic bucket like "2024 March" that
+  merely CONTAINS the trip - **pruning starter entries is normal, expected work**
+  (editor in one window, YouTube in the other: this video = Day 1, this = Day 2,
+  Day 3 = two videos as part 1/2 ...). The toml stores its source `playlist` URL
+  for provenance. Re-running the same command = **sync**: new playlist ids are
+  appended as commented-out suggestions; hand-curated entries are NEVER removed
+  or reordered; `sync = false` in the toml opts out entirely (for generic
+  playlists sync is pure noise).
+- **Day auto-numbering helper**: consecutive `stream_date`s suggest Day 1..N;
+  operator overrides in the toml (multi-part days: `part`).
+- **Out-of-channel ids** (collab VOD on another channel): warn by default and
+  skip; `--adopt` inserts the video row and it flows through fetch like any other.
+- **Geo attachment** (M5): `vodlore geo import <slug> route.gpx` - routes/anchors
+  are always collection-scoped, referenced by the same slug. **GPX is the primary
+  format** (.kml and .geojson also accepted); multi-track files (e.g. a converted
+  Google-Maps link holding 3 routes) map tracks -> days by the `Day N` in each track
+  name, or a `days.toml` override per track or per file (section 21).
+  **Route authoring: gpx.studio is THE supported tool** - open source, no account,
+  click-to-draw and edit, exports GPX. Alternatives for the admin preparing a per-trip
+  path: Google My Maps (draw -> export KML),
+  mapstogpx.com / gmapstogpx.com (convert an existing Google-Maps directions
+  link -> GPX), and for streamer-recorded tracks - the best source, handed over
+  after the trip - GPSLogger (Android, FOSS, battery-light) or OSMTracker.
+  Slug rename = cheap but real re-export of that collection's facet/geo files
+  (slugs are in URLs). Slugs validated `[a-z0-9-]{1,64}` at import (they live in
+  paths and URLs).
+- **Import**: every `update`/`index` run fully re-reads the tomls (they're tiny)
+  into `collections` + `video_collections`; membership diffs mark affected videos
+  `export_dirty` - an edit becomes visible on the next update tick, no separate
+  trigger. Same files-canonical pattern as subs/diary. The site's collection
+  facet needs membership at **M3** (not M5 as implicitly before); geo import
+  stays M5.
+- **Adopt scope**: the archive stays single-streamer. An adopted collab VOD is an
+  ordinary row (its channel_name visible on the video entry); facets never group
+  by channel; multi-channel archives are out of scope.
+
+## 9. Curation at scale & admin UX
+
+The realistic admin inherits **many years / ~3000 videos the streamer's team barely
+organized**, and may be an amateur meeting this tool for the first time. Cleanup is
+weeks of part-time work; the tooling must make it bulk-friendly, resumable, and
+safe to get wrong.
+
+- **Seeding beyond playlists**: trips are contiguous date runs, so
+  `collection seed <slug> --date-range 2024-03-01..2024-03-21` is the backlog
+  workhorse; `--title-match "korea day"` (accent-folded substring over titles)
+  covers series conventions. Every seed variant writes the same starter toml -
+  suggestions only, the admin curates.
+- **Progress visibility**: `status` includes curation stats - videos in >=1
+  collection vs uncategorized (per-year breakdown), trips defined / with geo,
+  undated and unavailable counts. Weeks-long cleanup needs a visible score.
+- **`vodlore todo [--year N]`** - the cleanup scoreboard: unreviewed videos
+  grouped year -> month with counts, each row id/date/title/duration. Built for
+  the real backlog plan: organize EVERY uploaded vod, newest year first, month
+  by month, back to the first upload. overrides.toml `reviewed = true` marks
+  "seen, deliberately in no collection" ("nothing special that day") - todo
+  counts only unreviewed, so done-state = empty todo, NOT
+  everything-in-a-collection.
+- **Backlog workflow** (the intended order): (a) named trips first via
+  playlist/date-range seeds; (b) rough sort newest-first by month - only the
+  critical when/where; most vods match their title/description so seeds do the
+  bulk, the rest is manual; (c) deep pass later on interesting/popular videos
+  (moments, challenges, day/part polish); (d) steady state: a new video flows
+  in automatically (words + date searchable day one) and costs at most one toml
+  line if it belongs to a trip.
+- **External categorization interop `[draft - M3]`**: `vodlore suggestions
+  import <file>` - JSONL rows `{youtube_id, collection, confidence, note}`
+  appended as commented-out suggestions into the target collection tomls; the
+  admin confirms by uncommenting. Producer is any external tool or script of
+  the operator's choosing (e.g. a video-summarizer pipeline); vodlore only
+  defines the file format and never calls external services itself.
+- **`data/overrides.toml`** - the files-canonical source for per-video manual
+  fields (date_override previously had no file source): `[videos.<youtube_id>]`
+  with `hidden` (dupes/re-uploads: excluded from export, still indexed - cheap to
+  flip back), `date`, `title`, `local_path`, `note`. Re-read every update run
+  like collection tomls.
+- **Mistake recovery**: `init` writes a `.gitignore` (archive.db, data/info,
+  data/chat, data/clips, site/data) but **vodlore never runs git** - no
+  automated init/add/commit (automated git + an amateur admin = complexity
+  trap). Using git on the archive is recommended and documented in MANUAL.md;
+  it stays entirely the admin's own action. TOML import is forgiving: a broken
+  file is skipped LOUDLY (file, line, did-you-mean) and never half-applied; the
+  DB keeps the previous good state. You cannot break the archive by editing
+  tomls.
+- **`vodlore check`** (M1) - doctor command: validates config + every toml + DB
+  integrity + external tools present (yt-dlp/ffmpeg, versions). The amateur's
+  first debugging step. **`export --dry-run`** (M3): lists would-write /
+  would-delete (cheap via the sha gate) - trust before the first real export.
+- **Error-message principle**: every error names the file, the line, and the fix;
+  unknown keys get did-you-mean. `init` refuses a non-empty directory without
+  `--force`.
+- **No admin page (D-099)**: sorting videos and places is done by commands that write the
+  TOML files (`suggestions import`, `places confirm`), so the preview server stays
+  read-only. Settings are the one exception, a page of its own command (section 23).
+- **Curation edge cases**: day-number gaps are legal (rest days - auto-numbering
+  must not assume contiguity); dateline/timezone shifts mid-trip -> `date` +
+  `day` overrides; a collection toml referencing an unknown youtube_id warns and
+  goes on, one line per file; `check` tells an older upload of the same day from an unlisted
+  video and a typo;
+  `[Private video]`/`[Deleted video]` playlist entries are skipped by seed with a
+  note; single-admin assumed - the toml layer can be shared via git, the DB
+  stays on one machine.
+
+## 10. Documentation & onboarding
+
+The admin is not the developer. Docs are product, not publishing prep (README/CI
+stays out of scope):
+
+- **`docs/MANUAL.md`** - operator manual: concepts (an archive is just a folder;
+  collection, trip, day/part, override), command reference, workflows,
+  prerequisites (Linux/macOS, uv, yt-dlp, ffmpeg). **Milestone gate: a milestone
+  is not done until its manual section exists.**
+- **Developer-side record** (D-026, D-035; not operator docs): this file with its
+  decisions ledger; `JOURNAL.md` + `docs/journal/NNNN-*.md`, one plain-English entry
+  per work chunk (what and why, the Python/JS idioms used, files walked, assumptions +
+  risks ledger, how to verify), committed with the code it describes (D-037);
+  `POSTMORTEM.md`, which turns a broken ledger line into a change here; `TASKS.md`
+  (work born from rulings) and `TODO_human.md` (the owner's queue, D-039); `spikes/`
+  (one risk, one PASS/FAIL verdict, code never promoted). `make check` verifies the
+  cross-references before every commit. Milestone tags (`v0.3.0` = M3, `v0.4.0` = M4)
+  are the revert points; created on owner confirmation only.
+- **`docs/TUTORIAL.md`** - 30-minute hands-on. Because an archive is a folder,
+  the throwaway project is built in: `vodlore init practice/`, real channel with
+  `--limit 10`, walk init -> discover -> fetch -> index -> search -> collection seed
+  -> export -> serve, look at the site, then `rm -rf practice/`. The same steps
+  without `--limit` start the real archive.
+
+## 11. Walkthroughs (living acceptance tests)
+
+1. **First load**: `init .` -> set `[channel] urls=["...@streamer/videos"]` ->
+   `discover` (~3000 rows) -> weeks of `update` cron ticks absorb meta+subs+index
+   politely. (M1-M2)
+2. **Trip curation**: `collection seed river-2025 --playlist <URL>` (dedicated
+   playlist or a generic monthly one) -> prune + hand-fix order/days in the toml ->
+   draw/edit the route in gpx.studio (or convert a Google-Maps link) ->
+   `geo import river-2025 route.gpx` -> next `update` exports the trip facet +
+   map. (M3/M5)
+3. **Tomorrow's video**: cron `update` discovers it; title+date searchable that
+   day; captions lag -> young-'none' auto-retry picks subs up when YouTube has
+   them; sits uncategorized (first-class state) until the operator adds it to a
+   collection toml. (M1-M3)
+4. **Polished SRT drop**: file is dropped into `data/subs/` -> next `index` re-hash
+   catches it -> re-index -> affected word pages re-export. (M2-M3)
+5. **Clip hunt**: mod asks "when did they say X in Iceland" -> words page, word x
+   collection facet -> moment permalink; editor wants a compilation -> `super
+   "X" --collection river-2025 -o cut.xml` -> NLE cull, no re-encode, no VODs on
+   disk (clip fetch). (M3/M4)
+6. **Deleted VOD**: discover stamps `yt_removed_at`; the next export takes the video
+   off the site, words and moments with it; the archive keeps everything, and it returns
+   with the video or with `keep_removed` (D-104). Its media is never re-hosted (D-082).
+7. **Migration**: the 3 wayword instances import as trip collections; the parity
+   gate lists every per-trip word-count difference with its cause (section 21). (M5)
+8. **New-viewer funnel**: fan shares a moment permalink -> moments page ->
+   YouTube timestamp out-link -> follow. (M7)
+9. **Solo recorded trip** (no stream, no chat): ingest a dir of recordings +
+   whisper SRTs -> same archive: words/places/time, supercuts; moments
+   hand-curated. (M1/M2)
+
+## 12. Pipeline
+
+```
+discover --> fetch ------------------> index --> export
+(yt-dlp flat   (ONE yt-dlp call/video:    (parse_sub ->    (emit changed
+ playlist scan  info.json + auto-subs ->   tokens blob,     static
+ or file        videos row, chapters,      postings,        artifacts)
+ ingest)        subs_path or 'none')       words, fts)
+```
+
+**Combined fetch (rev 6)**: metadata and auto-subs come from the SAME yt-dlp call
+(`--skip-download --write-info-json --write-auto-subs`) - two passes over ~3000
+throttled videos would double the weeks-long first load for nothing. The columns
+stay separate (`meta_fetched_at`, `subs_fetched_at`, `subs_status`) so partial
+outcomes are still representable.
+
+Status-column driven (`meta_fetched_at`, `subs_status`, `indexed_at`) + two dirty bits
+(`index_dirty`, `export_dirty`). `fetch` batches with `--limit N` + rate-limit sleeps.
+Subs statuses:
+
+- `'none'` = YouTube reports no captions. **Auto-captions lag hours-to-days after
+  upload** - 'none' rows younger than `[ytdlp] retry_none_days` (default 14) are
+  auto-retried every fetch run, so a fresh video is never stranded; older 'none'
+  is terminal-but-retryable (`--retry-none`). Age basis = `stream_ts` when known,
+  else `first_seen_at` (rev 6): keying on first-seen alone would make a 9-year
+  backfill re-poll every captionless OLD video for two weeks - old streams don't
+  grow captions, only genuinely fresh videos do.
+- `'error'` = transient failure - including a 429 on the subtitle leg alone
+  (rev 12); retried automatically next run, AFTER untried rows (batch order
+  `fetch_attempts, id`, so a failing row can never block the queue).
+  `fetch_attempts` counts consecutive failures; after N (config, default ~5)
+  the row flips to
+- `'unavailable'` = members-only / age-gated / private - terminal, excluded from
+  batches (no infinite retry noise); `--retry-unavailable` forces another try.
+
+Transitions (one place, so nobody invents new ones): `pending -> fetched | none |
+error`; `error -> fetched | none | unavailable` (after `error_attempts`);
+`none -> fetched | none` (young auto-retry or `--retry-none`); `unavailable ->`
+retried only via `--retry-unavailable`. `fetched` never changes status again -
+a subs-file re-hash mismatch sets `index_dirty`, not a status change.
+
+Raw info.json stays on disk (`data/info/`); metadata-first means title+time axes
+work before any subs exist. A stream crossing midnight dates to its START day
+(`stream_date` derivation lives in one db.py helper, pinned by M1 unit tests).
+
+**Which caption file a video is indexed from (D-065)**: one rule, `subs.pick_sub`,
+shared by fetch, ingest and the folder tools, ranks a video's files in `data/subs/`:
+an `.srt` (a hand edit) first, then the track in the original spoken language
+(info.json `language`, read only when a video has several files), then an `-orig`
+track over a plain tag, json3 before vtt, then the name. YouTube auto-dubbing adds
+an `-orig` caption track per dubbed audio language (practice: one stream with 7),
+and the old alphabetical pick indexed a German dub of an English stream (defect D2).
+With several `-orig` tracks and no known language the pick is a guess, and says so.
+
+**Hand-edited subs re-dirty via re-pick and re-hash**: every `index` run first
+re-applies the pick rule to each fetched video's files (one listdir; a row whose
+`subs_path` is not the pick moves to it), then re-sha1s each `subs_path` (3000
+files ~ seconds) and compares to the stored `subs_sha1` - mismatch sets
+`index_dirty`. Together that is the mechanism behind "drop a polished SRT into the
+folder and it just re-processes", under its own name or the fetched file's.
+Re-running `discover` upserts
+new videos (a backfilled 2020 stream included) and stamps `yt_removed_at` on ids that
+vanished from the channel.
+
+**Operational reality** (pacing model proven in another tool): YouTube
+throttles yt-dlp - the subtitle endpoint hardest. Rules that keep runs healthy:
+
+- **Random sleep between yt-dlp calls**: 0.5-2.0 s unauthenticated, 0.2-0.8 s with
+  cookies (authenticated quota is higher). Config `[ytdlp] sleep_min/max`;
+  `[ytdlp] cookies` = Netscape cookie file (validated by `check`, hard error
+  when missing, `--cookies` per-run override); `extra_args` passes PO-token
+  workarounds through verbatim.
+- **429 / "Sign in to confirm you're not a bot" = HALT the run**, don't backoff -
+  YouTube cooldowns are minutes-to-hours, exponential backoff just burns quota.
+  Halt after N consecutive rate-limits (`[ytdlp] halt_after_consecutive_rate_limits`).
+  Classification order matters: bot-challenge/rate-limit detection wins over generic
+  transient errors ("HTTP Error 429" appears in both marker lists).
+- **Captions = the original spoken-language track** (`--sub-langs ".*-orig"`,
+  rev 12). A fixed `--sub-langs en` silently requests a machine TRANSLATION
+  for any stream not spoken in English; YouTube throttles translated tracks
+  (~1 request per 2 minutes measured) and the text is not what was said -
+  wrong material for a "where was the word said" index. The archive is
+  multilingual by design; the sub filename (`<id>.<lang>-orig.json3`) records
+  the language.
+- **Subtitle-leg 429 != bot challenge** (rev 12): "Unable to download video
+  subtitles ... 429" means the player API answered (the client is not blocked)
+  and only the caption download was refused. The row parks as `error`
+  (attempt counted) and the consecutive-halt counter still ticks, so a real
+  subtitle-endpoint throttle halts the run - with a message naming the
+  translated-track cause. Checked BEFORE the bot-challenge markers, whose
+  `http error 429` entry would otherwise swallow it.
+- **A failed caption download keeps the metadata** (D-086): `yt-dlp` writes no
+  info.json when the captions fail, so `fetch` asks once more for the metadata alone. It
+  does so only for a video that has none yet, never on a bot check, never when halting.
+- **One broken video never aborts the batch** (missing formats, age gate -> row parks
+  as `subs_status='error'`, auto-retried next run; `--ignore-no-formats-error`).
+  Batch order `fetch_attempts, id`: rows that failed sink behind untried rows.
+- **An answer with no playable format AND no caption track is a refusal** (D-070,
+  defect D15): the flag above makes a refused player request exit 0 with an empty
+  format list or storyboard images only (no format with a video or audio codec).
+  The row parks as `error` without counting an attempt and the consecutive-halt
+  counter ticks; only an auth wall in `availability` makes it `unavailable`.
+- First load is the heavy one - at ~2700 videos, weeks of polite batching is fine
+  (incremental + resumable by design). Steady state ~ one new video a day, trivial.
+- File ingest is the always-works fallback when YouTube fights back.
+
+**`update`** (built M3): `discover -> fetch -> index -> export` in one
+shot, honoring `--limit` budgets, single lock file, meaningful exit codes - the
+zero-touch refresh loop: config holds the channel URL, a cron/systemd timer runs
+`update`, new videos flow through with no human action. A rate-limit halt exits
+nonzero mid-run; the next timer tick resumes exactly where it left off (status
+columns are the checkpoint). The published site is a snapshot by design; this
+command is how it stays fresh without an operator babysitting five commands.
+
+## 13. Tokenizer (replaces ASCII `WORD_RE` from M2 on)
+
+Streamers are mostly English, but hand-edited SRTs / whisper re-runs bring in other
+languages (incl. non-Latin: Korean, Japanese, Arabic). The ASCII `[0-9a-z']+` rule
+shreds those (a word starting with u-umlaut loses its first letter; a Czech word with
+c-caron splits in two) - replaced by:
+
+- **Normalize** (rev 8): `U+2019 -> '` -> `lower()` -> NFKD decompose -> strip combining
+  marks (`\p{M}`) -> NFC recompose (Hangul: NFKD splits a precomposed syllable such as
+  U+C548 into conjoining jamo -
+  visually identical, byte-different; word keys must be stable bytes). So a word spelled
+  with U+00DC or U+00FC indexes and searches as `uber`, one with U+00E9 as `cafe`,
+  and the curly-apostrophe spelling of `don't` is the same token. Apostrophe kept (`don't`
+  is one token).
+  NOT `casefold()`: `casefold(U+00DF)='ss'` while JS `toLowerCase` keeps U+00DF -
+  the two runtimes must fold byte-identically or page != CLI counts (U+00DF stays
+  U+00DF, searchable as typed). Folding applies to the **word key only** - contexts
+  and token blobs keep the raw text.
+- **Token rule**: a token is a maximal run of characters whose Unicode general
+  category is Letter (`L*`) or Number (`N*`), plus the ASCII apostrophe. Specified by
+  CATEGORY, not regex: Python stdlib `re` has **no `\p{}` support** - implement via
+  `unicodedata.category` behind a precomputed lookup table (indexing sweeps ~60 M
+  chars; per-call category() is too slow). Non-Latin scripts tokenize as
+  letter-run chunks - **no CJK word segmentation** (documented limitation; a
+  Japanese line is searchable by its contiguous chunks only).
+- **Mirror**: site/wordlib.js implements the identical rule - JS `[\p{L}\p{N}']`
+  with `/u` selects exactly the same general categories; fold = U+2019-replace +
+  `toLowerCase()` + `normalize('NFKD')` + strip `\p{M}`. One shared fixture
+  (`tests/fixtures/tokenizer_parity.json`) is consumed by BOTH pytest and the
+  deno tests - the rule cannot drift silently. The rule lives in `tokenizer.py`
+  (+ its `REV` constant, part of `parse_fp`); indexer, search, and the subs
+  ASR-collapse all import it. **Parity-gate correction (rev 8, found during
+  M2)**: the wayword corpus is NOT pure ASCII as rev 2 assumed - 24/33
+  river-2025 files carry accents (e-acute, o-umlaut and others) that old `WORD_RE`
+  shredded (a word starting with one lost its first letter) and the unicode rule now
+  indexes correctly, so
+  old-vs-new byte-identity is impossible there BY DESIGN. The gate is
+  two-part instead: (a) DB pipeline vs flat same-rule counts+slugs
+  byte-identical over the FULL corpus (proves the store loses nothing), and
+  (b) old-`WORD_RE` identity on the ASCII-only file subset (proves the rule
+  is a strict extension). wayword's published site keeps its own counts; the
+  M5 import will differ slightly on accented words - an improvement, not drift.
+- **Transition**: copied `subs.py`/`search.py` keep the old `WORD_RE` until M2
+  rewires them (pinned tests stay green); this section is the spec M2 implements.
+  CLAUDE.md's `WORD_RE`/slug footgun entries get updated when that ships. Tokenizer
+  changes carry a **rev number** - part of the parse fingerprint below.
+
+## 14. Data store (SQLite, WAL, migrations via `PRAGMA user_version`)
+
+Core decision: **token streams live as one zlib-compressed JSON blob per video** - not
+per-token rows (5-10 GB, useless granularity), not parse-on-demand VTT (~1 s x 3000 per
+query). Blob = the post-`parse_sub` `[[t_ms, raw], ...]` stream (~100-400 KB each,
+~250-400 MB total); `occurrences()`/`context()` run unchanged after decode. Cache keyed by
+`subs_sha1` **+ `parse_fp`** - a fingerprint of everything that shapes the blob, format
+pinned (rev 8): `cg=<collapse_gap>;next=1;ct=<censor_token>;tok=<tokenizer REV>`
+(`next=1`: only a word directly after itself collapses, T-057). Each `index` run treats a
+`parse_fp` mismatch exactly like a `subs_sha1` mismatch - auto-dirty; a config tweak is
+fully absorbed by the next `index` run, no `--full` needed for correctness. Without the
+fingerprint a config tweak silently keeps old blobs and page/CLI counts diverge.
+
+```sql
+CREATE TABLE videos (
+  id            INTEGER PRIMARY KEY,           -- int id used in ALL exports (bytes)
+  youtube_id    TEXT NOT NULL UNIQUE,
+  title         TEXT, channel_id TEXT, channel_name TEXT,
+  stream_ts     INTEGER,   -- release_timestamp ?? timestamp (NOT upload date), UTC
+  stream_date   TEXT,      -- 'YYYY-MM-DD' - the calendar/time-axis key
+  date_source   TEXT,      -- 'title' | 'stream' | 'upload-approx' | NULL (undated)
+  date_override TEXT,      -- manual 'YYYY-MM-DD' fix (wrong-UTC-day / tz adjust); wins
+  yt_removed_at INTEGER,   -- video vanished from the channel; row stays, off the site
+  duration      REAL,
+  hidden        INTEGER NOT NULL DEFAULT 0,  -- overrides: not exported, still indexed
+  reviewed      INTEGER NOT NULL DEFAULT 0,  -- overrides: seen, deliberately uncategorized
+  title_override TEXT,     -- overrides.toml manual title; wins in exports/listings
+  note          TEXT,      -- overrides.toml operator note (never exported)
+  local_path    TEXT,      -- local VOD; NULL = supercut fetches clips on demand (M4)
+  info_path     TEXT, subs_path TEXT, subs_sha1 TEXT,
+  meta_fetched_at INTEGER, subs_fetched_at INTEGER,
+  subs_status   TEXT NOT NULL DEFAULT 'pending'
+                CHECK (subs_status IN ('pending','fetched','none','error','unavailable')),
+  fetch_attempts INTEGER NOT NULL DEFAULT 0,  -- consecutive failures; N -> 'unavailable'
+  first_seen_at INTEGER,   -- discover/ingest upsert time; young-'none' retry window key
+  discovered_at INTEGER,   -- set by channel discover only - removed-stamping ignores
+                           -- ingest-only rows (a local file need not be on the channel)
+  indexed_at    INTEGER,
+  index_dirty   INTEGER NOT NULL DEFAULT 1,
+  export_dirty  INTEGER NOT NULL DEFAULT 1,
+  export_snapshot TEXT   -- v2 migration (rev 9): json {y: effective year, h: hidden}
+                         -- written at export; diff next run finds the OLD year/state
+                         -- a date-override move or hidden flip must regenerate
+);
+CREATE INDEX videos_date ON videos(stream_date);
+
+CREATE TABLE chapters (video_id INTEGER NOT NULL, seq INTEGER NOT NULL,
+  t REAL NOT NULL, title TEXT NOT NULL, PRIMARY KEY (video_id, seq)) WITHOUT ROWID;
+
+CREATE TABLE collections (id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE,
+  title TEXT, kind TEXT NOT NULL DEFAULT 'tag' CHECK (kind IN ('trip','tag')),
+  color TEXT, sort INTEGER, has_geo INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE video_collections (video_id INTEGER NOT NULL, collection_id INTEGER NOT NULL,
+  day INTEGER, part INTEGER,          -- day/part are per-trip concepts -> here, not videos
+  PRIMARY KEY (video_id, collection_id)) WITHOUT ROWID;
+
+CREATE TABLE geo_routes (collection_id INTEGER NOT NULL, day INTEGER NOT NULL,
+  geojson BLOB NOT NULL, PRIMARY KEY (collection_id, day));          -- zlib(LineString)
+CREATE TABLE geo_anchors (collection_id INTEGER NOT NULL, video_id INTEGER NOT NULL,
+  t REAL NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, label TEXT,
+  kind TEXT NOT NULL CHECK (kind IN ('poi','track')),
+  PRIMARY KEY (collection_id, video_id, t, kind)) WITHOUT ROWID;
+CREATE TABLE geo_pois (collection_id INTEGER NOT NULL, seq INTEGER NOT NULL,  -- v4, D-058
+  name TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
+  PRIMARY KEY (collection_id, seq)) WITHOUT ROWID;   -- + collections.geo_sha1 (v4)
+
+CREATE TABLE words (id INTEGER PRIMARY KEY, word TEXT NOT NULL UNIQUE,
+  slug TEXT NOT NULL, total INTEGER NOT NULL DEFAULT 0);   -- slugify(), D-046;
+                                -- total recomputed FROM postings each batch, never patched
+CREATE UNIQUE INDEX words_slug ON words(slug);   -- v3: a collision fails loudly
+CREATE TABLE tokens (video_id INTEGER PRIMARY KEY, n_tokens INTEGER NOT NULL,
+  parse_fp TEXT NOT NULL,       -- fingerprint(collapse_gap, censor_token, tokenizer rev);
+                                -- takeouts: videos.taken_out (v6), not in here
+  blob BLOB NOT NULL);                                     -- zlib(json [[t_ms,raw],...])
+CREATE TABLE postings (word_id INTEGER NOT NULL, video_id INTEGER NOT NULL,
+  n INTEGER NOT NULL, PRIMARY KEY (word_id, video_id)) WITHOUT ROWID;  -- REQUIRED prefilter
+CREATE INDEX postings_by_video ON postings(video_id);      -- dirty-video -> affected words
+
+-- Words whose exported files must regenerate. Indexer inserts old + new word ids per
+-- dirty video BEFORE replacing its postings (old = SELECT word_id FROM postings
+-- WHERE video_id=? - postings_by_video exists for this; old-only words would
+-- otherwise vanish from postings and their stale pages never rebuild); export
+-- consumes + clears. Old-capture + postings replace + dirty_words insert = ONE
+-- transaction per video; the per-archive mutating lock means export never
+-- overlaps indexing, so no half-replaced state is ever exported.
+CREATE TABLE dirty_words (word_id INTEGER PRIMARY KEY) WITHOUT ROWID;
+
+-- OPTIONAL accelerator (probe at init: needs SQLite >= 3.43 for contentless_delete -
+-- plain contentless FTS5 is INSERT-only, a dirty video's doc could never be replaced.
+-- Probe fails or --no-fts -> no fts table at all; postings path is identical-results):
+CREATE VIRTUAL TABLE fts USING fts5(text, content='', contentless_delete=1,
+  tokenize = "unicode61 tokenchars ''''");        -- one doc per video, rowid = videos.id
+
+CREATE TABLE export_state (path TEXT PRIMARY KEY, sha1 TEXT NOT NULL,
+  exported_at INTEGER NOT NULL);                           -- write-if-changed gate
+```
+
+- **FTS5 = candidate prefilter only, never the source of truth.** Phrase MATCH ->
+  candidate video ids in ms; exactness ALWAYS from `occurrences()` on decoded blobs.
+  **The doc text is the NORMALIZED token stream** (tokenizer section), not raw sub
+  text - indexing raw text would let unicode61's folding diverge from ours (its
+  diacritic handling != our NFKD fold on edge cases), and any divergence makes the
+  prefilter silently DROP true matches. Feeding it our already-normalized tokens
+  makes divergence impossible by construction.
+  Soundness argument: doc AND query both pass the same two-stage transform (our
+  normalizer, then unicode61) - unicode61 may sub-split a token, but it does so
+  identically on both sides, so phrase MATCH stays a guaranteed superset. MATCH
+  input is built from normalized query tokens, each double-quoted (`"don't"` -
+  apostrophes break bare FTS syntax). The probe runs at `init` (version +
+  contentless_delete check); runtime code checks fts-table existence once per
+  connection - never mid-pipeline surprises. Absent FTS5 -> intersect `postings`
+  sets (looser superset, few more
+  blob decodes, identical results). Never a degraded mode; `postings` is the required
+  structure. FTS index cost at full scale: ~300-500 MB in the DB file (`--no-fts` if
+  that hurts).
+- **NOT in the DB**: occurrence rows with contexts (gigabytes of write amplification) -
+  contexts regenerate at export via `search.Around` sweeps. DB total ~0.7-1.2 GB incl. FTS.
+- **The DB file is permanent - back it up.** Int `videos.id` is the key in every
+  exported record; a from-scratch rebuild renumbers, which rewrites the whole site and
+  breaks shared links. `youtube_id` is stored and exported (`videos.json` `yt`) for
+  "this moment lives in this YouTube video" deep links.
+- **Dates** (D-006, refined by D-038): the recording date is taken from the first
+  source that has one: `date_override` (manual, always wins) -> the **title date**
+  (`date_source='title'`) -> `release_timestamp`, or `timestamp` on a video that was a
+  live stream (`'stream'`) -> upload time (`'upload-approx'`) -> NULL. NULL is the
+  "undated" bucket, surfaced in the UI and never silently dropped. `status` prints
+  per-source counts.
+  - Title date: a date at the START or END of the title, separators required
+    (`2017 05 14 - ...`, `... 2023 08 14`), also in brackets, with the month's English
+    name or before "Part 2" (D-120); a real calendar date, year 2005 or later.
+    `1/8/2024` is not read: its order depends on the country.
+    A date in the middle of a title is not trusted. On by default
+    (`[channel] title_date`); owner ruling Q-4.
+  - Guard: a recording cannot be dated after its upload. A title date later than the
+    upload day plus one (the streamer's timezone can run a day ahead of UTC) is
+    rejected; without an upload time, later than tomorrow is rejected.
+  - Why the title outranks YouTube's timestamps: a VOD channel re-uploads files, and
+    for an uploaded file `timestamp` is the upload moment. On the first real channel
+    all 756 fetched videos were uploads, 127 of them more than 30 days after the
+    recording, some eight years after. The same rule dates a video before it is ever
+    fetched, because discover already knows the title.
+  - Mechanics: one idempotent pass (`db.apply_title_dates`) runs beside the override
+    import in every mutating command and once per row inside `fetch`; it writes
+    `stream_date` + `date_source` and marks the row export-dirty only on change. A row
+    that loses its title date (title edited, feature switched off) falls back to its
+    info.json. `stream_ts` keeps the upload time (age basis for the caption retry).
+- **Ingest/discover column ownership** (same youtube_id from both paths): upsert by
+  `youtube_id`; `discover`/`fetch` own the metadata columns, `ingest` owns
+  `local_path` (+`subs_path` when it finds sub files). Neither path ever nulls or
+  clobbers the other's non-NULL columns. A re-upload is a different youtube_id =
+  separate row.
+
+## 15. Export - static artifact tree `[draft: shard thresholds]`
+
+All exported records use the int `videos.id`; the client joins through one cached
+`videos.json`. **Plain JSON is the primary artifact** - static hosts (Codeberg/GitHub
+Pages, any CDN) compress text responses on the fly, so a deploy is hosting-friendly
+as-is. Pre-gzipped `.gz` siblings (stdlib `gzip`) are an **opt-in export flag** for
+self-hosted nginx `gzip_static`; the dev server (serve.py) already gzips dynamically.
+Size figures below quote gz because that's what travels the wire either way.
+
+```
+site/data/
+  meta.json          # {title, branding, features, stopwords[], ctx_pad, tokenizer_rev}
+  collections.json   # {id: {slug, title, kind, color, sort, n}}; a trip with geo adds
+                     #   has_geo, bbox [west, south, east, north], geo_rev (section 21)
+  videos.json        # {id: {yt: youtube_id, title, date, dur, cols: [collection ids],
+                     #   lang: the indexed track's language, when its file has a tag}}
+                     #   ~100 KB gz - ONE fetch, powers all joins
+  trips.json         # trips for the home and Words pages: day and part per video, km,
+                     #   thinned day lines, land, second -> km per video (section 21)
+  timeline.json      # per-stream-day {n,hours,ids}; 9 y ~ 40 KB gz, single file
+  titles.json        # [[id,[[second,chapter],...]],...] - chapters ONLY; the
+                     #   title-axis filter (accent-folded substring) searches video
+                     #   titles from the already-loaded videos.json PLUS these chapters
+  chapters/<collection_id>.json # {video: [[second, name], ...]}: what the days of a trip
+                                #   show (T-059), without what never comes up by chance
+                                #   (D-114); titles.json has it too, but is 1 MB
+  words/top.json     # the Words page before a search (D-122): how many words, 24 said
+                                #   most, three examples; under 1 KB
+  words/index-<c>.json          # shards by slug first char, {word:[count,slug]};
+                                #   a shard > ~1 MB gz splits deterministically into
+                                #   two-char shards (index-sa.json, index-a_.json for
+                                #   a one-char word, index-w_c5.json for a word with
+                                #   no ASCII letter: its first code point's 256-block,
+                                #   D-067) - client tries the split name first, falls
+                                #   back to one-char; export.shard_names == shardNames
+  words/<slug>.json             # COLD word (total <= 2000): single file, ~98 % of vocab
+  words/<slug>/v.json           # HOT word: [[video_id,n],...] <= 25 KB - exact wordxyear/
+                                #   collection counts + sparklines client-side
+  words/<slug>/<year>-<i>.json  # HOT word occurrence pages: year-partitioned,
+                                #   <= 10 k occ/page (~250 KB gz, under the 1 MB-gz ceiling)
+  pictures/<video_id>.jpg       # hard links to data/pictures/ (D-119); `pic: 1` in videos.json
+  tokens/<video_id>.json        # per-video stream, fetched only where the moments of a
+                                #   sentence's rarest word can not decide (section 16)
+  geo/<collection_slug>/routes.geojson  # FeatureCollection, one MultiLineString per day,
+                                #   properties {day}, positions [lon, lat]
+  geo/<collection_slug>/markers.json    # [{name, lat, lng, m: [[video_id, t], ...]}]
+  geo/<collection_slug>/track.json      # {video_id: {day, km, a: [[t, fraction of the
+                                #   day's line], ...]}}: puts an occurrence on its line
+  tiles/world.pmtiles           # hard links to data/tiles/ (D-068): the globe base,
+  tiles/<collection_slug>.pmtiles  #   one street-zoom corridor per trip
+```
+
+- **Word file names (D-046)**: `<slug>` = at most 40 chars of the cleaned word
+  (`[^a-z0-9]+` -> `_`; a word with no ASCII letter or digit cleans to `w`) + `_` + the
+  first 12 hex digits of the word's SHA-1. The length bound keeps a 649-letter ASR
+  token inside the 255-byte file-name limit; 48 hash bits keep the tens of thousands
+  of Hangul words that share `w` apart (24 bits did not: defects D8, D9). Slugs are
+  internal: URLs carry the word, the page finds the slug in the index shard. The rule
+  is stored in `words.slug`, so changing it is a schema migration (v3 did it once).
+- Occurrence record = `[video_id, t_ds, "context"]` (deciseconds), and a fourth number when
+  the word stands in its own context before: how many times. The context is at least 3
+  words and 0.75 s on each side (`search.Around`, D-117), fixed, because the page finds
+  sentences in it; `ctx_pad` shapes only what the command line prints. Context ~ 70 % of
+  the bytes.
+- **Year partitioning makes history immutable**: a new 2026 stream rewrites only
+  (affected-word x 2026) pages + `v.json` + index shards; backfilling 2019 dirties 2019.
+- Worst case: a 600 k-occurrence word = 6-7 pages/year; UI defaults hot words to
+  latest-year-first + load-more.
+- ~200 k files at full vocab (217,240 measured with every video, S3): fine on a local
+  ext4/btrfs target (assumption named:
+  no NFS; host caps vary - Cloudflare 20 k hard, GitHub Pages ~1 GB repo); first
+  deploy via tar, incrementals via hash-gated writes + rsync. Escape hatch (don't
+  pre-build): bucket cold words by prefix, ~10x fewer files.
+- Incremental export (rev 9): affected words = `dirty_words` (old + new from the
+  indexer - NOT `postings WHERE video_id IN (dirty)`, which misses corrected-away
+  words) **+ word-ids of export_dirty videos' postings** (hidden flips, removal
+  stamps, date overrides dirty no index state but still stale word pages).
+  Affected years = effective years of export_dirty videos + their
+  `export_snapshot` OLD years (the moved-year case) + years of dirty words'
+  videos (a dirty COLD word's single file spans all its years - worst case
+  approaches `--full`, still per-year-bounded RAM). Contexts by **per-year
+  sweep** (decode each affected year's blobs once, accumulate, emit dirty
+  words' files); `"undated"` is a pseudo-year in this sweep and in file names.
+  Measured cost in section 3 (221 s for a first export of 1968 videos; 107 s for one new
+  stream; about three seconds when nothing is dirty). Dirty flags decide what to
+  *regenerate*; `export_state` sha1
+  decides what to *write*. Hidden videos are excluded from every artifact and every
+  count - page counts come from postingsJOINvideos(NOT hidden), never `words.total`;
+  videos off the site (hidden, removed: `videos.off_site`) likewise, D-104; with
+  `[site] keep_removed` a removed video exports with `rm:1` and a dead link.
+  `.gz` siblings written `mtime=0` or every export re-rsyncs them. Word-file
+  schemas (pinned): cold `words/<slug>.json` = `{"w","n","occ":[[id,t_ds,"ctx"],...]}`;
+  hot `v.json` = `[[id,n],...]`, year page = `[[id,t_ds,"ctx"],...]`; `tokens/<id>.json`
+  = `[[t_ds,"raw"],...]` (deciseconds int, client /10).
+- **Deletion pass**: after emitting, diff `export_state` paths against the
+  freshly-generated set within the regenerated scope - files no longer produced
+  (word gone from vocab after SRT fixes, cold<->hot shape flip across the 2000
+  threshold) are deleted locally and dropped
+  from `export_state`; a deploy never deletes on the host, stale files there are
+  listed by name for the owner (MANUAL, "Deploy"). **Scope (rev 9)** = all
+  `words/<slug>*` paths of dirty words + word paths whose slug no word owns
+  (orphans: how the files of an older slug rule die, D-046) + `tokens/<id>.json`
+  of ALL export_dirty
+  videos (including ones now generating nothing - that is how a newly-hidden
+  video's token file dies) + the always-regenerated singles.
+- **Write gate and crash safety (D-047)**: a file is written when its sha differs
+  from the `export_state` row or the file is missing; an unchanged file is neither
+  read nor rewritten. `--full` also compares with the bytes on disk (the cure for
+  files edited or damaged behind the state's back). State rows are queued and
+  committed in batches of 500, never before their files exist: one commit is one
+  fsync, 3.7 ms on the owner's disk, and one commit per file cost about 400 s of a
+  511 s export (section 3). After a crash or a kill, at most one batch of files is
+  on disk without rows; dirty flags are still set, so the next run regenerates those
+  files, finds them identical, and only records them. The deletion pass runs LAST
+  and only after a clean sweep; its rows are deleted in one transaction after the
+  files are unlinked. Honest guarantee: a crashed export never deletes files the
+  current site still needs; it MAY leave orphan files or state rows, which the next
+  clean run prunes.
+- **Determinism**: exported JSON is byte-stable - `sort_keys`, fixed separators,
+  integer deciseconds - otherwise the `export_state` sha1 gate thrashes and every
+  export rewrites (and re-rsyncs) the world.
+- **Memory**: the per-year sweep is the RAM bound. Occurrences accumulate as JSON
+  byte fragments per word (one `bytearray` per page), not as Python lists: the list
+  form measured 2.69 GB for a year of 11.3 M tokens (defect D11), the byte form
+  0.64 GB for the same export (section 3). Cold words' per-year runs go to ONE spool
+  file with an in-memory offset index. Never accumulate across years - an all-years
+  accumulator would need several GB.
+- **Host limits**: ~200 k files is fine on own nginx / rsync targets; Cloudflare
+  Pages hard-caps deploys at 20 k files - incompatible unless cold words are
+  prefix-bucketed (the escape hatch above, ~10x fewer files).
+- **Stopwords**: packaged `stopwords.txt` (config-overridable) is exported into
+  `meta.json` so the client and CLI agree; an all-stopword phrase has no prefilter, so
+  the page opens streams for it, 20 at a time and newest first, and the CLI all of them.
+  Build-side there is NO stopword special case (rev 8): `postings` indexes every
+  word - even "the" is <= one row per video - so DB search handles all-stopword
+  phrases normally; only the EXPORTED per-word files exclude stopwords (enforced
+  since T-017; before it they were written and unreachable, defect D10). A change of
+  the list is detected against the stopwords in the exported `meta.json`: words that
+  entered or left the list are regenerated in that run, and `meta.json` is written
+  last so a crash does not lose the difference.
+
+### What is taken out (D-104, D-106)
+
+One column decides what the site may know of: `videos.off_site`, settled before every run
+from the operator's `hidden`, `yt_removed_at` and `[site] keep_removed`. Every exported file
+and every count reads it.
+
+Below a whole video, `overrides.toml` takes out a stretch (`cut`) or a word anywhere
+(`blocked_words`, also in titles, chapter and place names). Both act in the indexer, before
+tokens exist, so no page, search, clip or supercut can still have them; the caption file is
+not changed. `videos.taken_out` remembers what was removed from each video, so a new word
+re-indexes only the videos that say it. An export refuses to run while the index is behind
+an entry. A hand-edited subtitle line has one time for all its words and goes as a whole
+when it reaches into a cut. `vodlore takeout suggest` lists the minutes where somebody asks
+for it.
+
+What this can not do: find a wish nobody spoke, or take a word out of YouTube's own page.
+
+### Minutes of a new stream that wait (D-123, T-065) `[built 2026-12-25]`
+
+A new stream is searchable at once, and in 2026 half of the streams were on YouTube the
+same day. Without this, "hotel" typed on day two of a stay finds the hotel although the
+map waits. So for a video whose places still wait (`geo.fresh`), the minute before and
+after every word of a list (hotel, check in, Airbnb, lobby, my room and the like, plus
+`[site] hold_words`) is held back from search, pages, clips and supercuts, and a chapter
+with such a word in its name is left out. When the places may show, the video is indexed
+again and the minutes are there.
+
+**A hole points at itself.** 33 of 60 new streams have no natural pause of two minutes, so a
+gap in the words would say "look here". Twice as many random minutes are held with them, of
+the same lengths, drawn from the system's own random numbers. They are stored
+(`videos.held`): drawn anew at every run they would differ, and what two copies of the site
+have in common would be the real ones.
+
+**The cost,** measured on 60 new streams of the practice archive: 5 % of the time for the
+real minutes, at most 15 %, and three times that with the random ones (16 %, at most 45 %),
+for two weeks. The command line searches the same index, so it does not find them either.
+An export refuses to run while a stream that has to wait was indexed without it.
+`[site] hold_minutes = false` turns it off, and the export then says so.
+
+**What it can not do:** YouTube shows its own transcript of the same video. The aim is that
+this site is never the easy way.
+
+## 16. Client search
+
+- **URL params are the permalink API (rev 9, frozen)**: `?q=` query, `&y=` year, `&c=`
+  collection slug, `&l=` language, `&p=` country (Streams, two-letter code), `&w=` week of
+  the calendar (`2024-9`; `&y=` also takes a month, `2024-03`), `&k=` tag (Moments), `&d=`
+  trip day and `&v=countries` (map page; there `&y=` is the last year shown), `&t=`
+  timestamp - shared links (the M7 funnel) depend on these never changing.
+- **Cold vs hot path choice**: the index shard entry's count decides -
+  `n <= 2000` -> fetch `words/<slug>.json`, else `words/<slug>/v.json` + pages.
+  Shard and files come from the same export, so they can't disagree.
+- **Word / alternation**: index shard lookup (two-char shard name tried first,
+  one-char fallback) -> cold single file or hot `v.json`+pages;
+  facets (year/collection) narrow which pages to fetch. Wordxyear and wordxcollection
+  counts derive client-side from `v.json` + videos.json - no precomputed triples.
+- **Phrase (D-117)**: tokenize (wordlib.js mirrors the Tokenizer-section rule exactly) ->
+  the index entry of each word that is no stopword -> the moments of the rarest one, cold
+  file or year pages, newest year first -> `sentenceAt` compares the words around each
+  moment with the sentence. Years load by themselves up to 150,000 moments (4 MB), then a
+  button names the next year; the count and the bars say which years they cover.
+- **When a stream is opened**: the words around end before the sentence does (from five
+  words on, or at the first and last words of a stream); two alternatives that can share
+  words (`a b|b c`) both occur in it; or the sentence has only stopwords. Everything else
+  is decided from the word files.
+- **Time of a hit**: that of the rarest word, less 0.4 s for each word before it. A pause
+  inside the sentence shifts it by that pause.
+
+## 17. Site pages `[draft - v1 shell in M3]`
+
+- `index.html` - archive home: stream calendar (one row a year, one 11 px square a week,
+  a click filters to that week, D-079), facet bar (year / collection / language / title
+  substring, accent-folded; `y=`, `c=`, `l=` in the URL), video list with chapters. A
+  trip's weeks are edged; the Trips panel (T-027) draws the routes on a small SVG map and
+  filters the list by a trip. A row is a picture (D-119) with the length on it, the title,
+  the date, the trip and day as a link to that day, and a button that opens the chapters.
+  In one column, up to 1073 px, the search box and six streams come first, then the trips
+  (on a tablet the map beside their names, T-083), then the calendar; on a phone its year
+  fits the width; "Calendar" and "Trips" jump there, "Filters" opens the rest,
+  and a press down there scrolls back to the list (T-063).
+- `words.html` before a search - three examples to press (a word, a sentence, either of
+  two), "Said most" and the confirmed words of each trip, all from the archive itself
+  (D-122, T-063).
+- `words.html` - word/phrase/alternation search over the whole archive: a count per year
+  as bars, moments newest first with the searched words marked, `Show more` in steps of
+  200; a hot word's count comes from `v.json` and its moments load a year at a time.
+  Facet filters: year, collection, language (`l=`, D-066; the same answer as
+  `search --lang`); a changed filter searches at once. The "On the route"
+  pane (T-028) places each occurrence along its trip day's line, from `trips.json`, as an
+  SVG without the map stack; dots nearer than 12 px are one. What cannot be placed is
+  counted and said; a hot word's moments load on a press.
+- **Look** (D-064, built by T-012): the house look (dark colours, 14 px system font) is
+  the default for every page, with a light set for a viewer whose system asks for it.
+  Every colour is a named token in the two theme blocks of `app.css`; `make check-site`
+  fails on a colour typed elsewhere. Operator config sets the title, a footer line and
+  any colour (`[site.colors]`, written as `theme.css`, D-078; white-label).
+- **A page is compared with its board**: screenshots on the board's own data at the
+  board's size, side by side; each difference is fixed or listed in the journal entry.
+- `map.html` (built by T-024) - all trips on one globe, or one trip (`c=`, and `d=` for a
+  day): day lines, day starts, moments with a video, places without one, and a pane that
+  lists each day's moments. A time opens the video, a name shows the place; the popup's
+  "Words said here" reads 20 s either side from `tokens/<id>.json`. Without WebGL the pane
+  still works. The globe turns flat from zoom 8 (D-090). The Map tab shows only when a trip
+  has a route.
+- `map.html`, its tiles - location axis: whole-globe self-hosted PMTiles base +
+  per-trip-collection corridor tiles (stack ported from wayword's atlas; same footguns:
+  single-bbox extracts, suffixed layer ids, minzoom handoff). Only collections with geo
+  appear. Deploy weight: basemap PMTiles are hundreds of MB - rules out small static hosts
+  for the map page (self-host/rsync path); tiles are immutable, so after the first push
+  incremental deploys don't touch them. **Corridor coverage guarantee**: the globe base only
+  goes to low zoom; deep zoom comes from corridor extracts. Those extracts derive from the
+  union of the route-buffer AND every geo anchor of the collection (buffered) - NOT
+  route-only - so every visited/marked location is guaranteed high-zoom tiles. The geo
+  export step verifies it: any anchor outside high-zoom coverage fails loudly (built as
+  D-068: zoom-11 cells, one ring, checked before the export writes). Outside corridors the
+  UI clamps max zoom to the basemap's native max, so unvisited areas stop at a crisp
+  low-zoom view instead of zooming into blur.
+- **Site validation** (M3; rev 10 reshuffle): `make check-site` = `tidy -errors` (hard
+  gate - a missing tidy FAILS, a silently skipping gate is no gate) + quick-lint-js
+  (warn-skip when absent); html5lib dropped (upstream dead since 2020). `make
+  test-browser` = playwright driving the system Chromium (D-053) against a served export:
+  zero third-party requests (the GDPR gate), no `vodlore`/`wayword` string in anything
+  served (white-label gate), on-page counts == DB counts (CLI==page in a real browser),
+  URL params round-trip. It starts only when the bench marker reads free (D-054), reaches
+  no host but loopback (D-055) and fails, never skips, on a missing browser or marker
+  (D-056). The shell carries an empty inline icon (`data:,`) and the export puts
+  `icon.svg` there (D-118), so a real browser asks for no `/favicon.ico`. Occasional full
+  W3C pass with the Nu validator in a container. JS unit
+  tests via deno. All dev-only.
+- **No-tiles deploys**: the map is feature-flagged - export without tiles simply
+  omits map data and the page hides itself (features gate); no mid-export
+  failure, no broken page.
+- The next pages are designed under "The next phase" below; no chapter page and no admin
+  page (D-099).
+- Visited-country colouring, the year/month filter and achievements on the globe:
+  section 19 "Places and achievements" (M7).
+- Feature flags: config `[features]` -> meta.json; pages gate with `!== false`
+  (default-on, JS-gated - static HTML is shared).
+- White-label: site title/colors/branding entirely from operator config.
+
+### The next phase `[designed 2026-12-23; play here, chapters, satellite built]`
+
+Order and size are in TASKS (T-036 to T-045). Every part below has a switch in `[features]`;
+an export without its data hides it.
+
+**Play here (D-081, T-036).** Wherever a moment is listed, its time stays a link that opens
+a new tab. A small button beside it opens one player at the lower right, the same one for
+the whole page. Only that press puts an `<iframe>` of `youtube-nocookie.com` on the page,
+and the player says "plays from YouTube, which sees your visit". Closing it removes the
+frame. The frame carries `referrerpolicy="strict-origin-when-cross-origin"`: with the site's
+`no-referrer` YouTube refuses to play (error 153). No button on a video that is gone. The
+browser test counts requests: none before the press, the one frame after it. `play_here =
+false` removes the button. Escape closes the player and gives the keyboard back to the
+button that opened it. On the map it stands beside the pane, never over the list. A button
+in the player makes it 720 pixels wide over the page, for this one moment (D-110, T-054).
+
+**The globe (D-080, D-096, D-097, T-037, T-039).** `map.html` gets two switches: *Trips* or
+*Countries*, and *Map* or *Satellite*. The satellite picture is NASA's Blue Marble in a tile
+file of our own, `data/tiles/satellite.pmtiles`, zoom 0 to 6, 45 MB, made once by `vodlore
+tiles --satellite` (needs `gdal` and `pmtiles`; downloads eight files, 420 MB, each against
+a pinned checksum). The trips' street maps take over at zoom 7. *Countries* opens far out
+with the satellite picture: visited countries bright with an edge, the rest darkened, places
+still to go listed by continent beside it. A press on a country opens a card with its count,
+its first and latest date and a link to its streams (the Streams page has a Country filter
+for it). The Map tab shows with a route or with a visit, and without any route the page has
+no *Trips* switch. The background is what the visitor chose last; before that *Trips* lies
+on the drawn map and *Countries* on the picture. The globe turns slowly until touched, stops
+by itself under 30 frames a second, and never turns for a visitor who asked for less motion
+(spike S4). In *Trips* it stands still until the turn button is pressed, because turning
+would carry the trips out of view. Over the picture the drawn map leaves only its borders
+and names. A year slider and a "play" button light countries up in the order of the first
+visit. The shapes are 0.4 MB on the wire and load only with this view.
+
+**Stats (T-040).** `stats.html` from `stats.json`: hours per year and per month, the longest
+streams and busiest weeks, words said, words per hour, kilometres per trip and their map,
+countries when there are any. Plain bars, no chart library; every bar and record links to
+its streams. Videos of one day whose titles differ only in a part number ("Part 2", "2/4",
+"Teil 2") are one stream here. Hours belong to the day a stream began, as in the calendar,
+so a week with a marathon can hold more than 168.
+
+**Words per hour, not different words per year (T-082, 2026-12-25).** The old bars showed
+which years have captions: one year looked poor because a quarter of its hours have any.
+Now a year is its words divided by its hours with captions, both counted by the export, and
+says under the pointer how many hours that are. Under one such hour it says "no captions".
+
+**When something does not come (T-084, 2026-12-25).** Every data file is read by one
+function, `loadData`, which says in words what happened: no connection, not there, broken.
+A file that may be missing says so where it is asked for; every other failure, a script
+that did not come included, puts one line under the header with the file's name and "Try
+again". A page without content says that it has none. A first Tab offers "Skip to the
+content", every control has a visible ring, and `tests/test_every_page.py` runs axe-core
+(D-128) over every page and what opens on it, wide and narrow, dark and light, with no
+finding left.
+
+**What a row calls a stream (T-081, 2026-12-25). Its title without the recording day and
+without the part number, because the row says both beside it. `streamName` in `wordlib.js`
+cuts the day only at the start or end of a title and only when it is the stream's own day; a
+title that is nothing else stays whole. The part is the export's `PART`; one fixture pins
+both. The filter looks in the full title, in the shown one and in the day. On the practice
+archive every title becomes shorter, and hundreds of parts are named beside the day.
+
+**Chapters (D-099, T-041).** Most videos have chapters, nearly all under different names,
+so a page listing them would be a list of everything. Instead the title filter on the
+Streams page shows the chapters that matched under their stream, five at first, the matched
+letters marked, each with its time as a link and "Play here".
+
+**One trip (section 19, T-045).** `trip.html?c=<slug>`, after drawing A: tiles (hours, km,
+countries, words, challenges), the route, hours per day, challenges, confirmed words, and
+the trip's moments, which come first on a phone. A picker changes the trip, the newest
+first. A word opens its streams; a trip of more than 62 days is drawn by month, and a month
+opens its streams.
+
+*A day (D-121, T-059).* A press on a bar shows that day beside it: date, hours, kilometres,
+and for each part of the stream its picture and its chapters, eight at first, each with its
+time and "Play here". `<` and `>` go to the next day with a stream. The day is bright on the
+route, the others faint. The page opens on day 1, never on the last day. `&d=<date>` is the
+address of a day; a date and not a number, because one number can stand on two dates.
+
+Every collection has this page; the tab is called "Series" when none of them is a trip,
+and is hidden when there are none. A part with nothing to show is left out. The Stats page
+and the map's pane link to it.
+
+**One year (D-144, T-094, built 2026-12-28).** `year.html?y=<year>`, from `years.json`:
+`{year: {videos, streams, hours, days, first, last, runs, months: [[hours, days] x 12],
+longest, week, words, different, silent, later, countries: [[code, name, number, first
+day, months]], challenges, said}}`. Parts without content are not there. A video without a
+date is in no year. `year.py` counts with the functions of `stats.py` and `recap.py`, so
+the pages agree. From top to bottom: tiles; a square for each day, darker with more hours;
+hours per month; the world in Equal Earth, where every country has its true size, cut to
+where the year went, the countries lit in the order of the visits, new ones in another
+colour; a panel for each month with one picture a week and its chosen moments; longest
+streams, trips, challenges, confirmed words, counters. A year that still runs says until
+which day it is counted. Rules:
+
+- Places, moments, confirmed words and challenges wait like a route (D-107); hours do not.
+- It never says how many days were off, and compares no year with another.
+- At most 60 pictures, asked for as they come near the screen: a server gives one address
+  so many at once and no more. The outlines (1.5 MB) are loaded only when the map is
+  reached.
+- No tab. The year chosen on the Streams page and the months on Stats link to it.
+
+*The show.* "Show it" lays one card at a time over the whole window, in full screen, dark
+in both themes, in letters that are read from a sofa or in the corner of a stream. Next:
+right, down, space, PageDown, a click, a swipe to the left. Back: left, up, PageUp, a
+click on the left third. Escape closes a player first and then the show. Nothing goes on
+by itself and nothing makes a sound unasked. The bar with the buttons hides after 2.5
+seconds. Moments come one by one with "Play here", which opens large. `&show=1` opens it
+without a press and without full screen, for the browser of a streaming program. Pictures
+are at most 480 pixels wide, because they have 320.
+
+**Moments (section 19, T-042).** `moments.html`: the operator's chosen moments as cards,
+"start here" for a new viewer (`start = true`), by trip and tag (`?k=`, `?c=`). The tab and
+the line "New here?" on the Streams page exist only with a moment. "Random moment" in every
+page's header opens a small card and never a stream unasked. It draws from the chosen ones,
+and every second time from the chapters while fewer than 20 are chosen. It knows only what
+the site knows, so never a minute that was taken out, and it passes by chapters that name a
+stalker, an assault or a break-in (D-114, `[site] never_random`): the export marks them in
+`titles.json`, and search and lists show them as before.
+"Suggest this moment", on that card and in the player, copies one line, a link and a name.
+Nothing is sent. `vodlore moments add` reads such lines from its input, so a stranger's
+text never passes a shell. `[features] random = false` and `suggest = false` remove them.
+
+A card shows the picture of its own clip, else the small picture of the stream, never wider
+than about 340 pixels, because it has 320. On a phone "Start here" keeps its cards and the
+others are one list.
+
+**Own clips (D-082, D-100, T-043).** Off by default (`[clips] on_page = true`). `vodlore
+clips` makes `data/own/<id>_<second>_<seconds>.mp4` and a still picture for each chosen
+moment that asks for one (`clip = 20`), from the local video or a fetched range: H.264
+`yuv420p`, AAC, at most 720p, index at the front, at most 60 s, about 6 MB for 20 s. That
+plays in every browser. The export links them into `data/clips/`. On a card the clip runs
+without sound after the pointer has rested on it for 0.3 s; a press opens it in the player,
+in the place of YouTube. Only the clip that plays holds a `src`, or each card keeps a
+connection open. A stream removed from YouTube has its clips removed by the next export,
+also with `keep_removed`, and so has a clip that touches a minute taken out later.
+
+### The site's own words in another language (T-085, D-135, D-140) `[built 2026-12-25]`
+Titles, names and what was said stay as they are; captions have their own translations
+(section 20). This is about the page's own words: buttons, headings, sentences, dates.
+
+- **Where the words live.** English stands in the scripts and pages. `site/lang/ko.json` is
+  `{English: Korean}`. Every script asks through `say(text, {places})` of `say.js`; the
+  words of the HTML files are replaced once before anybody sees the page.
+- **Sentences, not pieces.** A sentence is one text with places in it, `{n} of {all}`,
+  because another language puts its words in another order. A place that holds a sentence of
+  its own ("3 videos") is filled with the translated one.
+- **Numbers.** English has two forms (1 video, 2 videos), Korean one, others up to six. The
+  key is always the form for many; a file may give one text or one for each form, and the
+  browser knows which number takes which (`Intl.PluralRules`). Dates, months, country and
+  language names come from the browser too.
+- **Which one.** The language chosen with the button, else the first of the browser's
+  languages that the site has, else English. The button names the next language in its own
+  words. The body stays hidden until the words are there, five seconds at most; when the
+  file does not come, the page is English and says so.
+- **Checked:** `tests/test_language.py` reads every text out of the code and fails on one
+  that is missing, left over, not translated, or has other places. `test_language_pages.py`
+  shows every page in a made-up language that puts each text in brackets; what stands on a
+  page without them can not be translated by anybody, and fails.
+- **Not translated:** the setup page and the desk, which only the operator sees; own names
+  of achievements in the operator's file (the twelve that every archive has are); the feed.
+
+## 18. Supercut (M4) - DB store + clip-range fetch
+
+Primary use is "where was the word said" - full VODs on disk are terabytes and NOT
+required. Bulk VOD download stays out of scope.
+
+**CLI** (runs inside the archive; no lock - writes only distinct cache files,
+no DB writes):
+
+```
+vodlore super QUERY [--collection SLUGS] [--year Y] [--date A..B]
+    [--pre S] [--post S] [--gap S] [--captions]
+    [--order chrono|reverse] [--order-ids IDS] [--order-file F]
+    [--local-only] [--yes] [-o OUT] [--demo] [--keep]
+```
+
+Removed from the old dialect: `--subs/--videos/--vids/--trips` (the DB is the
+manifest; `--collection a,b,c` is the cross-source form) and `--collapse-gap`
+(collapse_gap is baked into the tokens blob via `[parse]` - a flag would lie).
+Order modes trimmed to `chrono` (collection day/part, else effective date) and
+`reverse`, plus strict `--order-ids`/`--order-file` (only listed youtube_ids,
+in that order); dropped id/title/upload modes are re-addable if a use appears
+-- `vodlore videos` output feeds `--order-file` meanwhile.
+
+**Clip collection** = the `search` path: `candidates()` prefilter -> filter by
+`--collection` (join `video_collections`) and `--year`/`--date` on the
+effective date -> decode `tokens.blob` -> `occurrences()` -> pad `--pre/--post`
+-> `merge()`. Ordering: collection-major (slug order as given) -> `day IS NULL,
+day, part` -> effective date -> id; a video in several selected collections
+appears once (first wins). Clips stay time-ascending within a video. Honesty
+warnings: matching candidates that are index-dirty ("run `vodlore index`");
+`sha1(subs file) != subs_sha1` = hand-edited SRT awaiting re-index (stale
+blob). Hidden videos are included - hidden is a site concept, `super` is
+operator-side (same as `search`).
+
+**Per-clip VOD resolution:**
+
+1. `local_path` file exists -> use it (`has_video()` + 0.9xduration checks);
+2. else fetch the clip (unless `--local-only`): cache lookup
+   `data/clips/{yid}_{A}-{B}.*` with `A = max(0, floor(cs) - 1)`,
+   `B = ceil(ce) + 1` clamped to `ceil(duration)` (int-second keys = reuse
+   across runs; merge() runs first so overlapping occurrences fetch once);
+   miss -> `yt-dlp --download-sections "*A-B" --force-keyframes-at-cuts
+   -f <fmt> -o data/clips/{yid}_{A}-{B}.%(ext)s`.
+   **`--force-keyframes-at-cuts` is load-bearing**: sections otherwise cut on
+   keyframes, the clip's true start in VOD time is unknown, and the precise
+   trim mis-cuts. With it the clip spans exactly A..B ->
+   `extract(clip, cs-A, ce-A)`; everything downstream (re-encode concat,
+   captions, spacer) is unchanged. Format = `bv*[height<=H]+ba/b` from
+   `[clips] max_height` (default 1080; 0 = source);
+3. neither -> warn + skip (counted). `yt_removed_at` + no local file = warn +
+   skip without a network call.
+
+**Fetch behavior**: one yt-dlp call per missing clip, `[ytdlp]` pacing +
+`extra_args` honored; error classification reused from fetch.py. One rate-limit
+policy with the caption fetch (defect D3, T-004, D-061): a bot-challenge/429 refuses that
+clip, the run goes on, and `halt_after_consecutive_rate_limits` refusals in a row
+halt it (the clip cache is the checkpoint, a rerun resumes). A run with any refused
+clip renders nothing and exits nonzero: a cut with holes a rerun would fill is not
+worth its re-encode. Gone/age-gate/other warns + skips the clip and **never**
+touches `subs_status`. Before fetching: "N clips (M cached, K to fetch, ~X s of
+video)"; K > 25 prompts y/N unless `--yes` (runaway-word guard). Progress per clip
+(defect D4, T-006): yt-dlp hands a section to ffmpeg and its own progress hook fires
+only at the end, but ffmpeg's stats line reaches stderr about twice a second
+(measured on a loopback download); vodlore streams stderr and shows the window's
+seconds done and the bytes. Exit-0-but-no-file = per-clip error; `.part` leftovers
+warn; fetched clips pass `has_video()` too (audio-only VOD section). Every fetched
+or cached clip must last its window within 0.5 s (T-005, D-062; up to a second short where
+the window is clamped at the video's end): a clip that does not would cut the wrong
+words, so it is renamed `<name>.rejected`, skipped, and fetched again next run.
+
+Format notes: `.mp4` bake works fully remote; `.edl`/`.xml` reference original
+VOD paths so they force `--local-only` behavior; `--demo` needs no media at
+all (prints yid/date/range/context + YouTube `&t=` deep link). The
+mixed-resolution bake warning probes every unique source - local VODs and
+fetched clips alike.
+
+## 19. Diary & engagement layer `[built 2026-12-24]`
+
+**What is built, in this order:** places and visits (T-038), the Countries view (T-039),
+moments (T-042), achievements (T-044), challenges with the trip recap (T-045). The rest of
+this section is a store of ideas, and none of it is promised: chat replays, bingo cards,
+recap films, the challenge pool, templates.
+
+**The two files that start it:**
+
+```toml
+# data/diary/places.toml
+[[visit]]
+country = "KR"
+videos = ["<youtube id>", "<youtube id>"]
+kind = "stream"            # or "transit" for a layover (D-050)
+
+# data/diary/moments.toml
+[[moment]]
+video = "<youtube id>"
+t = "1:02:45"
+title = "Fish market"
+tags = ["food"]
+start = true               # also under "Start here"
+clip = 20                  # seconds of an own clip; leave out for none
+```
+
+`[[reject]]` blocks of the same shape name titles that mention a country nobody was in, and
+a reject wins over a visit. The commands only append to the file, each id with its date and
+title beside it, so a wrong line is found by reading and undone by deleting it (T-038,
+built):
+
+- `vodlore places suggest [CODE] [--alone]` reads flags and names in titles; writes nothing.
+- `places confirm --single-flag` writes every title with exactly one flag (D-052).
+- `places confirm --trips` writes the countries under each trip's route, per video: 3 km of
+  the video's way in a country, or a tenth of it.
+- `places add CODE <id>...` and `places reject CODE <id>...`, with `--trip SLUG` for all of
+  a trip and `--transit` for a layover.
+
+A trip has no `countries` key of its own: `places add TW --trip <slug>` does the same and
+leaves one file to read. A broken file is skipped loudly and changes nothing. Nothing
+unconfirmed reaches the site, and a place waits 14 days like a route (D-107).
+
+The archive doubles as the streamer's travel diary and as a **follower-growth
+funnel**. Research base: IRL-stream fandom loves gamified progress (cycling
+marathons: live km/map/heart-rate overlays, goal ladders), travel-vlog quest
+formats ("visit every country" counters a la Drew Binsky), and fan-made VOD
+archives (vodarchive.com, the community Projekt Melody archive) grow audiences
+through one loop: **a fan shares a timestamped moment link -> a new viewer lands on
+a great 30 seconds -> follows**. Design principle: every stat, challenge, and place
+page terminates in shareable moment links - site permalink (URL params) + "watch on
+YouTube at timestamp" out-link. The archive is a funnel, not a museum.
+
+**Post-hoc principle**: vodlore never touches a live stream - it archives what
+already happened. Live-interaction ideas (live bingo overlays, wheel widgets,
+chat games) are permanently out of scope; their *aftermath* is exactly what the
+diary records.
+
+**Source of truth = TOML files** in `data/diary/` (hand-edited - same
+files-canonical philosophy as subs); `update`/`index` imports them into DB tables;
+export emits one JSON file per kind (`moments.json`, `recap.json`, ...). Static site stays
+read-only; GDPR posture unchanged (no accounts, no tracking; what a helper sends is a file
+that the admin accepts, section 24, never something a visitor writes into the site).
+
+Draft schema:
+
+```sql
+CREATE TABLE visits (video_id INTEGER NOT NULL, country TEXT NOT NULL,   -- v7, built
+  kind TEXT NOT NULL CHECK (kind IN ('stream','transit')),               -- D-050
+  PRIMARY KEY (video_id, country)) WITHOUT ROWID;   -- ISO 3166-1; dates: the videos'
+CREATE TABLE challenges (seq INTEGER PRIMARY KEY,                       -- v10, built
+  collection_id INTEGER NOT NULL, title TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('done','failed','open')),
+  have NUMERIC, target NUMERIC, unit TEXT, note TEXT,   -- "470 of 500 km"
+  video_id INTEGER, t INTEGER);                         -- its moment, NULL for none
+CREATE TABLE trip_words (collection_id INTEGER NOT NULL, key TEXT NOT NULL,  -- v10, built
+  word TEXT NOT NULL, PRIMARY KEY (collection_id, key)) WITHOUT ROWID;
+CREATE TABLE year_words (year TEXT NOT NULL, key TEXT NOT NULL,              -- v16, built
+  word TEXT NOT NULL, PRIMARY KEY (year, key)) WITHOUT ROWID;   -- [[words]] year = 2024
+CREATE TABLE moments (video_id INTEGER NOT NULL, t INTEGER NOT NULL,         -- v8, built
+  title TEXT NOT NULL, tags TEXT NOT NULL,         -- a JSON list
+  start INTEGER NOT NULL, clip INTEGER,            -- "Start here"; seconds of an own clip
+  PRIMARY KEY (video_id, t)) WITHOUT ROWID;
+CREATE TABLE counters (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE,     -- v15, built
+  name TEXT NOT NULL, words TEXT NOT NULL,         -- a JSON list, as written
+  every INTEGER NOT NULL, collection_id INTEGER,   -- each mention counts; one trip or NULL
+  show INTEGER NOT NULL);                          -- on the site
+CREATE TABLE counts (counter TEXT NOT NULL, video_id INTEGER NOT NULL,       -- v15, built
+  t INTEGER NOT NULL, PRIMARY KEY (counter, video_id, t)) WITHOUT ROWID;
+CREATE TABLE counted (query TEXT NOT NULL, video_id INTEGER NOT NULL,        -- v15, built
+  at TEXT NOT NULL, PRIMARY KEY (query, video_id)) WITHOUT ROWID;   -- found words, kept
+```
+
+**Counters** (T-093, D-143, built 2026-12-26). Anything a team wants to have counted: cats
+petted, buses missed, a phrase of the streamer's. A counter has a name, the words to look
+for, all streams or one trip, and one of two kinds, because saying is not doing:
+
+- **Every mention counts.** The words themselves are the number, jokes and old stories
+  included. Single words are counted by the word index, so the number is the one that the
+  Words page shows, and a test compares them. It links there.
+- **Only what a person confirms.** The desk (section 24) shows one place for each 20
+  minutes in which the words fall, and somebody presses "Counts" or "No". What nobody says
+  aloud gets a "+1" beside any line of a stream. Each one is a second in a video, so it
+  obeys what a chosen moment obeys: a cut or held minute, a fresh or a removed stream takes
+  it off the site and the number goes down with it.
+
+```toml
+# data/diary/counters.toml
+[[counter]]
+id = "cats-petted"
+name = "Cats petted"
+words = ["cat", "petting the cat"]
+trip = "island-loop"       # leave out for all streams
+every = true               # each mention counts; leave out for confirmed ones
+show = true                # on the site; leave out to keep it to yourself
+
+[[count]]
+counter = "cats-petted"
+video = "<youtube id>"
+t = "1:02:45"
+no = true                  # somebody looked, and it does not count; leave out for yes
+```
+
+A counter is off the site until somebody switches it on. A trip's page shows its number
+with a bar for each day, in a row under both columns (inside one of them two counters left
+the other half of the page empty), the Stats page one for each year, and every confirmed
+one opens its second. There is no time of day: YouTube knows when a stream was uploaded,
+not when it was live. A phrase is looked for once in every stream, 25 ms each, so about 40
+seconds for one that falls in 1,500; what was found is kept in `counted` until the words
+of a stream change, which triggers on `tokens` notice by themselves.
+
+- **Stats page** (extends M6 stats): headline country counter ("x of y" against the
+  pinned list it names, D-051),
+  days/hours/streams per country, km per trip from existing `geo_routes`, firsts
+  timeline (first time in each country), "on this day N years ago".
+- **Challenges** (T-045, drawing A accepted 2026-12-24): done, failed
+  or not finished, a bar for x of N, a link to the moment. Drawing A shows them inside a
+  trip's recap, drawing B on a page of their own.
+- **Per-country view**: streams, hours, visits, challenges, top moments; map
+  choropleth of visited countries (self-hosted GeoJSON overlay - no new deps).
+- **Moments page**: operator-curated "start here" best-of - the funnel's landing
+  page for new viewers; random-moment button (M6 (dice)) draws from it too. YouTube
+  has no Twitch-style "save moment", so vodlore fills the gap post-hoc:
+  - **Chat-replay suggestion pipeline** (optional): yt-dlp also downloads the
+    VOD's chat replay (`live_chat` JSON track) into `data/chat/` (same pacing
+    rules as subs); a pure-python pass computes messages/min density spikes +
+    superchat markers (the VOD-Highlight-Analyzer approach) and emits *suggested*
+    moments. The greasyfork script's CSV export is accepted as an alternate
+    import. Suggestions are a queue, nothing more - **admin confirms** each into
+    `data/diary/moments.toml`. No automatic moments (subtitles/chat alone
+    misfire), and no change by anybody without the admin's click (D-124). The first archive
+    has nothing to feed this: none of its videos has a chat to replay, because they
+    were uploaded and not streamed on YouTube.
+  - **Deletion resilience**: streamers sometimes delete a VOD on purpose
+    (protection - a feature). Its moments leave the site with it (D-104); the files
+    keep them, so they are back when the video is. Deleted media is never re-hosted.
+- **Templates & pool**: packaged starter TOMLs - visit capital, national park,
+  local dish, learn 10 words, street-food-only day, use local transport, ...;
+  `vodlore diary template CZ` emits one into `data/diary/` for the operator to
+  expand. Separate **challenge pool** file feeds the wheel format: candidate
+  dares (steps/km goals, food dares, cosplay, ...); a donation spins, the picked
+  entry becomes a tracked challenge row with status + optional progress/target.
+- **Trip recap** (T-045, drawing A): export emits per-collection `recap.json` (days, km,
+  streams, hours, words, challenges, moments). It is made for every collection, so a
+  series without a journey has one too, without route and km. The words of a trip are
+  shown only when the operator confirmed them: measured on the real trips, a companion's
+  first name is among the top words of two in three (round 2). `recap.json` counts hours
+  per day, streams, words, countries and which of them were new; a stream younger than the
+  delay is in no number, `later` says how many wait. A challenge whose moment is cut,
+  waits, or lies in a stream that left the site goes with it, because its title tells the
+  same (as D-104). Visual assets - SVG charts, short recap videos ("3-week trip: what all
+  happened?") - are AUTHORED offline from that JSON (svg-diagram / manim-style tooling)
+  and dropped into `site/` as static files. No charting JS runtime, no plotly vendoring;
+  the site stays dumb.
+- **Retrospective bingo**: per-trip card generated from what actually happened
+  (completed challenges + moments sampled into a grid) as a static page/image -
+  a shareable trip summary. Live bingo during streams = out of scope (post-hoc
+  principle); this is its archived counterpart.
+- **Milestones**: 100th stream, 1000th hour, first stream in each country -
+  computed from existing rows, each deep-linking its video. Committed M7 scope.
+- **Word stats crossover**: "most said word per country" from existing
+  `postings` x `visits` - near-free given the word index. Committed M7 scope.
+- **Country derivation helper** (optional): suggest `visits` rows from existing
+  geo anchors/routes via pure-python point-in-polygon over vendored Natural Earth
+  country polygons; operator confirms - never auto-writes.
+- **Supercut tie-in**: `super --challenge <id>` / `super --moments <tag>` renders
+  completion/highlight reels from evidence timestamps (M4 machinery unchanged).
+- Idea backlog (recorded, NOT committed): donation-credit leaderboard (most
+  challenges funded / highest completion rate - consent questions first).
+
+### Places and achievements `[built 2026-12-23: T-038, T-039, T-044]`
+
+Research: `RESEARCH_travel_trackers.md` (2026-11-10). No tracker app is used or called,
+at build time or from the site (D-004); vodlore takes their ideas only. A GPX file a
+tracker exports enters through `geo import` like any route (section 8).
+
+**Where a video's places come from.** The first source that has one wins, the same shape
+as the date chain (D-038):
+
+1. a hand entry in `data/diary/places.toml` (files canonical, like the other diary files);
+2. the trip's route (M5), by the outlines of the countries under it, confirmed as a trip;
+3. a suggestion from the title: flag emoji, country, subdivision and city names. A
+   suggestion is never published (D-052): the operator confirms it into `places.toml`,
+   and titles with a single flag can be confirmed in bulk.
+
+Measured on the practice archive (2026-11-10, aggregate, research doc "Measured"): more
+than a third of the titles name a country by flag or name, and half of those carry a flag
+emoji, none in the first years; one in nine names two or more countries, often a plan or a
+route ("... before I go to Lisbon", "Norway to Finland"); no info file carries a location.
+In the early years fewer titles name a country, so trip TOMLs and hand entries carry them.
+
+**What counts as a visit** (D-050): a stream from the place. A stream from an airport
+layover is a transit visit: recorded, shown in its own style, outside every main count.
+One video can visit several places (a border crossing day).
+
+**Every count names its list** (D-051). A count is "x of y" against a pinned list file,
+and the page names the list. Countries: Natural Earth (public domain; outlines for the
+globe, continent fields, Taiwan and Kosovo included): 237 with a code of their own. Eight
+island groups it files under "Seven seas" go to the continent the UN counts them in, so the
+Maldives are in Asia. A separate achievement counts UN members, x of 193. Further lists,
+each a NEW data file with its own D-row before code (D-018): admin-1 states, provinces
+and prefectures (Natural Earth, without its columns of unclear licence); cities over a
+population line (GeoNames `cities15000`, CC BY 4.0, so the site credits GeoNames; that
+names the data, not the tool, D-003); national parks and heritage sites (list and
+licence not yet searched; not before D-102's lists are on the site).
+
+**Achievement families.** Definitions are data: `achievements.toml` in the package holds
+D-102's first set, and `data/diary/achievements.toml` adds an archive's own (a name, a list
+of country codes or a set by name, and how many are needed). Export computes them from
+`visits` into `achievements.json`; the stats page lists the reached ones with a link to the
+stream that completed each, and the others with a bar. The whole list of ideas, of which the
+first two are built:
+
+- Country count tiers, such as 10, 25, 50, 100 (100 is the travel clubs' mark).
+- Completion of a set: x of y in a continent, a region or a named set (the Nordic
+  countries, the Baltic states), x of 193 UN members.
+- Admin-1 completion: US states first (x of 50; Washington DC and the territories in a
+  column of their own, as state collectors keep them), then the countries the streamer
+  returns to.
+- Cities: N cities over the population line in one country ("5 cities in Norway").
+- Parks and heritage sites, from their lists.
+- Firsts and returns: first stream in a country, back in a country in N different
+  years, two countries in one day.
+- Effort: km per trip from routes, hours streamed per country (stats page above).
+
+Each unlock carries the visit that completed it (date, video, time), so every
+achievement is a link into the stream (funnel principle above). No unlock percentages
+and no viewer check-ins: one streamer, no accounts (D-004); "most-streamed place" is a
+statistic instead. Thresholds and the first set of lists: D-102.
+
+**Time.** Every visit has a date, so every count is "as of" a date. The globe and the
+lists take a year or month filter (the countries of that month, the new countries of
+that year) and a play-through in which countries light up in the order first visited;
+unlock dates make an achievements timeline. Export writes `places.json` and
+`achievements.json`; the page filters by date and never evaluates a rule.
+
+**Globe.** `map.html` (section 17) colours visited countries from the Natural Earth
+outlines over the self-hosted base, shaded by streams or hours; trip corridors and
+routes as in M5; transit visits in their own style. How it looks and turns: section 17,
+"The next phase". The list has 242 countries and territories, Antarctica, Greenland and Hong
+Kong among them, and the page calls it that.
+
+## 20. Translation `[built 2026-12-23: T-031 to T-033]`
+
+Ruled in scope on 2026-10-01 (D-041), designed after spikes S1 and S2. Tasks T-031 to
+T-033 build it.
+
+**What it is for**, in the owner's priority order:
+
+1. A sudden outburst in another language inside a mostly-English stream becomes readable
+   in English. **Dropped (D-108):** the moments can not be found reliably.
+2. Streams spoken in another language become accessible to English viewers: translated
+   subtitle files, cross-language search, translated context beside the original on
+   the site. (Captions in a supercut are out: D-083, D-092.)
+3. The reverse direction, from English, for viewers who speak that language.
+
+Directions for v1: Korean and Chinese speech to English, English speech to Korean
+(D-042). Translating everything into any language is post v1; target languages must
+therefore be data (a configured list), never code.
+
+**How big it is** (practice archive, 2026-12-23): some thousand hours, nearly all of them in
+one language. The few streams in another one took about 2.8 GPU hours into English beside
+other work (2026-12-24, 5 of 35,883 lines lost); S1's rate had said 2. English to Korean
+costs 0.046 GPU hours per hour spoken: 12 hours for river-2025, 26 for lake-2023, some weeks
+for everything.
+
+**Constraints already measured:**
+
+- A translated track is DERIVED text. It never replaces or mixes into the original
+  track's word index (principle 1); a cross-language hit is always marked "translated,
+  not said".
+- YouTube serves machine translations of a caption track, cue-level timing. The rate
+  is NOT established: about one request per 2 minutes passed on 2026-10-01 by day (7
+  requests), but that night 11 of 13 requests failed (5 confirmed HTTP 429, 5 with
+  the reason not captured, 1 broken off mid-download), the last one after a 41-minute
+  pause, while the original track of the same video passed half a minute later (spike
+  S1 run log). The earlier "90 hours per language for a whole
+  2700-video archive" was a projection from the daytime figure and is withdrawn.
+- Use 1 cannot come from captions at all (defect D6): the text does not exist. It needs
+  speech recognition on the audio of that moment. Ruling D-044: per-moment, on an
+  audio range fetched through the existing clip cache, with an external tool
+  (`vid2text`); never bulk audio download (D-008 stands).
+
+**Calling the local model.** Any program here that talks to ollama follows the fleet's
+checklist in the owner's notes on local models. Spike S1 already
+sends `think: false` and caps the answer with `num_predict`, names `gemma4-vk` and gets
+its 32768 context. Two items the spike does not show and app code must carry: this
+machine keeps at most two models loaded (`OLLAMA_MAX_LOADED_MODELS=2` since 2026-10-27,
+that repo's D-033 and checklist item 6, so the CPU embedder stays beside the translator),
+and a call naming a third model unloads one, after which the next translation call
+reloads it (8.0 to 8.5 s measured on a second computer: that repo's B-26 and
+B-31); and an HTTP error carries ollama's reason in its body, while a 200 without
+`eval_count`, with `done: false`, or with a `length` stop means the runner died or the
+cap cut the answer, an error, never a translation. Thinking off is also the better
+answer, not only the faster one: on the audit tool's review set gemma4-vk found 11 of 27
+seeded bugs with thinking off and 4 with it on (that repo's B-33).
+
+**Files (D-093).** Derived text has folders of its own, because everything in `data/subs/`
+is an original track that the pick rule (D-065) may take:
+
+- `data/translated/<youtube id>.<lang>.srt`: one cue per line of the original, where a line
+  ends at a pause of 1.2 s, at the end of a sentence, or after 12 words (24 in English,
+  because Korean puts a sentence in another order). Lines of sound tags alone are left out.
+  An ordinary subtitle file; a player or an editor opens it.
+One file per video and language, so nothing competes. The table `translations` (video,
+language, the file's sha1, the original track's sha1, the maker's name, the date) says where
+each file came from. A file whose sha1 is not the recorded one was edited by hand and is
+never overwritten. A file whose original changed is reported as stale by `vodlore status`
+and made again only on request.
+
+**Index.** `vodlore index` reads the files into `tr_tokens` (a video's lines) and
+`tr_postings` (language, word, video, number of lines), beside the originals' tables, with
+the word as text: no ids, no slugs. `vodlore search --translated` reads them; the plain
+search never does. Counts of what was said do not change. A line the program left as it was
+is not listed, because it was said; neither is an English line in a Korean stream that the
+program only tidied.
+
+**What was taken out leaves the translation too (D-106).** A line goes when it touches a
+cut, when it holds a blocked word, and when the original under it lost a word: a blocked
+name comes back from a translation in another spelling. The export refuses while a track is
+older than the entry.
+
+**Export.** `data/tr/<lang>/<id>.json` holds a video's lines, `[[from, to, text, original],
+...]` in tenths of a second, and `data/tr/<lang>/index-*.json` maps a word to its videos,
+split by the shard rule of `data/words/`. The original line is in the file so that a page
+asks for one file and not two. Three Korean streams with 6,485 listed lines are 0.48 MB of
+lines and 0.05 MB of index. A third of the lines the program made equal what was said
+(English words, sounds) and are not listed. `export_state` tracks the files like any other.
+
+**Pages.** On the Words page a block "In translations" follows the results: date, time, the
+translated line, the original line under it, and the words "translated by a program, not
+said". It has its own count, and the filters hold for it. Where a stream has a translation,
+an ordinary result and the map's "Words said here" show the translated line too.
+
+**Configuration.** A list, so a new language is a new entry:
+
+```toml
+[translate]
+model = "gemma4-vk"
+[[translate.into]]
+lang = "en"                      # every stream not spoken in English
+[[translate.into]]
+lang = "ko"
+collections = ["river-2025"]    # English streams of these trips only
+```
+
+**`vodlore translate`** `[--to LANG] [--collection SLUG] [--limit N]` works that list,
+newest stream first, one video at a time. It stops and goes on where it stopped; a file is
+written only when it is whole. S1 lost 3.4% of the English lines because a batch came back
+one line short. So the model gets whole sentences with numbered lines and must return the
+same numbers; a batch that does not is asked again in halves. The same goes for an answer
+that ollama stops because it repeats one word (HTTP 500, "token repeat limit reached"); any
+other HTTP error ends the run. Over 2% lost is an error and no file.
+
+**No `vodlore hear` (D-108).** Outbursts were to be found by the captions' lone "foreign"
+and recognized in 12 s cuts (D-091). On twelve fresh minutes (S2, second run) 3 of 9 marked
+ones held speech in another language that a cut gave back, where 6 were asked. The mark also
+stands over music and shouting. A trip like lake-2023 would be two days of fetching for a
+list that is mostly empty.
+
+**The numbered batches held (T-032):** half an hour of English to Korean, 262 lines, none
+lost, where S1 lost 3.4%. Source for Korean to English: the local model (D-074); YouTube's
+own translations are dropped (D-076).
+
+## 21. Geo and the map (M5) `[planned 2026-12-12; board accepted for v1, D-064]`
+
+M5 gives the archive its third axis, location. Section 8 says how a trip is curated and
+section 17 what `map.html` shows; this section is how geo gets in, where it lives and
+what the export makes of it. The code is copied from wayword, never shared.
+
+**What a trip carries.** A trip collection may carry four kinds of geo:
+- route lines, one or more per day (a ferry splits a day into two lines);
+- points of interest (POIs): a named point, a town, a camp, a border crossing;
+- moments: a point tied to a video at a time ("day 11 starts" = video X at 0:50:21);
+- track points: GPS fixes tied to video times, the spine that places a word occurrence
+  on its day's line (wayword's `track.json`).
+
+**Files are the truth (D-057).** `vodlore geo import <slug> <file>...` checks each file
+and copies it into `data/geo/<slug>/`; it never writes the geo tables itself. Every
+`update` and `index` re-reads `data/geo/` into the tables, as collection TOMLs are
+re-read (`collections.import_all`): a broken file is skipped with a warning and its trip
+keeps its previous geo; a change shows in the trip's `geo_sha1`. Formats:
+- GPX (primary, section 8): tracks and routes become lines, waypoints become POIs;
+- KML (Google My Maps): LineString placemarks become lines, Point placemarks POIs;
+- GeoJSON (`.geojson` or `.json`): LineString and MultiLineString features become lines,
+  Point features POIs;
+- a CSV of anchors, `lat,lng,youtube_id,timestamp,label`, the hand-placed moments
+  (wayword's `video_stem` header is read as `youtube_id`: its stems are YouTube ids);
+- a CSV of track points, `youtube_id,t_seconds,lat,lng`. A CSV is told by its header.
+
+No reader for the oldest trip's own format: wayword already converted it to GeoJSON,
+and that is what the migration imports.
+
+A line's day comes from `days.toml` beside the files (`[lines]` by the line's name,
+`[files]` for every line of a file), else from the number in its name (`Day N`, `day3`:
+wayword's rule; gpx.studio names a track after its file). A line with no day fails the
+import and is named: wayword skipped such a line with a warning, and the route lost it.
+A `data/geo/` directory whose slug no collection TOML names is skipped with a warning.
+Coordinate order is each parser's job: the CSVs are `lat,lng`, GeoJSON and KML are
+`lon,lat`, GPX is attributes; inside the code a position is always (lat, lng). A test
+reads one known point through every format and expects one position, and a latitude
+past 90 fails as "swapped" (the footgun in CLAUDE.md). The backup matrix (section 7)
+gains `data/geo/`.
+
+**Places wait (D-107).** `[site] place_delay_days` (14) holds back every route day and place
+whose stream is younger. A day without a stream is dated from the nearest day before it that
+has one, so a route planned ahead never shows early; a trip without any dated stream shows
+nothing. A place belongs to its nearest day. While a trip is incomplete its street tiles
+stay off the site too: the shape of the corridor would give the rest away. The days that may
+show are part of `geo_rev`, so `update` exports on the day the next one is due.
+
+**Nights and private places (D-123; T-058, T-064, T-066)** `[built 2026-12-25]`. On a
+route one day ends where the next begins: within 300 m on 64 of 70 nights of the practice
+archive. That is a list of beds. Cutting the same distance off every line does not help:
+"A Run a Day Won't Keep the Hacker Away" (CCS 2022) found the hidden spot behind such zones
+in up to 85 % of 1.4 million Strava activities, above all because the true distance was
+still shown. So:
+
+- **Zones.** Every start and end of a day's line is a night spot. Around it lies a circle of
+  1.4 to 2 km whose centre is moved at random, so that the spot can be anywhere in it up to
+  500 m from its edge. The circle is drawn once and kept in the archive (`hidden_zones`):
+  the same spot (within 500 m) has the same circle in every export and on every trip, so
+  nothing averages out, and two old copies of the site say no more than one.
+- **What goes:** every line inside a zone, on any day; a point named only "Day 5"; a place
+  named like a bed, anywhere; a place in a zone that is tied to the first or last 30
+  minutes of a day; GPS points in a zone. `geo.build` does it once, before routes,
+  markers, track and the small trip file are made from what is left. A line ends up to 2 km
+  before the zone, by a length that stays the same too: a road points at the bed it leads
+  to, and without that a guess along the last 500 m was a quarter better than a blind one
+  (measured on 1,600 made-up nights). **What stays:** other
+  places in a zone. 30 % of all places of the practice archive lie within 1 km of a night,
+  and an old temple gives nobody away.
+- **Kilometres.** A day's are those that are drawn. A trip's total stays the true one, to
+  the nearest 10, when at least five days have a route; else it is what is drawn. Time runs
+  along the drawn part only. A recorded GPS track still says when the first point outside
+  was reached, so how long the way out took, not where it began.
+- **Private places** (`data/private.toml`: a name, a position, a radius): home, family.
+  The same circles, on every day of every trip, and inside them nothing at all is shown.
+  Neither the name nor the circle is ever written to the site; an export stops while the
+  file can not be read.
+- **A stay counts as one.** While the streamer sleeps in one place for days, every day
+  that belongs to the stay waits until `place_delay_days` after its last night. While
+  nobody knows where the next day began, the days at the last spot wait for the trip's
+  newest stream.
+- `[site] hide_nights = false` turns the zones off (not the private places). It is strongly
+  advised against: the wizard, the export and `status` say what it shows.
+
+Honest limits: a zone over a village holds one hotel, and whoever watches the stream sees
+the door. The price on the practice archive: a trip loses between a tenth and more
+than a quarter of its kilometres, and nearly one place in five is gone. `scripts/stalker.py`
+attacks the exported files of made-up trips with the study's method; the zones hold when its
+guess is no better than a blind one inside the circle.
+
+**Schema v4 (D-058).** v1 created `geo_routes` and `geo_anchors`, and no code ever wrote
+them. v4 adds `geo_pois (collection_id, seq, name, lat, lng, PRIMARY KEY (collection_id,
+seq))`: a POI no video is tied to yet had no row to live in, since `geo_anchors` needs a
+`video_id`; it is keyed by its order because names repeat (lake-2023 repeats
+nearly a third of them). v4 also adds `collections.geo_sha1`, the fingerprint of the trip's parsed files, so
+the export can tell a geo-only change. `geo_routes.geojson` holds a MultiLineString per
+(trip, day), so a split day needs no second key. `geo_anchors` keeps its two kinds:
+`poi` (a moment) and `track`.
+
+**Moments.** Ported from wayword's `markers`: a hand-placed anchor wins; then a POI named
+`Day N` links that day's part-1 video at 0:00; then a POI named like a chapter links the
+chapter's start, the chapters of the POI's nearest day searched first. A POI that
+nothing links is still drawn, without a video. An anchor whose label names several POIs
+goes to the nearest of them; one whose label names none is its own marker, one per
+(label, position). Hidden videos link nothing, as everywhere in the export.
+
+**Export.** Per trip with geo, `geo/<slug>/routes.geojson`, `markers.json` and
+`track.json` (section 15), in `export_state` with the sha gate like every file (D-047).
+They are rebuilt on every export (wayword's three trips: 0.25 s, 6.3 MB of files), so a
+change of membership, chapters or hidden flags reaches them with no tracking of its own.
+`collections.json` gains `has_geo`, the bounding box and `geo_rev`, the first 12 hex
+digits of `geo_sha1`, and is written after the geo files. A geo-only edit marks no video
+dirty (that would sweep every word of the trip's videos again), so `update` also exports
+when a trip's `geo_rev` in the last `collections.json` differs from its `geo_sha1`; a
+crash between the geo files and `collections.json` still reads as a difference. The page
+can use `geo_rev` as its cache key. The route lines in the file are thinned to 5 m
+(D-089): 253, 187 and 213 KB for the three trips, 55 to 67 KB gzipped, against 2.6, 1.7
+and 2.3 MB at the source files' precision. Distances, places and corridors use the full
+lines from the tables.
+
+The nearest-day search behind rule 3 and the track cuts each day's line into boxes of
+64 segments and skips the boxes farther than the best spot so far. Testing every segment
+cost 25 s per export for lake-2023 (hundreds of POIs, 100,000 vertices); the boxes make it
+0.04 s, the same answer (a test compares both on random lines).
+
+**Tiles (D-060).** The basemap comes from the archive's own host
+(D-004): Protomaps builds of OpenStreetMap, cut by the `pmtiles` tool (Arch package
+`pmtiles`, 1.31.2 installed): one whole-globe file to a low zoom (wayword's
+`world.pmtiles` is 43 MB) and one corridor file per trip to street zoom. The corridor is
+the route buffered plus every POI and moment buffered, so every marked place has street
+tiles; the export checks it and fails loudly on a point outside (section 17). The cost
+is disk: wayword's three corridors at zoom 13 are 44 MB, 717 MB and 1.5 GB. Tiles live
+in `data/tiles/` (rebuildable from the build, outside the backup) and the export
+hard-links them into `site/data/tiles/`, copying only when the site is on another file
+system; they are tracked in `export_state`, so the deletion pass removes a dropped one.
+The owner ruled (2026-12-12): the three wayword trips keep wayword's corridors and its
+globe base, copied (2.3 GB, no download, OpenStreetMap as of June 2026); a new trip is
+cut at zoom 12, which should be a third to a quarter of zoom 13 (UNVERIFIED, the first
+cut measures it). Cutting is the owner's run (`build.protomaps.com` is an outbound host
+vodlore has never contacted; D-039); tests use a synthetic file. The map credits
+OpenStreetMap and Protomaps, as the data's licence asks.
+
+**Corridors as cells (D-068, T-023).** `vodlore tiles <slug> --source <build>` builds a
+trip's corridor from zoom-11 cells (about 14 km at 45N): every cell a route line
+crosses (walked in steps of under half a cell) and every marker's cell, plus one ring
+of neighbours as the buffer. Rows of adjacent cells merge into rectangles, written to
+`data/tiles/<slug>.region.geojson` and passed to `pmtiles extract --region` with
+`--maxzoom=12`; the cut goes to a `.part` name and replaces the old corridor, region
+beside it, only when `pmtiles` succeeds. `--world` cuts the globe base to zoom 6.
+`--dry-run` prints the box, the cell count and the exact command, and needs no source.
+For wayword's trips: between 100 and 350 cells, against corridors that were whole
+bounding boxes. **The check** runs at the start of every export, before any write:
+every marker of a trip with a corridor file lies inside its region rectangles (or,
+for a corridor cut elsewhere, inside the PMTiles header bounds), and the corridor
+reaches zoom 12; otherwise the export stops and names the trip and places. It found a
+real gap at once: wayword's river-2025 corridor ends short of the
+trip's last places. That trip now has its own cut (D-071, O-13): 73.1 MB at
+zoom 12 against wayword's 717 MB at zoom 13. Its map date (OSM of 2026-12-12) differs
+from the other two trips', which keep wayword's cuts. A trip with no corridor file
+ships with the globe only (a note, no failure). **Links**: `Writer.link` tracks a tile
+file by its inode, size and mtime, never its sha (D-047 avoids reading GBs per export);
+`collections.json` gains `has_tiles` and `meta.json` `world_tiles`.
+
+**The map stack (D-059).** `map.html` needs a map library that reads PMTiles in the
+browser. The owner ruled (2026-12-12) for wayword's: MapLibre GL 5.24.0, pmtiles.js
+4.4.1 and Protomaps basemaps 5.7.2 (all BSD-3, 1.1 MB of JS) plus fonts and sprites
+(1.7 MB), copied at those versions into the page shell and loaded by `map.html` alone.
+D-018's "the site stays dependency-free" keeps holding for every other page. Against
+it, and accepted: three upstream projects to keep patched, a page that needs WebGL,
+and the heaviest page of the site. Section 19's globe colours draw on this same map.
+
+**Words on the map.** `track.json` lets a page put a word occurrence on its day's line
+(wayword's word map). M5 exports it; the Words page shows it in an "On the route" pane,
+an SVG of the trip's day lines that loads no map stack (D-064).
+
+**The small trip file (D-087).** `data/trips.json` is what the home and Words pages load,
+so neither reads a route file: per trip collection its videos with day and part, and, when
+the trip has a route, its km, each day's line thinned to a pixel of a small map with the km
+at every vertex, the country outlines around it, and per video `a: [[second, km], ...]`.
+`by` says what placed the video: `gps` (track points), `places` (moments and matched
+chapters within 10 km of the day's line) or `time` (nothing but the clock). The day's
+videos are laid end to end, the day's line starts and ends with them, places that would
+run backward are dropped (longest rising run), and the way between two pins is spread
+evenly. wayword's three trips have no track points at all; places cover 113 of the 117
+videos on a route day. 182 KB, 60 KB gzipped, 0.2 s per export. It is written before
+`collections.json`, as the geo files are, and only when a trip collection exists.
+
+The outlines are Natural Earth 5.1.1, 1:50 million, public domain (D-088), packaged as
+`src/vodlore/countries.json` by `scripts/countries.py` from a pinned checksum.
+
+**Pages.** `map.html` and the home page the map reshapes (D-028) are drawn on one
+`/design` board before any markup: the house style offers a board for a new page or a
+new look, and drawing the map before the home page would write the home page twice.
+The data side above was built while the owner judged the board; the owner accepted it
+for v1 as drawn (D-064).
+
+## 23. The setup wizard (D-111) `[built 2026-12-24]`
+
+`vodlore setup` opens a page in the browser of the operator's own computer. It is short
+and optional: "Start setup" and "Skip setup" stand side by side, every step can be
+skipped, and a skipped step writes nothing. It can be run again at any time and then shows
+today's answers. `vodlore init` names it in its last lines and never starts it.
+
+| Step | Asks | Writes |
+|---|---|---|
+| 1 Channel | the links; whether a date in the title is the stream's day | `[channel] urls`, `title_date` |
+| 2 Private | days until places appear; whether a deleted stream leaves the site; words that never appear | `[site] place_delay_days`, `keep_removed`; `blocked_words` in `data/overrides.toml` |
+| 3 Looks | name, the line at the bottom, one colour, with a live preview | `[site] title`, `footer`, `[site.colors] accent` |
+| 4 Visitors | Play here, random moment and the words it never draws, suggest; own clips | `[features]`, `[site] never_random`, `[clips] on_page` |
+| 5 Trips and challenges | whether failed challenges are counted (D-109) | `[features] count_failed` |
+| 6 Translation | into which languages, and for each every stream or single trips, with the time it takes | `[[translate.into]]` |
+
+What can not be answered in one sentence (rate limits, parsing, cookies) is not asked. The
+last page lists every answer and the commands that bring them to the site: `discover` and
+`update` on a new archive, else those the changed answers need. `export` is always among
+the latter, because `update` leaves it out when only a setting changed.
+
+**Taking a channel link away takes streams away.** At the next `discover` every stream that
+no remaining link lists leaves the site. The page says so with the number, "up to" because
+only YouTube knows which link lists what, and saves on a second press. With no link left
+nothing is taken away, because `discover` then stops.
+
+**It writes little.** Only a key whose answer changed is written, and every other line keeps
+its bytes, comments too. Before anything is replaced the new text is read back: it must hold
+the old settings with exactly the asked change, and pass the checks every command makes. A
+file that changed on the disk since the page read it is not overwritten; the page shows it
+as it is now. The file as it was is kept as `vodlore.toml.before-setup`. A line the page
+does not ask about, the cookies line above all, is neither sent to the browser nor named
+there.
+
+**A page that writes is a door**, so: it listens on 127.0.0.1 alone, its address carries a
+key made for this one run, a request with another `Host` or `Origin` or without the key
+gets nothing, and it ends when setup is closed or after half an hour without a press. On a
+server without a screen the operator forwards the port (`ssh -L`), so `Host` may name this
+computer with any port; the manual shows the line.
+
+**One colour, two themes.** An accent that is too pale on white gets a darker tone for the
+light theme until text in it reads (4.5 to 1), one too dark on black a lighter one for the
+dark theme, and the preview shows both.
+
+**A language is a promise of work.** Every stream of the practice archive into Korean is 28
+days of a graphics card, one trip is 4 to 25 hours, so D-094 allows it for named trips only.
+The page counts what is still to be done, with the list `vodlore translate` itself uses. A
+new language that takes more than a day starts at "only these trips", and "every stream" is
+then saved on a second press. The last page says how long the command will run.
+
+**Whose settings these are** stands on every page: the archive's folder and how many videos
+it holds. The last page has "Undo all of this": both files as they were before this run,
+byte for byte, unless somebody changed one on the disk meanwhile.
+
+**The writer** is `tomlkit` (D-116, spike S5). The page is `setup_page/`, packed beside the
+site's shell and never exported; it uses the site's own stylesheet.
+
+**Known gap:** the questions are in English only.
+
+## 24. The desk, the helper, the fan's own list (D-124) `[built 2026-12-25]`
+
+Three kinds of people, and only one of them can change the archive.
+
+**The admin** has `vodlore admin`: one page on their own computer, on the wizard's door
+(`door.py`, section 23). Five parts, built 2026-12-25; the first three as drawn (D-129),
+**Streams** below:
+
+- **Waiting.** Everything that waits for a person: streams of the last 60 days in no trip,
+  with a link to the page that sorts them; corrections that do not fit any more; minutes
+  that are held back, and until when; minutes in which somebody asked to keep something out,
+  each with "Take it out" and "Leave it"; a file of the operator's that can not be read.
+  Beside it stands what is protected, in the colour of an error when it is switched off, and
+  everything done today, each with "Undo". "Put them on the site" runs `index` and `export`
+  as programs of their own and shows what they said when they fail.
+- **Subtitles.** The stream line by line beside the video; one line is open at a time,
+  Enter saves it and opens the next. Words that nobody said can be taken out. The words
+  that a line corrects are looked for in the whole archive, and one press corrects them in
+  up to 200 streams. In more than that they are surely right somewhere.
+- **Counters** (T-093, D-143): makes the counters of section 19 and shows the places that
+  wait for "Counts" or "No", with "Play here" beside each. A challenge of a trip is written
+  on the same page. Both write the files of `data/diary/` as a person would: a changed
+  block stays in its place, with its comments.
+- **Map.** A trip as it was, with the hidden zones hatched over it. A day's line is drawn by
+  pressing along the way, or by typing positions; places are added, moved, renamed and
+  hidden; a private place is a circle on every trip. After saving the page says how many
+  kilometres of the day a visitor sees.
+
+**Corrections are a layer.** Caption files are the truth (D-001) and are never changed. A
+correction is an entry in `data/fixes/<youtube id>.toml`: the second, what stands there,
+what was said.
+
+```toml
+[[fix]]
+at = "1:12:43.2"
+was = "cove lens"
+now = "Koblenz"
+```
+
+The indexer puts them over the words right after reading the file, before anything is
+taken out (section 15) or held back: a corrected "hotel" waits like any other. A
+correction is used only where its old words stand within 2 seconds of its time. When the
+captions change so that they do not, it is named by `index`, `status` and the desk, and
+not applied. A file that can not be read changes nothing: what the index read from it
+before still holds (`videos.fixes`).
+
+**A file of its own for what a hand drew.** `data/geo/<slug>/by-hand.geojson` holds the
+drawn days; a drawn day replaces the lines that other files have for that day.
+`by-hand.toml` holds places: a new one, or a change that names the place by its old name
+and position. A moment goes where the place of its name goes. The files somebody imported
+keep their bytes, and leaving out the two files gives the old map.
+
+**Undo is exact.** Every change is kept with the entries that went and came and the text
+of its files from before (`data/desk.json`, readable by the operator alone, the last 300
+changes). While nobody wrote the file since, taking a change back restores that text byte
+for byte; after that it takes out only what the change had put in, and refuses when
+something newer stands on it. A text is written only when it can be read back and holds
+exactly the asked change; every line it does not concern keeps its bytes.
+
+**YouTube's player is steered without its script (D-130).** A page that writes files runs
+no code from outside, so the desk loads the bare player into a frame, after a press, and
+talks to it in the messages that YouTube's own script uses. Those are not a promise of
+YouTube's. A player that stays silent for five seconds is started again at the line's
+second instead; then "pause", "speed" and "stop after each line" can not be pressed.
+The owner tried the real player on 2026-12-25 (H-23): it paused at the end of a line on
+the desk, and a list on the site went on by itself.
+
+**Real size (2026-12-25, a copy of the practice archive):** a stream of 3,772 lines opens
+in 0.3 s, a trip of hundreds of places in 1.1 s, a drawn day is saved and read back in 2 s, two
+words are looked for in 67 streams in 2.5 s.
+
+**Streams** (built 2026-12-25, D-137). The list opens on what is new; ticked streams go into
+a trip, a tag or a new one with one press, and out again. A day is counted the way the trip
+counts so far: every day of the calendar, or only days with a stream. A stream between two
+days that leave no number free becomes another part of the day before. The page of one
+stream has its title, its date, its day and part, its chapters and its moments beside the
+player; "A chapter begins here" and "This is a moment" take the second from it.
+
+**Chapters by hand** are a file with every chapter of the stream:
+
+```toml
+[[chapter]]
+t = "1:02:30"
+title = "The ferry"
+```
+
+It stands in the place of YouTube's, also after the next `fetch` (`videos.chapters_sha1`,
+schema 14). Without the file YouTube's come back from `data/info/`.
+
+**Moments to choose from** (D-138). `proposals.py` takes the 250 streams with the most
+laughter, screams and "wow" an hour, and of each the chapter whose name is the most
+unusual, at its loudest minute. Unusual is a name whose words stand in a few other names:
+a word of every tenth name says nothing, and one of a single name is mostly a place. What
+the site hides is never proposed: cuts, held minutes, blocked words, names of a bed. "No"
+is remembered. The first look takes about seven seconds on some thousand streams. A minute
+in which somebody asks to keep it out (`takeout.asks`) is never proposed, not even one that
+the operator left on the site.
+
+**The year** (T-095, D-144; `yearly.py`). The page "Year" shows what only a person can say
+about a year: its months with the number of chosen moments, five proposals of the open
+month, one of each stream and after a "No" the next one of that stream; the words of the
+year to press on and off, one `[[words]]` block in `trips.toml`; and what is missing, with
+the command that helps. A word is listed when it is said at least three times as often as in
+other years, those said most often first: one that stands in one year alone is mostly
+misheard. Proposals and words are read again only when their sources change, never because
+something was kept.
+
+**Clips of viewers** (T-080, D-127, D-141). `vodlore twitch CHANNEL` asks for the public
+list of the most watched clips, without account or key, and hears each new one with
+`vid2text`. Three words in a row that a stream of the same three days has too vote for one
+shift between the clip and the published video; 30 % of the clip and at least five such runs
+have to agree. The first day wins, because a streamer watches the best clips again later. A
+minute that was cut out has no words and finds nothing. The clip is deleted, its words stay
+in `data/twitch/`. On the desk the most watched ones come first, with the viewers' name for
+them beside an empty field: a stranger's words are never offered as the site's.
+
+**The answer to a helper** (D-138) appears when the last change of a file is answered. It
+names what was taken and counts the rest, in the same words whatever the reason was.
+
+**What it does not do:** work for two people at once. The last one to save sees that the
+file changed, nothing is merged.
+
+**The helper** (built 2026-12-25) needs nothing but the site. With `[features]
+suggest_changes = true` (off by default) a page offers "Suggest a change" beside a line on
+the Words page, a chosen moment and a place on the map, and "Suggest this moment" in the
+player asks for a name instead of copying a line. There the helper can also say "once more"
+for a counter that people confirm (its name is in `meta.json` then), or write down a
+challenge, which has a button of its own on the trip's page (D-143). Changes collect in the
+browser (at most 200) and are saved as one small file, which the helper sends in whatever
+way the two of them use. No account, no server, nothing stored about anybody (D-004).
+Without the switch the script for it is never loaded.
+
+```json
+{"file": "suggestions", "version": 1, "from": "Ana", "made": "2026-12-24",
+ "changes": [
+  {"kind": "subtitle", "video": "<id>", "t": 4363.2, "was": "cove lens",
+   "now": "Koblenz", "note": "each of them may have a note"},
+  {"kind": "moment", "video": "<id>", "t": 2467, "title": "", "seconds": 25,
+   "tags": []},
+  {"kind": "place", "trip": "<slug>", "of": "", "at": [33.2, 134.1], "name": "",
+   "lat": 33.2, "lng": 134.1},
+  {"kind": "count", "video": "<id>", "t": 2467, "counter": "cats-petted"},
+  {"kind": "challenge", "trip": "<slug>", "title": "", "status": "open",
+   "have": 470, "of": 500, "unit": "km", "video": null, "t": null}]}
+```
+
+**The admin accepts or refuses** each change on the page "Waiting", with what stands there
+now beside it. The file comes from outside (`suggestions.py`), so it is data: at most 256
+KB, known fields with known types and lengths, no signs that can not be seen. One wrong
+field and the whole file is refused, because the site never writes such a file. The page
+shows its words as text, and nothing is applied before the press. An accepted change is
+written the same way as the admin's own, so it has the same undo; a refusal has one too.
+An answer is remembered by what the change says, so a later file that repeats it does not
+ask again.
+
+**What can only be refused (D-131):** a subtitle whose old words do not stand there any
+more; a change in a minute that is taken out or held back; a place that would lie in a
+hidden zone, or whose name says that somebody slept there; a count within a minute of one
+that is counted; a challenge whose name the trip has already. The desk says why, and that
+the helper is better not told: "it lies near a night" gives the night away. A place that
+the site shows already may get another name where it stands, also inside a zone, because
+that tells nobody anything new.
+
+**The fan's own list** (built 2026-12-25). "Keep" on a moment, in the player and in the
+random moment puts it into a list in the fan's browser. On top of the Moments page the
+list is named, ordered, cut to length and played one after another. `[features] my_list =
+false` removes it.
+
+- **The link carries the list** (D-132):
+  `moments.html#list=<name>&m=<id>.<second>.<length>,...`, at most 100 moments. The part
+  after `#` is never sent to the server. Names of moments are not in it: the page looks
+  them up, so a link can not put a stranger's words on the streamer's site except for the
+  list's name, and the page says whose words that is.
+- A list from a link never touches the reader's own; one press adds it.
+- "Play all" uses the player of D-130: it says when the seconds are over. One that stays
+  silent stops there by itself (`end=`), and "Next" goes on.
+- "Save as a file" writes what `vodlore super --list` reads (T-077, D-139): one video, in
+  the order of the list, each moment as long as the list says. A minute that is cut out or
+  held back, and a stream that is off the site, are left out and named to the operator.
+
+**A feed and "On this day"** (T-078, D-139). `feed.xml` is an Atom file of the 30 newest
+streams, written only when `[site] address` says where the site is, because a feed needs
+whole addresses. A feed reader keeps what it once loaded, so an entry holds a title, a date
+and a link to that day on the site; a new stream whose title names a hotel waits like its
+minutes. The first page names streams of today's day in other years, one of each year; the
+visitor's own browser says what day it is.
+
+An inbox with personal invitation links, for a team that wants changes without files, was
+considered and left out: a program open to the internet has to be guarded for years.
+
+## 25. Words for streams without captions (D-126, D-133) `[built 2026-12-25]`
+
+More than a quarter of the practice archive's videos have no captions on YouTube, most of
+them from its first years. Nobody can search them.
+Speech recognition on the operator's own graphics card can give them words: the sound
+alone is loaded, one stream at a time, without cookies, recognised by the external tool
+`vid2text`, and deleted.
+
+What S7 has to show on three such streams and one that has captions, to compare: words that
+are right, sentences nobody said, the second of each word, hours of sound per hour, the size
+of the download. Pass: on the stream with captions at least 85 % of the words agree, no
+invented sentence is repeated more than five times in a row, 95 % of the words lie within
+two seconds, and the whole rest fits into 400 GB of downloads and three weeks of the card.
+The owner decides about the rest after reading the numbers (T-069).
+
+**What S7 showed (2026-12-25).** The words read as well as the captions (79 % agree, two
+machines), 93 % lie within two seconds, and all of the rest costs 63 hours of the card and
+138 GB of sound. It fails on one line: in noise the model repeats a phrase up to twenty
+times. The voice detector against that loses a fifth of the speech, so it stays off; the
+loops are folded in `vid2text` (asked 2026-12-25, done in its 0.4.0 the same day). Then the
+rest can run at 40 streams a night.
+
+**`vodlore listen`** (built 2026-12-25) takes the streams that YouTube has no captions for,
+the newest first, after the days in which captions may still come. For each one:
+
+1. The disk is looked at: 5 GB stay free besides what the stream needs, 140 MB an hour.
+2. The sound is loaded without cookies and without yt-dlp's own settings. A refusal is
+   asked again after 20 and 60 seconds; three refused streams in a row end the run.
+3. `vid2text` hears it at the lowest priority. The sound stays for a while (below).
+4. The words go to `data/heard/<youtube id>.<language>.srt`, then the database names that
+   file as the stream's captions. Everything after that is as for captions: corrections,
+   takeouts, held minutes, search, supercuts.
+
+What will have no words (an age gate, a stream where nobody speaks) is written to
+`data/heard/left-out.json` and asked again after 30 days. The run has a lock of its own, so
+`update` may run beside it. On the site each line of such a stream says "heard by a
+program". `fetch --retry-none` still asks YouTube for captions of heard streams.
+
+**The sound stays until the words are checked** (T-092, D-142, built 2026-12-26). A person
+who wants to know whether the words are right has to hear them, and each jump in YouTube's
+player takes seconds. So the sound moves to `data/heard/sound/`, and the desk's Subtitles
+page plays it: a jump took 170 to 320 ms in a stream of six hours, in Chromium and in
+Firefox. It goes when the operator presses "Checked"; when all sounds take more than
+`[listen] keep_sound_gb`, 5 by default, the oldest first; before a run would stop because
+the disk is low; and when its stream leaves the site. `sound.js` answers to the same names
+as `player.js`, so the page does not know which of the two plays. `listen --sound` loads a
+sound again, with a lock of its own, beside a run of many hours. `door.py` sends files in
+pieces: a sound of twelve hours is 264 MB, and a player asks for all of it.
+
+**What the first five cost (T-090, 2026-12-25):** 47.9 hours of stream in 39.0 minutes, 33.4
+of them the card, the rest loading; 1.05 GB loaded and deleted; 217,407 words, 9.6 MB on the
+disk. The card took 202 W on average while it worked and reached 56 degrees. A thousand
+hours of stream are so 14 hours of the computer, 12 of them the card, 22 GB and 1.3 kWh. How
+far it goes is the owner's to say (H-24).
+
+## Scope ladder
+
+Docs gate applies throughout: each milestone updates `docs/MANUAL.md` (and the tutorial
+where its commands appear) before it counts as done.
+
+- **M0 bootstrap** (done): repo, copied primitives + tests green, this doc.
+- **M1 metadata + subs on disk** (done, smoked on a real ~2700-video channel):
+  archive.py + db.py + `init` (archive layout +
+  vodlore.toml + .gitignore); fetch.py discover + combined `fetch` (one call =
+  info.json + auto-subs; full subs_status machine incl. young-'none' retry,
+  halt-on-429 pacing); ingest.py; `status`; `check` doctor; overrides.toml
+  import; **`vodlore videos`** - the acceptance surface: `--title` (LIKE over
+  title/title_override/chapter columns), `--year`, `--date A..B`, `--undated`.
+  Smoke: discover a real channel (~3000 rows); title+time axes answer from the
+  CLI; tokenized word search is M2.
+- **M2 words** (done, smoked: 10 real videos -> 384 k tokens, 12 k vocab,
+  timestamped search hits): tokenizer.py + tokens.py + indexer.py (+ optional FTS);
+  DB-backed `search` (REPLACES the flat `--subs` mode - archive-first; `subs`/
+  `super` keep flat inputs until M4). `status` index-dirty counts only
+  subs-fetched rows (rev 8). **Parity gate** (= scripted acceptance test, kept
+  as a fixture test):
+  index wayword's river-2025 subs through the DB pipeline; (a) counts+slugs
+  byte-identical to a flat same-tokenizer computation (full corpus), (b)
+  identical to the old `WORD_RE` rule on the ASCII-only subset (see Tokenizer
+  section - the corpus turned out NOT pure ASCII). M2 doesn't ship until it
+  passes.
+- **M3 export + site v1** (done, smoked on the real archive: 12,348-file
+  export, both pages served, seed->curate->export loop, dry-run zero after):
+  export.py (+`--dry-run`, `--full`, `--gzip`
+  siblings - nginx-only; serve.py already gzips dynamically); home
+  timeline+facets; words page; **`vodlore serve`** (operators have no
+  Makefile; pages need HTTP); `collection seed`
+  (--playlist/--date-range/--title-match) + toml import (facet source -
+  moved up from M5; geo import stays M5); `update`; `status` curation stats;
+  `todo` scoreboard; `suggestions import` [draft]; site shell + stopwords
+  packaged into the wheel; CLI==page count parity test.
+- **M4 supercut on the DB store** (done, tag `v0.4.0`; smoked: a 2-clip bake from
+  fetched ranges, exact section bounds, cache hit on rerun): `super` collects clips
+  from tokens blobs (`--collection`/`--year`/`--date` filters replace the
+  `--subs/--videos/--vids/--trips` dialect); on-demand clip-range fetch into the
+  `data/clips/` cache (`--download-sections` + `--force-keyframes-at-cuts`, `[clips]
+  max_height`, >25-clip prompt guard); `.mp4` bake needs no VODs on disk (section 18).
+  The same tag carries cookies (D-032) and original-language captions (D-033, D-034).
+- **Recording dates** (done, journal 0006): title dates, D-038; the first real channel
+  is fully dated before its backlog is fetched.
+- **Translation** (its own milestone, after the map page, D-084): section 20, T-031 to
+  T-033.
+- **M5 geo/collections**: import the 3 wayword instances as collections; map.html.
+  Planned in section 21 (D-057 to D-060); the `/design` board accepted for v1 (D-064).
+- **UI/UX phase** (after M5, D-028): scope ruled by D-064 (house look, calendar squares,
+  Trips panel, language filter, "On the route" pane).
+- **M6 extras** (designed 2026-12-23, section 17 "The next phase"): play here, the satellite
+  globe, stats, chapter hits, own clips (T-036, T-037, T-040, T-041, T-043).
+- **M7 diary/engagement** (designed 2026-12-23, section 19; T-038, T-039, T-042, T-044,
+  T-045): places/visits/challenges/moments (TOML -> DB -> JSON),
+  places and achievements (section 19, D-050 to D-052),
+  stats-page extension (country counter, per-country view, choropleth),
+  challenges + moments pages, diary templates, supercut tie-in. M6 stats page is
+  the host.
+
+Rev-2 items go in with their milestone: date fallbacks/overrides + re-hash re-dirty +
+`yt_removed_at` -> M1; unicode tokenizer + parse_fp + `dirty_words` + FTS
+(contentless_delete, normalized doc) -> M2; deletion pass + plain-JSON-first hosting
+(gz opt-in) -> M3. Rev-3: archive layout/config -> M1; `update` -> M3; clip-range
+fetch -> M4. Rev-5: young-'none' retry + 'unavailable' -> M1 (rev 6); collection
+curation workflow -> M3 (geo part M5).
+
+Each milestone is planned separately before building: at least two self-run
+adversarial scan passes over this document and the current code, decisions
+confirmed with the owner and recorded as `D-nnn` rows here, then code with its
+journal entry. Features that ride along only when a milestone needs them: a language
+facet (O-4), a plugin story (section 2).
+
+## Walkthroughs
+
+Groups of features the owner asked to walk by hand, on test copies the session prepares
+(rule 38). Status: `waits on T-nnn, ...` / `ready` / `walking H-n` / `passed YYYY-MM-DD` /
+`failed YYYY-MM-DD, waits on T-nnn, ...` / `dropped YYYY-MM-DD (D-nnn)`. Each group's jobs
+(rule 4's steps: the action first, the text to type alone in a fenced block, "you should
+see:") and its pass line go below the table. None asked for yet.
+
+| id | status | what it walks | test copies and config |
+|---|---|---|---|
+
+## Risk register -> spike targets
+
+Blocks is a milestone id from the scope ladder or `-`, never prose; a spike that blocks a
+milestone has a PASS before that milestone's tag is cut. What a risk would cost stays in
+the Risk column.
+
+| Risk | Spike | Who runs | Blocks |
+|---|---|---|---|
+| Neither translation source delivers usable timing, quality and rate | S1 | session on 3 videos; owner judges quality | Translation |
+| Other-language speech missing from captions cannot be recovered per moment (the outburst feature). It came true: S2 failed twice, the feature is dropped (D-108) | S2, T-034 | session, moments found from the index and the caption confidence (Q-2) | - |
+| Index and export do not hold at full backlog size (RAM, time, file count); gates publishing the full site | S3 | session, on a copy (2026-12-23): six budgets of seven held; the seventh, the memory of a full export, holds since D-085 (B-6) | - |
+| Original-language tracks throttle at backlog volume; costs a complete word index | none: measured by H-1 (2026-12-12), 12 refusals in 1319 asks, none 3 in a row | owner | - |
+| yt-dlp section bounds stop being exact in a later version; costs supercuts from fetched clips | none: duration probe, task T-005 | session | - |
+| The title-date guard misreads titles on another channel | none: 0 false alarms in 20,488 titles of 3471 channels (O-5, journal 0031) | - | - |
+| A place suggested from a title is wrong (a plan, a route, a homonym); costs a wrong pin on the public globe | none: D-052 keeps every suggestion off the site until the operator confirms it | operator | - |
+| The setup wizard changes one answer and the operator's file loses a comment, a line, or its cookies line | S5 (PASS 2026-12-24); the app compares old and new before it writes | session | - |
+| Speech recognition gives wrong words, invented sentences or wrong seconds, or costs more than the owner's disk, line and card allow | S7 | session, four streams without cookies | - |
+| A clip made live is placed at the wrong second of the published video, where things were cut out | S8 (PASS 2026-12-25: 8 of 20 found, none wrongly) | session, 20 public clips | - |
+| The hidden zones around nights can be undone from the published files, as the published attack did with a tracker's zones | none: `scripts/stalker.py` attacks made-up trips in the test suite | session | - |
+| Tokenizer fold differs in some browser; costs page == CLI counts | none: parity fixture + real-browser suite | session | - |
+
+## Research program
+
+None scheduled. `RESEARCH_travel_trackers.md` (2026-11-10) covers travel trackers and
+country-counting clubs for section 19. One claim in section 1 is marked (R): that fan VOD
+archive sites have no spoken-word index. It needs a `RESEARCH_<tool>.md` only if a
+decision ever leans on it.
+
+## Open questions ledger (LIVING)
+
+Owner questions:
+
+(None open.)
+
+Design questions:
+
+- **O-2 RESOLVED 2026-12-23 (S2, second run)** Outburst retranscription: no. 12 s cuts give
+  the speech back where there is some (3 of 3), but only 3 of 9 marks had any; the lone
+  "foreign" is not a sign to build on. The feature is dropped (D-108).
+- **O-3 RESOLVED 2026-12-23 (S3)** Does the pipeline hold at full backlog size. Yes in
+  time and file count, and the from-nothing build equals the archive built in pieces.
+  Memory held only after `ngrams.json` was dropped: 0.74 GB against a budget of 2 (D-085).
+- **O-10 RESOLVED 2026-12-12 (D-075)** Archive size against the owner's disk. Caption
+  files are 55% of the archive (json3, about 3.4 MB per video) and compress well;
+  storing them gzipped would change the "caption files are the truth, readable in
+  place" property (D-001). With every video asked the archive is 14 GB and the disk
+  has room for it (section 3), so they stay as they are.
+- **O-11 RESOLVED 2026-12-23 (D-102)** Which lists the achievements start with:
+  countries (10, 25, 50, 100), continents and the 193 UN members, and nothing smaller until
+  those are on the site. States, prefectures, cities and parks each need a data file, a
+  licence and somebody who confirms the visits.
+- **O-12 RESOLVED 2026-12-23 (D-077)** Dubbed caption tracks cost fetch requests.
+  `--sub-langs .*-orig` downloads one `-orig` track per auto-dubbed audio language
+  (practice: one stream with 7, one with 2), and subtitle requests are what YouTube
+  throttles (D-034). The pick (D-065) indexes the right one. Measured again after H-1
+  (2026-12-12): 6 of the 1291 videos with `-orig` files carry several, 65 files in all,
+  so about 59 extra requests in about 1300: 4%. That cost is accepted; asking for the
+  original track alone is not looked for.
+- **O-13 RESOLVED 2026-12-12 (D-071)** Wayword's river-2025 corridor stops
+  short of the last places, so the export check (D-068) refused it.
+  The owner handed the choice to the session, which took (a): a new zoom-12 corridor
+  cut from the Protomaps build of 2026-12-12. The cut was 73.1 MB in 25.6 s, from 155
+  range requests and 77 MB transferred. It passes the check.
+  Rejected: (b) the globe only, which drops street detail from the whole
+  trip; (c) per-trip places allowed outside the corridor, which brings back the silent
+  blur.
+
+Resolved (kept so the reasoning is not lost):
+
+- **Q-1 RESOLVED 2026-12-23 (D-084)** Translation comes after the map page.
+- **Q-2 RESOLVED 2026-12-23** Real outburst moments: found in the index, not by the owner's
+  memory (S2, D-091).
+- **O-1 RESOLVED 2026-12-23 (D-074, D-094)** Translation source: the local model, both ways;
+  English to Korean only for trips the operator names.
+- **O-9 RESOLVED 2026-12-23 (D-093)** Storage and indexing of translated tracks.
+- **O-5 RESOLVED 2026-12-23** Title-date false positives on other channels: none. Over
+  20,488 titles of 3471 channels the reader took 62 dates, all at most 30 days before the
+  upload and none after it (journal 0031). The guard (D-038) stays.
+- **O-6 RESOLVED 2026-12-23 (D-086)** Metadata when only the caption download fails: one
+  second call, for the metadata alone.
+- **Q-3 RESOLVED 2026-10-01** Streams not spoken in English: index the original
+  language (D-033). A fixed `en` fetched machine translations, which YouTube throttles
+  and which are not what was said.
+- **Q-4 RESOLVED 2026-10-01** Recording dates: the title date, on by default and guarded
+  (D-038). Opt-in and a configurable pattern were rejected as more to get wrong.
+- **Q-5 RESOLVED 2026-10-01** ASCII scope (D-036).
+- **Q-6 RESOLVED 2026-10-01** Who runs the backlog fetch: the owner (D-039).
+- **Q-7 RESOLVED 2026-10-01** `practice/` is not the final archive; the real one is made
+  by moving the folder (D-040).
+- **Q-8 RESOLVED 2026-10-01** Translation purposes and directions (D-041, D-042); source
+  by spike (D-043); outbursts by per-moment retranscription (D-044).
+- **O-7 RESOLVED 2026-12-12** Scope of the UI/UX phase after M5 (D-028): the `/design`
+  board's pages and its four items, in the house look (D-064).
+- **O-8 RESOLVED 2026-12-12** Which caption file wins (D-065): hand edit, original
+  language, `-orig` track. Not tied to O-9 after all: whatever O-9 decides about
+  storing translations, the index reads the original language (D-033), and a
+  translated track loses the pick by the same rule.
+- **O-4 RESOLVED 2026-12-12** A per-video language record and a language facet
+  (D-066): the record is the tag of the caption file the index reads, so it needs no
+  column; `videos.json` carries it, the Words page and `search --lang` filter by it.
+
+## Decisions ledger (LIVING, append only)
+
+One row per ruling; ids never reused. Superseded rows stay, marked `superseded by D-mmm`.
+Rows D-001 to D-034 are backfilled from the revision history (Appendix A); their dates are
+the dates of the revision that locked them.
+
+| id | date | decision (one line) | section | from |
+|----|------|---------------------|---------|------|
+| D-001 | 2026-08-15 | SQLite is the canonical build-side store; caption files on disk stay the source of truth, token blobs are cache | 14 | rev 2 |
+| D-002 | 2026-08-15 | Publish side is a static site: vanilla HTML/CSS/JS, no framework, bundler or npm, no backend; libraries vendored | 17 | rev 2 |
+| D-003 | 2026-08-15 | White-label: the tool's name never appears in a generated site | 17 | rev 2 |
+| D-004 | 2026-08-15 | No consent banner: zero third-party runtime requests, YouTube as links not embeds, no cookies or analytics; satellite basemaps rejected | 17 | rev 2 |
+| D-005 | 2026-08-15 | Flat archive plus collections (kind trip or tag); day/part are per-collection fields; trips are collections with geo | 8 | rev 2 |
+| D-006 | 2026-08-15 | Time axis is the stream date, not the upload date; a manual override wins; undated videos are surfaced (refined by D-038) | 14 | rev 2 |
+| D-007 | 2026-08-15 | yt-dlp is a wrapper over file ingest: both write the same rows | 12 | rev 3 |
+| D-008 | 2026-08-15 | No bulk VOD download, ever; supercut fetches only matched clip ranges; a `local_path` file wins | 18 | rev 3 |
+| D-009 | 2026-08-15 | The working directory is the archive; `-C DIR` is the only escape; no parent walking | 7 | rev 3 |
+| D-010 | 2026-08-15 | `archive.db` is permanent; integer `videos.id` is the export-wide key; never rebuild from scratch | 14 | rev 2 |
+| D-011 | 2026-08-15 | Search servers rejected; FTS5 is an optional accelerator over the required `postings` table | 14 | rev 2 |
+| D-012 | 2026-08-15 | Tokenizer is defined by Unicode category, mirrored in JS, pinned by one shared fixture; a rule change bumps REV and forces a full re-export | 13 | rev 3 |
+| D-013 | 2026-08-16 | Fold uses `lower()`, not `casefold()` (JS parity on U+00DF); U+2019 maps to the apostrophe; NFC recompose after stripping marks | 13 | rev 8 |
+| D-014 | 2026-08-15 | No Microsoft-proprietary formats; license AGPLv3 | conventions | owner |
+| D-015 | 2026-08-16 | Collections are operator-curated TOML files; seed and sync only suggest, never remove or reorder curated entries | 8 | rev 5 |
+| D-016 | 2026-08-16 | vodlore never runs git; `init` writes a `.gitignore` and nothing more | 9 | rev 5.3 |
+| D-017 | 2026-08-16 | One combined yt-dlp call per video fetches metadata and captions | 12 | rev 6 |
+| D-018 | 2026-08-16 | Build-side dependencies are allowed when maintained and useful (rich, playwright), never for their own sake; the site stays dependency-free | conventions | rev 7, rev 10 |
+| D-019 | 2026-08-16 | Caption status machine: pending, fetched, none, error, unavailable; young 'none' rows auto-retry; N consecutive rate limits halt the run | 12 | rev 5, rev 6 |
+| D-020 | 2026-08-16 | DB-backed `search` replaces the flat `--subs` mode | 12 | rev 8 |
+| D-021 | 2026-08-18 | Export change tracking by `dirty_words` and `export_snapshot`; deterministic JSON; deletion pass over tracked paths | 15 | rev 9 |
+| D-022 | 2026-08-18 | `ngrams.json` is rebuilt only on `--full` or when missing. SUPERSEDED by D-085 | 15 | rev 9, owner |
+| D-023 | 2026-08-18 | URL parameters `q`, `y`, `c`, `t` are the permalink API and are never renamed | 16 | rev 9 |
+| D-024 | 2026-08-18 | `vodlore serve` exists because pages never work from `file://` | 17 | rev 9 |
+| D-025 | 2026-08-18 | Site v1 is functional only; polish comes later | 17 | rev 9, owner |
+| D-026 | 2026-09-01 | Journal and postmortem adopted; no scheduled rewrite; the trigger for considering one is a postmortem that reopens a locked decision | 10 | rev 10 |
+| D-027 | 2026-09-01 | `tidy` is the hard HTML gate; a real-browser suite gates third-party requests, white-label and page == CLI counts | 17 | rev 10 |
+| D-028 | 2026-09-01 | UI/UX polish is its own phase after M5; the scale test waits for more milestones | scope ladder | rev 10 |
+| D-029 | 2026-09-01 | `super` runs on the DB store with `--collection`, `--year`, `--date`; order modes are chrono, reverse, and strict id lists | 18 | rev 11 |
+| D-030 | 2026-09-01 | Clip cache key is youtube id plus an integer-second window; `--force-keyframes-at-cuts` is mandatory | 18 | rev 11 |
+| D-031 | 2026-09-01 | Fetched clips are capped at 1080 lines by default; more than 25 clips to fetch prompts unless `--yes` | 18 | rev 11, owner |
+| D-032 | 2026-09-21 | `[ytdlp] cookies` (Netscape file, archive-relative) with a `--cookies` override; a missing file is a hard error; `check` validates the format | 12 | rev 11.1 |
+| D-033 | 2026-10-01 | The caption track is the original spoken language (`sub_lang = ".*-orig"`); the archive is multilingual | 12 | rev 12, Q-3 |
+| D-034 | 2026-10-01 | A 429 on the caption download alone is its own failure class; the fetch queue orders by `fetch_attempts, id` so failed rows cannot block it | 12 | rev 12 |
+| D-035 | 2026-10-01 | The owner's documentation standard (version stamped in `CLAUDE.md`) is adopted in full, existing-codebase path | conventions | owner |
+| D-036 | 2026-10-01 | ASCII: the standard's artifacts, and punctuation and messages in code, are ASCII; tokenizer characters, Unicode test vectors and site UI glyphs stay real Unicode | conventions | Q-5 |
+| D-037 | 2026-10-01 | A journal entry ships in the same commit as the code it describes; tier 1 changes need none | conventions | owner |
+| D-038 | 2026-10-01 | Recording date chain: `date_override`, then the title date (on by default, guarded), then `release_timestamp`, then upload time as `upload-approx`; refines D-006 | 14 | Q-4 |
+| D-039 | 2026-10-01 | Full-scale real-data runs are the owner's (`TODO_human.md`); sessions run only small local smokes | conventions | Q-6 |
+| D-040 | 2026-10-01 | `practice/` is not the final archive; an archive is relocatable and the real one is made by moving the folder, never by refetching | 7 | Q-7 |
+| D-041 | 2026-10-01 | Translation is in scope as its own milestone: cross-language search, translated context on the site, translated subtitle files, supercut captions; supersedes the one-track-per-video non-goal of rev 3 | 20 | Q-8 |
+| D-042 | 2026-10-01 | Translation directions for v1: Korean and Chinese speech to English, English speech to Korean; any-to-any is post v1 and must stay possible | 20 | Q-8 |
+| D-043 | 2026-10-01 | The translation source is decided by spike S1, not by preference | 20 | Q-8 |
+| D-044 | 2026-10-01 | Other-language speech missing from captions is recovered per moment: an audio range through the clip cache plus an external speech-recognition tool, validated by S2; no bulk audio download | 20 | Q-8 |
+| D-045 | 2026-10-01 | Tag `v0.4.0` = M4 plus cookies plus the rev 12 fetch fix; it is the pre-adoption revert point | scope ladder | owner |
+| D-046 | 2026-10-01 | Word slug = at most 40 chars of the cleaned word + `_` + 12 hex of SHA-1; `words.slug` is UNIQUE; a rule change is a schema migration that marks every word dirty, and export deletes word files whose slug no word owns | 14, 15 | defects D8, D9 |
+| D-047 | 2026-10-01 | Export writes are gated on the `export_state` sha plus file existence (disk content re-read only under `--full`); state rows commit in batches, never before their files; stopword word files are not exported | 15 | defects D10 to D13 |
+| D-048 | 2026-10-01 | A command handed to the owner in an `H-n` item is first run by the session on a scratch copy of the real database; refines D-039 | conventions | defect D8 |
+| D-049 | 2026-11-10 | Release class: public, published under the owner's public account (AGPLv3 per D-014; the archive data and `practice/` stay local per D-040). The owner's ruling through the label map (public_release_standard D-012), not a session pick; recorded in `reeve.toml` as `release = "public"`, which a session edits only on the owner's ask | conventions | standard 2.17.1 upgrade, journal 0010 |
+| D-050 | 2026-11-10 | Visit rule: a stream from a place counts as a visit; a stream from an airport layover is a transit visit, recorded and shown apart, outside every main count | 19 | owner ruling, `RESEARCH_travel_trackers.md` section 2 |
+| D-051 | 2026-11-10 | Every place count is "x of y" against a pinned list file it names; the country count uses Natural Earth's countries (public domain, outlines, continent fields, Taiwan and Kosovo included); a separate achievement counts UN members, x of 193 | 19 | owner ruling, `RESEARCH_travel_trackers.md` sections 1 and 6 |
+| D-052 | 2026-11-10 | Places taken from titles are suggestions only: the operator confirms them into `data/diary/places.toml` (single-flag titles may be confirmed in bulk); nothing from a title reaches the site unconfirmed | 19 | owner ruling; more than a third of the titles name a country, one in nine two or more |
+| D-053 | 2026-12-12 | The browser test gate launches the system Chromium binary `/usr/lib/chromium/chromium` (Arch package, Chromium 159 on this date), not Playwright's downloaded build and not the `/usr/bin/chromium` launcher, which reads the owner's flags file; Playwright stays a dev dependency (D-018) at the version `uv.lock` pins (1.62.0) | 17 | owner ruling |
+| D-054 | 2026-12-12 | The browser test gate runs the bench marker (`python -I`, path from `VODLORE_BENCH_MARKER`, default `tools/marker.py` of a `bench_kit` checkout beside this repo) before any browser starts and starts one only on exit 0; any other exit fails the gate with the exit code. Changed 2026-12-25: where the variable is not set and no bench_kit lies beside the repo, nothing is timed on that machine and the tests run | 17 | owner ruling |
+| D-055 | 2026-12-12 | The browser test gate reaches loopback only: Playwright's proxy is a socket bound on 127.0.0.1 that never listens, bypass `localhost,127.0.0.0/8,[::1]`; a test proves a TEST-NET-1 address fails with `net::ERR_PROXY_CONNECTION_FAILED` | 17 | a proxy that never listens needs no rule in a firewall |
+| D-056 | 2026-12-12 | The browser test gate fails, never skips: a missing browser, a launch error or a refused marker is a failure with its reason | 17 | a gate that skips in silence was found in another project |
+| D-057 | 2026-12-12 | Geo is files-canonical: `geo import` checks a file and copies it into `data/geo/<slug>/`; every `update`/`index` re-reads those files into the geo tables, a broken file keeps its trip's previous geo; `data/geo/` joins the backup matrix | 21, 7, 8 | the collection TOML pattern (section 8); a DB-only import would lose the operator's route files |
+| D-058 | 2026-12-12 | Schema v4 adds `geo_pois` (a POI no video is tied to yet, keyed by its order since names repeat) and `collections.geo_sha1` (the trip's geo fingerprint); `geo_routes.geojson` holds a MultiLineString per trip and day | 21, 14 | v1 tables never written; `geo_anchors.video_id` is NOT NULL, a ferry splits a day, nearly a third of lake-2023's point names repeat |
+| D-059 | 2026-12-12 | `map.html` vendors wayword's map stack (MapLibre GL 5.24.0, pmtiles.js 4.4.1, Protomaps basemaps 5.7.2, all BSD-3, plus fonts and sprites); no other page loads it, and D-018's dependency-free site holds for every other page | 21, 17 | owner ruling over a dependency-free SVG map and an SVG-then-MapLibre split |
+| D-060 | 2026-12-12 | Basemap tiles: wayword's three corridors and globe base are copied as they are (2.3 GB, no download); a new trip's corridor is cut at zoom 12; tiles live in `data/tiles/` and the export hard-links them into `site/data/tiles/` | 21, 15 | owner ruling over a fresh zoom-13 cut and a globe-only map; wayword's zoom-13 corridors are 44 MB, 717 MB, 1.5 GB |
+| D-061 | 2026-12-12 | Clip fetch shares the caption fetch's rate-limit policy: a refused clip is counted, `halt_after_consecutive_rate_limits` refusals in a row halt the run, and a run with any refused clip renders nothing and exits nonzero | 18 | defect D3, T-004, journal 0016; a cut with holes a rerun would fill is not worth its re-encode; owner accepted 2026-12-12 |
+| D-062 | 2026-12-12 | A fetched or cached clip must last its window within 0.5 s (up to 1 s short where the window is clamped at the video's end); one that does not is renamed `<name>.rejected`, skipped, and fetched again on the next run | 18 | T-005, journal 0016; measured on loopback clips only, so a real YouTube clip may prove it tight (journal 0016 ledger); owner accepted 2026-12-12 |
+| D-063 | 2026-12-12 | `routes.geojson` ships at the source files' precision (wayword's trips 1.6 to 2.6 MB before gzip); fewer decimals or simplified lines are decided at `map.html` (T-024) with the page's cost measured | 21, 15 | journal 0015 ledger; owner accepted 2026-12-12 |
+| D-064 | 2026-12-12 | The M5 `/design` board is accepted for v1 as drawn: `map.html` (a trip's days as lines, moments that open a video at their time, a day list), the home page (stream calendar with fixed squares, trip weeks edged, a Trips panel that filters the list), the Words page (a language filter, an "On the route" SVG pane that loads no map stack); the house look (dark colours, 14 px system font) becomes the site's default look, operator config still overriding it (white-label); the UI/UX phase (O-7) takes all four items | 17, 21 | owner ruling on H-6; journal 0017 |
+| D-065 | 2026-12-12 | One caption-file pick rule (`subs.pick_sub`) for fetch, ingest, the folder tools and every `index` run: `.srt` first, then the original language from info.json `language`, then an `-orig` track, json3 before vtt, then the name; a guess among several `-orig` tracks warns; `index` moves a row to the pick | 12 | defect D2, O-8, T-003, journal 0018; practice: an auto-dubbed English stream indexed from its German dub |
+| D-066 | 2026-12-12 | A video's language is the base of the tag of the caption file the index reads (`ko-orig` -> `ko`; untagged -> none), derived where needed, never stored; `videos.json` gains `lang`, the Words page a Language filter (`l=`) and `search` a `--lang` with the same answer | 15, 17 | O-4, T-015, journal 0019; D-001 (files are the truth): a column would be a second copy of the file name |
+| D-067 | 2026-12-12 | A split index shard keys a word by `slug[:2]` (`a_` for a one-char word), except that the `w_` words (no ASCII letter or digit) go by their first code point's 256-block (`w_c5`); `export.shard_names` and the page's `shardNames` compute it from the word, pinned by one shared fixture; the 1 MB split threshold is unchanged | 15, 16 | defect D14, T-018, journal 0020; a hash key would need SHA-1 in the page, which a plain-HTTP host does not offer (`crypto.subtle` is secure-context only) |
+| D-068 | 2026-12-12 | A trip corridor is zoom-11 cells (route crossings and marker cells) plus one ring, written as `data/tiles/<slug>.region.geojson` for `pmtiles extract --region --maxzoom=12`; the export checks every marker against the region (or the PMTiles header bounds for a corridor cut elsewhere) and a zoom-12 floor before any write, and fails naming trip and places; tile files are hard-linked (copied across file systems) and tracked by inode, size and mtime, never hashed | 15, 21 | T-023, journal 0021, O-13; a bounding-box corridor was ruled out: wayword's are whole boxes (717 MB and 1.5 GB at zoom 13) for routes a few cells wide |
+| D-069 | 2026-12-12 | wayword parity is a chain of one-cause steps (site, wayword's rule today, its filter, vodlore's reader, vodlore's tokenizer, the archive per video), so every word's difference is attributed exactly; a stale site, a tokenizer "other" or a same-file difference fails the report; `collection seed --wayword` keeps ids the archive lacks | 21 | T-026, journal 0022; a word-level diff without steps was ruled out: it cannot tell a tokenizer change from a different caption file |
+| D-070 | 2026-12-12 | An exit-0 fetch answer with no playable format (an empty `formats` list, or storyboard images only: no format with a video or audio codec) and no caption file is a refused player request, never "no captions": the row is parked `error` without counting an attempt and the refusal counts toward the consecutive-refusal halt; an `availability` of `needs_auth`, `subscriber_only` or `premium_only` makes it `unavailable` | 12 | defect D15, T-029, journal 0023; dropping `--ignore-no-formats-error` was ruled out: it is there so a missing-format failure does not fail the whole call, captions included (the reason recorded in the tool fetch was copied from) |
+| D-071 | 2026-12-12 | river-2025's street tiles are a new zoom-12 corridor cut from `https://build.protomaps.com/20261212.pmtiles` (basemap 4.15.2, OSM of 2026-12-12), not wayword's zoom-13 file, which ends too early; the other two trips keep wayword's cuts (basemap 4.14.9, OSM of 2026-03 to 2026-06), so trips may differ in map date and by one zoom level | 21 | O-13, H-8 handed to the session; 73.1 MB against wayword's 717 MB; the globe only and a per-trip allow-list were rejected (O-13) |
+| D-072 | 2026-12-12 | An `H-n` the owner hands over is run by the session on the real archive, after a backup and after the same commands passed on a scratch copy; a run that goes to YouTube with the owner's cookies stays the owner's; refines D-039 and D-048 | conventions | the owner handed over H-7 and H-8, journal 0024; keeping every real run with the owner was ruled out: H-7 is six minutes of offline commands with a scripted backup, and the hand-over costs the owner a round trip |
+| D-073 | 2026-12-12 | The session judges translation quality: the owner reads no Korean. It grades a systematic sample of lines against a bar written before grading (ok, minor, wrong, untranslated, added, garbage-in; usable at most 10% wrong + untranslated + added, no systematic error in names, negation or numbers) and keeps every grade in the spike folder; amends D-043's "the owner judges" | 20 | H-5 as written asked the owner to judge Korean; the owner ruled it out on 2026-12-12; a native reader was not available; the limit (one model grading another) is stated in the results |
+| D-074 | 2026-12-12 | Korean speech is translated to English by the local model (`gemma4-vk` through ollama, under section 20's checklist); English to Korean has no source yet | 20 | spike S1 (`spikes/s1_translation_source/RESULTS.md`), O-1 narrowed; English to Korean failed rate (38 GPU days against 14) and completeness (3.4% lost) as run; YouTube's track was never measured |
+| D-075 | 2026-12-12 | Caption files stay uncompressed in `data/subs/`, so D-001's "readable in place" holds. Revisit when free space on the archive's file system falls under 15 GB | 3 | journal 0026, O-10 resolved: 14 GB archive with every video asked, and room for it. Against it: the archive shares its disk with other data, which can take that room. Against gzip: every reader (index, supercut, the pick) changes, for about 5.7 GB saved (gzip shrinks every 20th caption file to 7.5%) |
+| D-076 | 2026-12-12 | YouTube's auto-translated caption track is dropped as a translation source; English to Korean has only the local model left | 20 | H-5: the owner's retry, with a yt-dlp updated that day and the owner's cookies, got HTTP 429 on the first request (October: refused after 2). Against dropping: English to Korean then fits the 14-day GPU budget only with a faster local setup or a narrower scope (T-009) |
+| D-077 | 2026-12-23 | The extra `-orig` tracks of auto-dubbed videos are fetched and their cost accepted; `--sub-langs .*-orig` stays | 12 | O-12: 6 of 1291 videos, about 59 extra requests in about 1300 (journal 0026), paid once per video. Against it: caption requests are what YouTube throttles (D-034), and a channel that dubs every stream would pay several requests per video; that would reopen it |
+| D-078 | 2026-12-23 | `[site.colors]` in `vodlore.toml` replaces any colour token of the pages, in both themes or in one (`[site.colors.dark]`, `[site.colors.light]`); hex values only; an unknown name or a bad value stops the export before it writes. The export writes them as `theme.css`, loaded after `app.css` | 7, 17 | D-064 promised that config overrides the look, and no setting existed. Against it: one more file per page load, and a token renamed in `app.css` stops the export of an archive that sets it. Ruled out: colours in `meta.json` applied by script (the default colours would flash first), and generating `app.css` per archive (its bytes would differ per site) |
+| D-079 | 2026-12-23 | The stream calendar counts seven-day weeks from January 1st (53 columns in every year) and shades a week by quarters of the archive's own weeks | 17 | Board (D-064): one square a week. On the practice archive three weeks in four are above 35 hours, so fixed steps paint one flat colour. Against it: the same shade means different hours on two archives (the tooltip has the hours), and a column is not a Monday-to-Sunday week. Ruled out: ISO weeks, whose first days belong to the year before, so a January stream would sit in the wrong row |
+| D-080 | 2026-12-23 | The globe is one MapLibre globe (D-059's stack) with a satellite picture served from the archive's own host, slow turning, visited countries and the countries left. Satellite is allowed when it is self-hosted; D-004's zero third-party requests stands | 17, 19, 21 | owner's word. D-004 rejected satellite only because every known source was a third party. Against it: NASA's Blue Marble is sharp to about zoom 8, a region and not a street, and its size on disk is unmeasured (spike S4). Ruled out: WorldShift's globe (no streets, a second drawing engine), CesiumJS (heavier, made for 3D terrain), globe.gl (no street map) |
+| D-081 | 2026-12-23 | A moment's link opens YouTube in a new tab, as before. A "Play here" button beside it opens the YouTube player in the page; nothing loads from YouTube before that press, and an operator's setting removes the button. Narrows D-004's "links not embeds" | 17 | owner's word. Against it: after the press the visitor's browser talks to Google, so the button has to say so. Ruled out: a player that is there from the start |
+| D-082 | 2026-12-23 | Clips on the page, played from the archive's own host, exist as a setting that is off by default: the operator makes the clips and switches it on. A clip of a stream deleted from YouTube is never published. Narrows the "media never re-hosted" line | 17, 19 | owner's word. Against it: it re-hosts the streamer's footage, and disk is the operator's to pay |
+| D-083 | 2026-12-23 | Not built: playing moments in mpv from the preview server, and richer supercuts (burned-in captions, map inset, day titles) | 17, 18 | owner's word. For it: both serve only the operator's own machine, never a visitor |
+| D-084 | 2026-12-23 | The map page and its panels come before translation | 20, 21 | H-4, Q-1: the owner approved the plan that orders them so. Against it: translated text reaches the site later. For it: translation's design waits on spike S2 |
+| D-085 | 2026-12-23 | `ngrams.json` is no longer written; the next export deletes an old copy. Replaces D-022 | 15 | Owner, with the plan of 2026-12-23. Its phrase counters took 2 GB of the 2.86 GB a full export needed (D17) and no page read the file. Ruled out: bounding the counters, work for a file without a reader. A page that wants phrase suggestions brings its own design |
+| D-086 | 2026-12-23 | When only the caption download fails, `fetch` asks once more for the metadata alone, if the video has none yet; never on a bot check and never when the run halts. The row stays `error` | 12 | O-6: `yt-dlp` writes no info.json when the captions fail. Against it: one more request while YouTube is already refusing captions. Ruled out: metadata and captions as two calls for every video, which doubles the first load |
+| D-087 | 2026-12-23 | The export writes `data/trips.json` for the home and Words pages; a video is placed on its day's line by GPS fixes, else by places tied to a second, else by time alone, and the file says which | 21 | No trip has GPS fixes, so `track.json` alone would draw nothing. Against it: a long stop shifts the words around it, which the page says. Ruled out: loading the 1.6 to 2.6 MB route files on those pages; placing in the browser, a second copy of the rules |
+| D-088 | 2026-12-23 | Country outlines are Natural Earth 5.1.1 at 1:50 million, packaged in the repo (1.5 MB), made by `scripts/countries.py` from a pinned checksum | 21, 19 | Public domain, and the list section 19 already counts countries by. Ruled out: the 1:110 million file wayword ships, too coarse for a map of one trip; the 1:10 million one, 10 times the size for a backdrop |
+| D-089 | 2026-12-23 | `routes.geojson` is thinned: a drawn line stays within about 5 m of the source line. Everything that measures uses the full line. Settles what D-063 left open | 21 | Nine times smaller on the wire (67 KB instead of 589 for the longest), and 5 m is under a pixel at the corridors' deepest zoom. Ruled out: fewer decimals alone, which keeps every vertex; 10 m, smaller by a third but visible close up |
+| D-090 | 2026-12-23 | The map is a globe below zoom 8 and flat from there on, switched at once | 17 | Measured: the library's globe drawing sits 5, 10 and 20 px beside its own coordinates at zoom 9, 10 and 11 on the owner's GPU; flat is exact. Against it: a small jump at zoom 8. Ruled out: the library's own blend at zoom 10 to 12, inside the bad range |
+| D-091 | 2026-12-23 | Superseded by D-108. Other-language moments are found by the caption word "foreign" standing alone, and recognized in 12 s cuts around it with the language found by the program, never forced | 20 | Spike S2: some 38,000 such marks in 1255 tracks. A minute at a time got one language per piece and lost the rest; a forced language invents text. Against it: the 12 s cuts were chosen after the first result, so T-034 repeats them on fresh pieces. Ruled out: misheard words, which stand in English sentences the caption already has |
+| D-092 | 2026-12-23 | Supercut captions in a chosen language leave the translation milestone; narrows D-041 | 20 | The owner ruled richer supercuts out (D-083). A translated subtitle file stays, and an editor can load it beside a supercut's `.edl` |
+| D-093 | 2026-12-23 | Translated tracks are `data/translated/<id>.<lang>.srt`, recovered moments `data/heard/<id>.json`, with tables, search flag and export folder of their own | 20 | O-9. Derived text must never reach the original word index (principle 1) or the pick rule (D-065). Against it: a second, smaller index to keep. Ruled out: one index with a "translated" flag, where one forgotten filter turns a translation into something said |
+| D-094 | 2026-12-23 | English is translated to Korean only for collections named in `[translate]`; the list starts empty | 20 | 28 GPU days for the whole archive against 12 hours for a trip. Against it: a Korean viewer finds little at first. Ruled out: the newest streams first, which never ends |
+| D-095 | 2026-12-23 | Corrects the reason of D-090: the globe's drawing is off only where the browser draws on the processor (5.5, 11.5 and 22.5 px at zoom 9, 10 and 11); on a graphics card it is exact. The rule stays, flat from zoom 8 | 17 | Spike S4, `offset.py`. D-090 blamed the owner's card, which a test browser without a window never used. For keeping it: visitors without a card. Against it: a small jump for everybody else |
+| D-096 | 2026-12-23 | The satellite picture is NASA's Blue Marble of July 2004, zoom 0 to 6 from the 500 m edition, WebP, about 40 MB, served by the archive; the page names NASA as the source | 17 | Spike S4: NASA allows it with the source named; zoom 5 is soft from 6.5 on, and the street maps start at 7. Ruled out: zoom 7, another 90 MB under the street maps; sharper commercial pictures, whose terms or hosts break D-004 |
+| D-097 | 2026-12-23 | The globe is a view of the map page (Trips or Countries, Map or Satellite), not a page of its own; it turns only while the computer keeps 30 frames a second | 17, 19 | One library, one set of clicks and links. Against it: the page grows. Ruled out: a separate page with a second copy of the map code; turning always, which a computer without a card shows at 20 frames a second |
+| D-098 | 2026-12-23 | "Play here" opens one player per page, from `youtube-nocookie.com`, and says that YouTube sees the visit | 17 | Carries out D-081. Ruled out: a frame in every row, each a connection to Google; YouTube's script interface, third-party code on the page |
+| D-099 | 2026-12-23 | No chapter page and no admin page. Matching chapters show in the title filter with their times; commands write the TOML files | 8, 17 | 24,000 different chapter names make a list of everything. A page that writes files needs a writing server. Against it: choosing by eye is easier than by command; `places suggest` prints the titles for that |
+| D-100 | 2026-12-23 | Own clips exist only for confirmed moments, 720p, at most 60 s | 17, 19 | Carries out D-082. 100 moments of 20 s are 0.6 GB; a clip per search result would be terabytes |
+| D-101 | 2026-12-23 | The four drawn pages are built as drawn: countries on the satellite globe, stats, chapter hits with "Play here", moments | 17, 19 | Owner. Against it: five tabs instead of three |
+| D-102 | 2026-12-23 | Achievements start with countries (10, 25, 50, 100), continents and the 193 UN members, nothing smaller (O-11) | 19 | Owner. Titles seldom name a state or prefecture, so nearly every such visit would be confirmed by hand |
+| D-103 | 2026-12-23 | A standing panel of seven seats reads each new system before its code, after `PANEL.md` v0.2. The streamer's seat speaks first; its objection stops an item when it rests on a checked quote. What all seats agree on is built, a split stops for the owner | 22 | Owner. Against it: the session writes the streamer's reading and can be wrong about a real person, so only words really said carry that weight. Ruled out: all seats equal (a fan's wish would weigh as much as the wish to be forgotten); the real streamer rules (only the owner can ask them, and everything would wait) |
+| D-104 | 2026-12-23 | A video gone from the channel leaves the site at the next export: title, words, places, moments, clips. The archive keeps it, and `[site] keep_removed = true` brings it back. Supersedes "entries and contexts stay, links dead" (rev 2, section 15) | 11, 15, 19 | Owner. A streamer deletes a stream for a reason, and it can be somebody's safety. Against it: a stream taken down for a copyright claim goes too |
+| D-105 | 2026-12-23 | The streamer of the practice archive is named in no text that can become public; examples say "the streamer" and use made-up trips. When the owner says so, vodlore goes public as a fresh repo beside this one (`vodlore_public`), one filtered first commit, and this repo stays private | scope ladder | Owner; the shape is public_release_standard D-065, as auditer did it. The name is in two old commit messages and trip names are in 18 files. Against it: two repos to keep in step, and the public history does not show how the tool came to be |
+| D-106 | 2026-12-23 | A stretch of a stream and single words can be taken out: `cut` per video and `blocked_words` in `overrides.toml`, applied where captions become tokens, so search, pages, clips and supercuts agree. The caption file stays as it is | 8, 14, 22 | Round 1: 18 streams have somebody ask for no clips of a minute, and only whole streams could be hidden. Against it: a cut is found by hand, `takeout suggest` finds only what was said aloud |
+| D-107 | 2026-12-23 | Routes, day markers and places of a stream appear on the site 14 days after its date, `[site] place_delay_days`, 0 for at once | 15, 21, 22 | Round 1, safety: a fresh route says where somebody is. Against it: a viewer who follows a trip sees its map late. The title still names the city at once, as YouTube does |
+| D-108 | 2026-12-23 | Outbursts in another language are not recovered: no `vodlore hear`, no `data/heard/` | 20 | S2, second run: 3 of 9 fresh marked minutes held such speech, 6 were asked; the rule "fail means dropped" was written before the run and approved. Against it: where there is speech the cuts get it, so a moment somebody already knows could still be read by hand with `vid2text`. Ruled out: a third method chosen after seeing the second fail |
+| D-109 | 2026-12-24 | A trip's page counts its challenges, failed ones too ("4 of 6, one failed, one not finished"); `[features] count_failed = false` takes the number of failures off every page. A failed one that was written down stays in the list either way | 19 | owner's word, H-14. Settles the split of round 2. Against it: by default the numbers add up a streamer's failures |
+| D-110 | 2026-12-24 | The player opens small; a button in it makes it 720 pixels wide over the page, for this one moment, and nothing is remembered | 17 | Owner, H-13. Against it: whoever always wants it big presses the button every time. Ruled out: a page that makes room for it, because then every table moves |
+| D-111 | 2026-12-24 | Settings are chosen in a setup wizard, `vodlore setup`: a page in the browser of the operator's own computer, short, skippable, run again at any time. It writes `vodlore.toml` and `overrides.toml` and nothing else | 9, 23 | Owner. Narrows D-099: sorting videos and places stays with commands, and `vodlore serve` stays read-only; only this one command opens a page that writes. Against it: more work than questions in a terminal, and a page that writes files needs protection of its own. Ruled out: a terminal wizard, where a streamer sees neither a colour nor a choice |
+| D-112 | 2026-12-24 | What a trip's page can not count stands in one file, `data/diary/trips.toml`: `[[challenge]]` and `[[words]]` | 19 | Drawing A is accepted (H-14). Two files of a few lines each would be one more to look for. Against it: the draft of section 19 named `challenges.toml` |
+| D-113 | 2026-12-24 | The panel gets seats built from real streamers' public words, chosen by the operator. Names, quotes and links stay in the archive, a quote is checked against its video or page, and the operator reads the panel on one page. Against it: a guess with a real name on it is easily taken for that person's opinion, so every guess is marked at the guess | 22 | Owner, who chose the four people. Ruled out: seats invented by the session, which is what the panel had |
+| D-114 | 2026-12-24 | "Random moment" passes by chapters that name a stalker, a creep, harassment, an assault, a threat or a break-in; `[site] never_random` replaces the words. They stay on the site and in the search, because hiding an hour is the streamer's choice. Against it: a list of English words misses cases and hits harmless ones | 17, 22 | Round 4 of the panel. Ruled out: taking such chapters off the site, because a recording can be wanted later |
+| D-115 | 2026-12-24 | `vodlore serve` answers this computer only; `--lan` opens it to the network. It is a preview, and the site in it can hold places and routes that are not public yet. Against it: a look from the phone needs the word | 17 | Session, approved with the plan. Ruled out: a login, because this is a preview and not a host |
+| D-116 | 2026-12-24 | `tomlkit` writes the operator's settings; MIT, no dependencies of its own, packaged in Arch | 23 | Spike S5. Python only reads TOML, and a writer of our own would have to know every way to write a value. Against it: a second build-side dependency (D-018), and one that says nothing when it changes more than asked, so the app compares before it writes |
+| D-117 | 2026-12-24 | The Words page finds a sentence from the moments of its rarest word, which the site holds already; each moment carries at least 3 words and 0.75 s on each side, and says which one it is when its word stands there twice | 15, 16 | Spike S6. Opening streams found 1 of 2 and stopped at 200. Against it: the word files grow by 4.7 %, a sentence of five words or more may open the streams where four of them fit, and one of only very common words is still looked for stream by stream, newest first, some at a time |
+| D-118 | 2026-12-24 | The export writes each page's name, one sentence and an icon in the accent colour into its HTML head; the picture of a shared link is the operator's own, by its public address in `[site] preview` | 17 | Plan of 2026-12-24, row 5: a chat program runs no JavaScript and showed only "Archive". Against it: the pages are no plain copies of the shell any more, and the sentences are English |
+| D-119 | 2026-12-24 | The site shows YouTube's own small picture (320 x 180) of each video. `vodlore pictures` and `update` download it once, without cookies, and stop when YouTube refuses; `picture = false` in overrides.toml takes one off, and it leaves with its video | 9, 15 | Operator, 2026-12-24: yes to small pictures. Against it: a picture can show a face or a door and no program checks that; one more thing asked of YouTube, once per video |
+| D-120 | 2026-12-24 | A title date may stand in brackets, name its month in English and be followed by a part number; `1/8/2024` is not read; "since" is only said when nine videos in ten have a day | 14 | Three test archives, journal 0072. Against it: a wider pattern can take a date that is not the stream's; only the start and end count, and never one after the upload |
+| D-121 | 2026-12-24 | A press on a day of a trip shows its chapters on the trip's page. The page opens on the first day, never on the last; a day's address is its date; chapters that never come up by chance (D-114) are not shown there | 17 | Round 6 and the owner's yes to the drawing (option 1). Against it: chapter names are uneven, and a day without them says only its title; the list of streams is one press further away |
+| D-122 | 2026-12-24 | "Said most" on the Words page: of the words outside the stopword list, those that at least 5 % and under half of the streams say; under 20 streams there are no limits. The example sentence is the one said in most of the newest 40 streams. `[site] not_said_most` keeps words out of both | 15, 17 | The 120 most common words were "I'm, thank, know, don't" in every archive. Tried on four archives in two languages. Against it: a subject that comes up in most streams counts as a small word, and a companion's first name can be among the 24 until the operator takes it out |
+| D-123 | 2026-12-25 | Nights, stays, private places and the minutes about a hotel are protected by default: hidden zones on the map, a stay counts as one and waits as a whole, risky minutes of a new stream wait together with random ones. Each can be switched off, and wizard, export and `status` advise strongly against it. Extends D-107 | 15, 21 | owner's word, 2026-12-25; not enforced. Ruled out: a fixed cut of 1 km with true kilometres (H-18, option 1), which the CCS 2022 attack undoes; holding a new stream back as a whole, because fans come for the newest one. Against it: lines have gaps, days at one place appear late, and YouTube's own transcript stays open to everybody |
+| D-124 | 2026-12-25 | Three roles: fan, admin, helper. A helper's change travels as a file and applies only after the admin's click; no accounts, no server. Replaces "teams are non-goals" and "no community editing" | 2, 19, 24 | Owner, 2026-12-25. Ruled out: an inbox with invitation links now, because it is the first thing on the internet that can be attacked. Against it: the file is sent by hand and nothing appears until somebody looked |
+| D-125 | 2026-12-25 | The tool stays under the AGPL, version 3 or later. A website made with it carries no conditions and needs no notice of the tool (an additional permission under section 7); the map page's libraries keep their own notices, which every export now carries | 2, 15 | Owner, 2026-12-25. Without it every streamer's site would have to offer the source and so name the tool, against D-003. Modelled on the Software Freedom Conservancy's draft for web template output. Against it: somebody can take the look of a site and give nothing back. Built 2026-12-25: `LICENSE-EXCEPTION`, `site/vendor/LICENSES.txt` |
+| D-126 | 2026-12-25 | Streams without captions get words by speech recognition on the operator's computer, after trial S7: sound only, without cookies, one stream at a time, deleted after use. Narrows D-008 and D-044 | 25 | owner's word, 2026-12-25, with their own `vid2text`. 29 % of the hours can not be searched. Against it: weeks of a graphics card, hundreds of GB of downloads, and words a machine heard wrong stand beside YouTube's |
+| D-127 | 2026-12-25 | Data of the streaming platforms is optional, off by default and never live. Twitch clips may become proposals for moments when their minute is also in the published video. Kick: nothing to take, its official interface has no past videos, clips or captions | 19 | owner's word, 2026-12-25. A clip is made live and can show what was cut out later. Against it: the cut also shifts the time, so a clip has to be matched first (T-080), and a key from the streamer is needed |
+| D-128 | 2026-12-25 | The browser tests carry axe-core 4.14.1 (`tests/vendor/axe.min.js`, MPL-2.0, 640 KB, unchanged, its sha512 checked against the registry's). It is never on a site or in the package | 17 | An accessibility rule somebody has to remember is broken by the next page. Ruled out: a wrapper package from PyPI (one more maintainer for the same file), a download at test time (tests without a network). Against it: a checker finds about half of what a blind person would, so no finding is not the same as good |
+| D-129 | 2026-12-25 | The five drawings are built as drawn: the admin's desk, subtitles beside the video, the map drawn by hand, the helper's suggestion, the fan's list. What a hand changes lies in files of its own (`data/fixes/`, `by-hand.geojson`, `by-hand.toml`, `data/private.toml`), each change can be taken back byte for byte, and nothing is on the site before a press | 24 | owner's word, 2026-12-25, all five. Ruled out: editing caption and route files in place (D-001; the next fetch or import would eat the work), corrections in the database (lost with it, and no text editor can mend them), exporting after each change (half a minute of waiting for each word) |
+| D-130 | 2026-12-25 | The desk steers YouTube's player with the messages of YouTube's own script, without loading that script; a player that does not answer is started again at the line | 24 | A page that writes files runs no code from outside. Against it: the messages are not documented, so they may stop working; then the lines still play, without pause and speed. Ruled out: loading `iframe_api` (code from outside beside the key of the door), the sound of the stream on the disk (D-008) |
+| D-131 | 2026-12-25 | A helper's file is refused whole when one field is not as the site writes it. A change that would show what is hidden can only be refused, and the desk tells the admin not to say why. A place the site shows already may be renamed where it stands | 24 | The file comes from a stranger, and a tool that repairs strangers' files has to guess. Ruled out: refusing every place within a zone (30 % of all places lie within 1 km of a night, D-123), leaving the refusal without a reason (the admin would try again by hand) |
+| D-132 | 2026-12-25 | A fan's list travels in its link as YouTube ids, seconds and lengths; the names come from the site. The list lives in the browser, on by default | 24 | No server, no account. Ruled out: names in the link (anybody could make the streamer's own site say anything), numbers of this archive instead of YouTube ids (shorter, but a saved list would mean nothing elsewhere) |
+| D-133 | 2026-12-25 | `vodlore listen`: heard words lie in `data/heard/`, apart from the captions, and where the file lies is the only mark of a heard stream. Captions of YouTube's win whenever they come; the site says "heard by a program". No cookies, whatever the settings say | 25 | owner's word, 2026-12-25; the rest waits for their yes to the numbers. Ruled out: `data/subs/`, where an `.srt` counts as written by hand and would beat YouTube's own (D-065); a column in the database for it, which could disagree with the file. Against it: a heard word that is wrong stands beside captions, only a small note tells them apart |
+| D-134 | 2026-12-25 | The streamer's team gets the finished site behind a password, never the archive's folder | 2, 15 | owner's word, 2026-12-25. The videos are public, the folder is not: it holds cookies and the exact nights that the site hides (D-123). Against it: they can look and not change anything |
+| D-135 | 2026-12-25 | The site speaks English and Korean first, one file of texts per language, the browser's language with a switch. The operator's own pages stay English | 17 | owner's word, 2026-12-25. Against it: nobody here reads Korean, so the team has to correct it once |
+| D-136 | 2026-12-25 | The public copy is a fresh repo with the code, the tests, the manuals and a cleaned design record; the journal and this history stay private. A script copies it by a fixed list and refuses a list of private words that lies outside both repos | 2 | Owner, 2026-12-25; D-105. Ruled out: the journal cleaned by hand (82 entries, each about one real archive). Against it: a stranger who carries it on sees the reasons only in the decisions |
+| D-137 | 2026-12-25 | The desk sorts streams: it writes `data/collections/`, `data/overrides.toml` and `data/diary/moments.toml` as a person would. Chapters corrected by hand are a whole list in `data/chapters/<id>.toml` that stands in the place of YouTube's. A stream put into a trip gets its day the way the trip counts so far, and no other day gets another number | 24 | Row T-073. Ruled out: a layer of single chapter corrections, because a renamed and moved chapter has nothing left to be known by; a button that numbers a trip anew, because its route is told by day. Against it: when YouTube's chapters change later, the list by hand still wins |
+| D-138 | 2026-12-25 | Moments are proposed from the streams in which it gets loud most often: the chapter with the most unusual name, at its loudest minute, one of each stream, ten at a time, after a press. The answer to a helper names what was taken; what was not is a number | 24 | Rows T-079, T-089. Read by the session, 17 of the first 30 proposals of the practice archive are worth keeping. The first rule, unusual names alone, proposed museums. Against it: the loud words are English and Korean ones, and YouTube's marks; naming what was refused would help the helper, and it would tell where a night is hidden |
+| D-139 | 2026-12-25 | A saved list becomes one video in its order (`super --list`), without what the site hides. A feed of new streams holds title, date and link only, and only with `[site] address`; the first page names streams of the same day in other years | 24 | Rows T-077, T-078. The list is a stranger's file and read like a helper's. Ruled out: words or moments in the feed, a reader keeps what the site later takes away. Against it: the operator can not put a hidden minute into a video by a list, only by a word search |
+| D-140 | 2026-12-25 | English stays in the scripts and pages and is the key; another language is one file of `{English: its words}`. A test reads every text out of the code and fails on a missing, a left-over or an untranslated one; a browser test shows every page in a made-up language and fails on a text that nobody can translate | 17 | Narrows D-135. Ruled out: short names as keys with a file for English too: every text would then be read in two places, and the pages would show nothing without their file. Against it: whoever changes an English sentence has to change its key in the other file; the test names it |
+| D-141 | 2026-12-25 | A viewer's clip is placed by its words, not by its clock: 30 % of its runs of three words and at least five of them agree on one shift, on the first of three days that does. `vodlore twitch` runs only when it is called; its places are proposals, and the viewers' name for a clip is never offered as the moment's | 24 | S8; narrows D-127: no key is needed, the list is public. Ruled out: comparing the sound itself, which needs the sound of every stream. Against it: a clip without talk is never found, and Twitch may close the list any day |
+| D-142 | 2026-12-26 | The sound of a heard stream stays on the operator's computer until its words are checked on the desk, at most 5 GB of all together, never on the site. Changes "deleted after use" of D-126 | 25 | owner's word, 2026-12-26: both, a press on "Checked" and the newest 5 GB when it is forgotten. Against it: a stream that is not checked in time has to be loaded again, and minutes cut from the site are still in the sound on that computer. Ruled out: keeping the video, 30 times as large; only on request, each check would begin with a wait |
+| D-143 | 2026-12-26 | A counter counts every mention, or only what a person confirms; a new one is off the site until it is switched on. Counters lie in `data/diary/counters.toml` with every answer, and the desk makes them; challenges get a form there too, and helpers can send both | 19, 24 | Owner, 2026-12-26: anything a team wants to count. Two kinds, because in the practice archive a word falls 65 times as often as somebody says that it happened. Ruled out: counting from sentences like "I petted", which finds jokes and old stories; a time of day, which no upload has. Against it: a confirmed counter is work, a press for each place |
+| D-144 | 2026-12-28 | One page tells one year (`year.html?y=`), and "Show it" turns it into a full-screen show for a stream, one thing at a time. It counts with what counts for trips and for Stats, shows only moments and words that a person chose, and never compares a year with the one before. No tab: Stats and the year on the first page lead to it | 17, 19, 24 | Owner, 2026-12-28. Ruled out: a collection that holds all streams of a year, which makes 272 bars and no months; a video first, which needs the chosen moments anyway and can not be corrected. Against it: the show is a second way to draw the same numbers, and it has to be tested as one |
+| D-145 | 2026-12-28 | Before vodlore is public, the public copy stands where only chosen people can read it. `LICENSE-EXCEPTION` stands as it is. From the first push on the copy gets commits on top (D-156: it is renewed once, before that day); their messages are read by strangers | 2 | Owner, 2026-12-28. Ruled out: this repo with its history, which names the streamer and cannot be taken back once cloned. Against it: they see no history, and links to the public pages are dead until then |
+
+## Benchmarks by id (LIVING, append only)
+
+One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in
+this repo and `vodlore:B-n` elsewhere. The machine is the owner's workstation of
+section 3 unless a row says otherwise.
+
+| id | date | builds compared | machines | result | journal |
+|---|---|---|---|---|---|
+| B-1 | 2026-10-01 | `export` at f6bfd91 (T-016) on a scratch copy of the practice DB, 726 videos, 123,000 words | NVMe ext4 vs memory-backed `/tmp` | 511.2 s, 2.69 GB peak on the disk; 108.8 s in `/tmp`: four fifths of the export was fsync | 0009 |
+| B-2 | 2026-10-01 | SQLite commit batching micro-bench: 400 rows as 400 commits vs one commit | NVMe ext4 | 1.48 s vs 0.004 s (3.69 ms per fsync) | 0009 |
+| B-3 | 2026-10-01 | `export` at 69bda7c (T-017, D-047) vs B-1, same database | NVMe ext4 | 58.0 s, 0.64 GB peak, 128,083 files, 1.4 GB; second export 1.1 s; dry-run 1.0 s; files byte-identical to B-1 except 1382 stopword files that no longer exist | 0009 |
+| B-4 | 2026-10-02 | Spike S1 source B: `gemma4-vk` through ollama, `think` off, 30 lines per request, densest 30 minutes of four videos | Radeon RX 9070, 16 GB VRAM | Korean to English 58.7 to 73.3 chars/s at 65 to 66 output tokens/s, 0 to 0.4% lines lost; English to Korean 126.7 chars/s, 3.4% lost | `spikes/s1_translation_source/RUN.md` |
+| B-5 | 2026-12-23 | Spike S3: `index` and `export --full` at e47a398 from an emptied copy, 1968 videos; `export --full` with and without the phrase counters | NVMe ext4, load average 6 to 18 | index 642 s, 0.16 GB; export 317 s, 2.86 GB; without the counters 259 s, 0.81 GB | 0028 |
+| B-6 | 2026-12-23 | `export --full` and a clean `export` after D-085 on a copy of the practice DB, 1968 videos, index kept, export state emptied | NVMe ext4, 8 GB cap | full 221 s, 0.74 GB, 217,240 files; clean 3.5 s, 0.22 GB | 0032 |
+
+## Parity verdicts (from RESEARCH_*.md)
+
+From `RESEARCH_travel_trackers.md` (2026-11-10): visit rule D-050, place lists D-051,
+places from titles D-052; continent achievements D-102; admin-1, cities and parks wait.
+
+## Conventions
+
+ASCII per D-036; no invented abbreviations; commits carry a `Reasoning:` body with the
+labels `What was wrong:`, `Evidence:`, `Ruled out:` and a `Tier:` line; a journal entry
+ships with tier 2 and tier 3 code (D-037); tests ship with logic; docs-sync in the same
+commit and `make docs-check` before a commit that touches docs (the pre-commit hook runs
+it); decisions are cited by `D-nnn`, benchmarks by `B-n`; the Makefile default target is
+`help`. The owner's documentation standard is stamped in `CLAUDE.md`
+(D-035). This file never names the tooling that wrote the code.
+

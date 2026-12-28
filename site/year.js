@@ -1,0 +1,363 @@
+// The page of one year (D-144): its numbers (data/years.json), its days as squares, the world with
+// its countries in the order of the visits, then month by month. ?y= is the permalink; without it
+// the newest year opens. &show=1 opens the show at once, for a streaming program's browser.
+"use strict";
+
+const MOMENTS_HERE = 4;      // of one month before "Show more"
+const PICTURES_HERE = 5;     // of one month, one for each week: a year of them stays under 60
+const PLAY_MS = 700;         // one country of "Play the year"
+const RUN = 3;               // fewer days in a row are not worth a word
+const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it never shows less than this width
+
+(async function () {
+  const json = (n) => loadData(`${n}.json`);
+  const [meta, videos, collections, timeline] = await Promise.all(["meta", "videos", "collections", "timeline"].map(json));
+  mountPage(meta, "Year", collections);
+  const byId = (id) => document.getElementById(id);
+  const years = meta.years ? await json("years") : {}, all = Object.keys(years).sort().reverse();
+  if (!all.length) {
+    byId("year-note").textContent = say("No stream here has a day yet.");
+    return;
+  }
+  const [{ trips }, moments, counters] = await Promise.all([loadTrips(collections, videos),
+    meta.moments ? json("moments") : [], meta.counters ? json("counters") : []]);
+  const countryName = countryNamer();
+  const two = (n) => String(n).padStart(2, "0"), longDay = (d) => dayWords(d, { day: "numeric", month: "long" });
+  const shortSpan = (a, b) => (language === "en" && a.slice(0, 7) === b.slice(0, 7) ? `${Number(a.slice(8))}-${shortDay(b)}` : `${shortDay(a)} - ${shortDay(b)}`);
+  const monthName = (m, how = "long") => dayWords(`2024-${two(m)}-01`, { month: how });
+  const byDate = {};                                 // "2024-03" -> its streams, the oldest first
+  for (const [id, v] of Object.entries(videos)) if (v.date) (byDate[v.date.slice(0, 7)] = byDate[v.date.slice(0, 7)] || []).push(id);
+  for (const ids of Object.values(byDate)) ids.sort((a, b) => videos[a].date.localeCompare(videos[b].date) || a - b);
+
+  const asked = new URLSearchParams(location.search), pick = byId("f-year");
+  for (const y of all) pick.append(new Option(yearName(y), y));
+  byId("f-year-box").hidden = all.length < 2;
+  pick.value = all.includes(asked.get("y")) ? asked.get("y") : all[0];
+  pick.addEventListener("change", () => {
+    history.replaceState(null, "", `?y=${pick.value}`);
+    draw();
+  });
+  let stop = () => {}, now = null;                   // ends what runs or waits for the year on the page; that year
+  let drawnLand = null;                              // the outlines, once asked for
+  draw();
+  byId("show-it").hidden = false;
+  byId("show-it").addEventListener("click", (e) => openShow(now, e.currentTarget, true));
+  if (asked.get("show")) openShow(now, byId("show-it"), false);
+
+  function draw() {
+    stop();
+    now = gather(pick.value);
+    document.title = `${now.name} \u2014 ${now.site}`;
+    byId("year-title").textContent = now.name;
+    byId("year-when").textContent = now.when;
+    byId("tiles").replaceChildren(...tiles(now));
+    const days = statBox(say("Every day of the year"), say("press a day for its streams")), left = elem("div");
+    days.plot.append(now.days());
+    left.append(days.box);
+    if (now.months.length > 1) {
+      const { box, plot } = statBox(say("Hours live per month"), "");
+      bars(plot, Array.from({ length: 12 }, (_, i) => now.months.find((m) => m.n === i + 1) || { n: i + 1, hours: 0 })
+        .map((m) => [monthName(m.n), m.hours, m.hours ? m.link : null, m.hours ? plural(m.days, "day") : "", monthName(m.n, "short").slice(0, 3)]),
+      word("{n} h"), { none: "" });
+      left.append(box);
+    }
+    byId("year-top").replaceChildren(left, ...(now.countries.length ? [where(now)] : []));
+    byId("year-months").replaceChildren(...now.months.map(month));
+    byId("year-rest").replaceChildren(...rest(now));
+    byId("year-note").textContent = say("Counted when this site was last built.") + (now.o.silent
+      ? ` ${say("A video without captions counts for hours and not for words ({n} of {all}).", { n: now.o.silent, all: now.o.videos })}` : "");
+  }
+
+  // --- everything that the page and the show tell of a year ---------------------------------
+
+  function gather(year) {
+    const o = years[year], list = o.countries || [], runs = new Date().getFullYear() === Number(year);
+    const names = new Map(list.map(([code, name]) => [code, countryName(code, name)]));
+    const months = o.months.map(([hours, days], i) => {
+      const n = i + 1, key = `${year}-${two(n)}`;
+      return { n, key, name: monthName(n), hours, days, link: `index.html?y=${key}`, ids: byDate[key] || [],
+        countries: list.filter((c) => c[4].includes(n)).map(([code]) => names.get(code)),
+        moments: moments.filter((m) => (videos[m.v]?.date || "").startsWith(key))
+          .sort((a, b) => videos[a.v].date.localeCompare(videos[b.v].date) || a.v - b.v || a.t - b.t) };
+    }).filter((m) => m.days);
+    return { o, year, months, name: yearName(year), site: meta.site.title || say("Archive"),
+      when: runs ? say("so far, until {day}", { day: longDay(o.last) }) : dateSpan(o.first, o.last), runs,
+      inARow: o.runs[0] >= RUN ? say("{n} of them in a row, {when}", { n: o.runs[0],
+        when: new Intl.ListFormat(LANGUAGES[language].locale, { type: "conjunction" }).format(o.runs[1].map(([a, b]) => shortSpan(a, b))) }) : "",
+      nonstop: o.hours >= 48 ? say("{n} days without a pause", { n: Math.round(o.hours / 24) }) : "",
+      countries: list.map(([code, , number, first]) => ({ code, name: names.get(code), fresh: number > 0, first })),
+      days: () => dayGrid(year, o), world: (of) => worldMap(of), videos, features,
+      trips: trips.filter((t) => Object.keys(t.videos).some((id) => (videos[id]?.date || "").startsWith(year)))
+        .sort((a, b) => a.facts.last.localeCompare(b.facts.last)),
+      challenges: o.challenges || [], said: o.said || [], wordLink: (w) => `words.html?${new URLSearchParams({ q: w, y: year })}`,
+      counters: counters.map((c) => ({ c, n: (c.years.find(([y]) => y === year) || [])[1] })).filter((x) => x.n),
+      longest: o.longest.filter(([id]) => videos[id]), pictures: (month, most, by) => pictures(month, most, by) };
+  }
+
+  // The longest stream with a picture of each week (or day) of a month, at most `most` of them.
+  function pictures(m, most, by = weekOf) {
+    const best = new Map();
+    for (const id of m.ids) {
+      const v = videos[id], at = by(v.date);
+      if (v.pic && !(best.has(at) && videos[best.get(at)].dur >= v.dur)) best.set(at, id);
+    }
+    const kept = new Set([...best.values()].sort((a, b) => videos[b].dur - videos[a].dur).slice(0, most));
+    return m.ids.filter((id) => kept.has(id));
+  }
+
+  function tiles({ o, countries, inARow, nonstop }) {
+    const out = [statTile(say("Days live"), fmtN(o.days), inARow), statTile(say("Live"), say("{n} h", { n: Math.round(o.hours) }), nonstop)];
+    if (countries.length) {
+      const fresh = countries.filter((c) => c.fresh).length;
+      out.push(statTile(say("Countries"), fmtN(countries.length), fresh ? say(fresh === countries.length ? "all of them for the first time" : "{n} of them for the first time", { n: fresh }) : ""));
+    }
+    out.push(statTile(say("Streams"), fmtN(o.streams), o.videos > o.streams ? say("in {n} videos", { n: o.videos }) : ""));
+    if (o.words) out.push(statTile(say("Words said"), bigN(o.words), say("{n} different ones", { n: o.different })));
+    return out;
+  }
+
+  // --- its days ------------------------------------------------------------------------------
+
+  // Twelve rows of days, darker with more hours. A day off is a pale square and says nothing; a
+  // day that has not come yet is none. The keyboard goes by months: their names are links.
+  function dayGrid(year, o) {
+    const grid = elem("div", "day-grid"), live = Object.entries(timeline).filter(([d]) => d.startsWith(`${year}-`));
+    const shade = weekShader(live.map(([, d]) => d.hours));
+    for (let m = 1; m <= 12; m++) {
+      const row = elem("div"), long = new Date(Date.UTC(Number(year), m, 0)).getUTCDate(), name = monthName(m, "short").slice(0, 3);
+      row.append(o.months[m - 1][1] ? pageLink(`index.html?y=${year}-${two(m)}`, name) : elem("span", "", name));
+      for (let d = 1; d <= long; d++) {
+        const date = `${year}-${two(m)}-${two(d)}`, on = timeline[date];
+        const box = on ? pageLink(`index.html?y=${date}`, "") : elem(date > o.last ? "span" : "i");
+        if (on) {
+          box.dataset.level = shade(on.hours);
+          box.title = `${longDay(date)}: ${say("{n} h live", { n: on.hours.toFixed(1) })}`;
+          box.setAttribute("aria-label", box.title);
+          box.tabIndex = -1;
+        }
+        row.append(box);
+      }
+      grid.append(row);
+    }
+    return grid;
+  }
+
+  // --- the world -----------------------------------------------------------------------------
+
+  function where({ countries, o }) {
+    const { box, plot } = statBox(say("Where it went"), pageLink(`map.html?${new URLSearchParams({ v: "countries", y: pick.value })}`, say("on the globe")));
+    const key = elem("div", "world-key"), part = (name, text) => {
+      const s = elem("span", "", text);
+      s.prepend(elem("b", name));
+      return s;
+    };
+    const play = elem("button", "", say("Play the year")), told = elem("span", "world-now");
+    play.type = "button";
+    play.disabled = true;
+    told.setAttribute("role", "status");
+    if (countries.some((c) => c.fresh)) key.append(part("key-new", say("for the first time")));
+    if (countries.some((c) => !c.fresh)) key.append(part("key-been", say("been there before")));
+    key.append(told, play);
+    plot.className = "world-box";
+    const pills = elem("div", "pills");
+    for (const c of countries) {
+      const a = pageLink(`index.html?${new URLSearchParams({ y: pick.value, p: c.code })}`, c.name);
+      a.className = "pill";
+      if (c.fresh) a.prepend(elem("b", "key-new"));
+      a.title = longDay(c.first);
+      pills.append(a);
+    }
+    box.append(key, pills);
+    if (o.later) box.append(elem("p", "side-meta", plural(o.later, "newer video tells its place in some days.", "newer videos tell their places in some days.")));
+    // The outlines are the largest file of the page: only for whoever comes this far.
+    let map = null, timer = 0;
+    const seen = new IntersectionObserver(async (entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      seen.disconnect();
+      map = await worldMap(countries);
+      plot.replaceChildren(map.svg);
+      play.disabled = false;
+    }, { rootMargin: "200px" });
+    seen.observe(plot);
+    const end = () => {
+      clearInterval(timer);
+      timer = 0;
+      map.light(countries.length);
+      told.textContent = "";
+      play.textContent = say("Play the year");
+    };
+    play.addEventListener("click", () => {
+      if (timer) return end();
+      let n = 0;
+      const next = () => {
+        if (n === countries.length) return end();
+        map.light(++n);
+        told.textContent = `${countries[n - 1].name}, ${shortDay(countries[n - 1].first)}`;
+      };
+      timer = setInterval(next, PLAY_MS);
+      play.textContent = say("Stop");
+      next();
+    });
+    stop = () => { seen.disconnect(); clearInterval(timer); };
+    return box;
+  }
+
+  // The world cut to where `countries` lie: {svg, light(n)}, `n` of them lit in their order. A
+  // country too small to see gets a ring.
+  async function worldMap(countries) {
+    const land = await outlines(), svg = svgElem("svg", { class: "world", role: "img",
+      "aria-label": say("the countries on a map: {names}", { names: countries.map((c) => c.name).join(", ") }) });
+    const boxes = countries.map((c) => land.get(c.code)?.box).filter(Boolean);
+    let [x0, y0, x1, y1] = boxes.length ? unionBox(boxes) : [0, 0, WORLD.w, WORLD.h];
+    const width = Math.min(WORLD.w, Math.max(WORLD.near, (x1 - x0) * 1.15, (y1 - y0) * 1.15 * WORLD.w / WORLD.h)), height = width * WORLD.h / WORLD.w;
+    const inside = (at, size, whole) => Math.max(0, Math.min(whole - size, at));
+    [x0, y0] = [inside((x0 + x1 - width) / 2, width, WORLD.w), inside((y0 + y1 - height) / 2, height, WORLD.h)];
+    svg.setAttribute("viewBox", [x0, y0, width, height].map((n) => n.toFixed(1)).join(" "));
+    const order = new Map(countries.map((c, i) => [c.code, i])), drawn = countries.map(() => []);
+    const above = [];                                // rings lie over the neighbours
+    for (const [code, { d, box }] of land) {
+      const i = order.get(code), path = svgElem("path", { d });
+      svg.append(path);
+      if (i === undefined) continue;
+      path.append(svgElem("title"));
+      path.lastChild.textContent = countries[i].name;
+      drawn[i].push(path);
+      if (Math.max(box[2] - box[0], box[3] - box[1]) < width / 110) {
+        above.push(svgElem("circle", { cx: (box[0] + box[2]) / 2, cy: (box[1] + box[3]) / 2, r: width / 170 }));
+        drawn[i].push(above[above.length - 1]);
+      }
+    }
+    svg.append(...above);
+    const light = (n) => drawn.forEach((parts, i) => {
+      for (const p of parts) p.setAttribute("class", i >= n ? "dim" : countries[i].fresh ? "new" : "been");
+    });
+    light(countries.length);
+    return { svg, light };
+  }
+
+  // {code: {d, box of its largest part}}, drawn once. Points closer than a pixel are left out.
+  // A country may have several shapes in the file: far islands have one of their own.
+  function outlines() {
+    drawnLand = drawnLand || loadData("countries.geojson").then((geo) => {
+      const scale = WORLD.w / 2 / equalEarth([180, 0])[0], top = equalEarth([0, 84])[1], out = new Map();
+      for (const f of geo.features) {
+        let { d, box, size } = out.get(f.properties.c) || { d: "", box: null, size: -1 };
+        for (const ring of f.geometry.coordinates.flat()) {
+          let [px, py] = [Infinity, Infinity], line = "";
+          const own = [Infinity, Infinity, -Infinity, -Infinity];
+          for (const point of ring) {
+            const [ex, ey] = equalEarth(point), x = WORLD.w / 2 + ex * scale, y = (top - ey) * scale;
+            [own[0], own[1], own[2], own[3]] = [Math.min(own[0], x), Math.min(own[1], y), Math.max(own[2], x), Math.max(own[3], y)];
+            if (Math.abs(x - px) + Math.abs(y - py) < 0.4) continue;
+            line += `${line ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+            [px, py] = [x, y];
+          }
+          d += `${line}Z`;
+          const area = (own[2] - own[0]) * (own[3] - own[1]);
+          if (area > size) [box, size] = [own, area];
+        }
+        out.set(f.properties.c, { d, box, size });
+      }
+      return out;
+    }).catch((e) => {
+      drawnLand = null;
+      throw e;
+    });
+    return drawnLand;
+  }
+
+  // --- month by month ------------------------------------------------------------------------
+
+  function month(m) {
+    const box = elem("section", "panel month"), head = elem("div", "side-head");
+    box.setAttribute("aria-label", m.name);
+    head.append(elem("h3", "", m.name), elem("span", "side-meta", hoursOnDays(m)), pageLink(m.link, say("Its streams")));
+    box.append(head);
+    if (m.countries.length) box.append(elem("div", "side-meta", m.countries.join(", ")));
+    const ids = pictures(m, PICTURES_HERE);
+    if (ids.length) {
+      const strip = elem("div", "month-pics");
+      strip.append(...ids.map((id) => {
+        const a = streamPicture(id, videos[id], { length: false });
+        a.title = `${longDay(videos[id].date)}: ${streamName(videos[id]).name}`;
+        return a;
+      }));
+      box.append(strip);
+    }
+    if (!m.moments.length) return box;
+    const list = elem("ul", "day-chapters"), more = elem("div", "more");
+    let shown = 0;
+    const grow = (n) => {
+      for (const { v: id, t, title } of m.moments.slice(shown, shown + n)) {
+        const li = elem("li"), v = videos[id];
+        const link = videoLink(v, t, "at", shortDay(v.date));
+        link.title = say("Open at {time}", { time: fmtTs(t) });
+        li.append(link, elem("span", "chapter", title), playButton(v, t, title));
+        list.append(li);
+      }
+      shown += n;
+      showMore(more, m.moments.length - shown, m.moments.length, () => grow(m.moments.length));
+    };
+    grow(MOMENTS_HERE);
+    box.append(list, more);
+    return box;
+  }
+
+  // --- the rest ------------------------------------------------------------------------------
+
+  // `rows`: [[link element, when, number], ...]
+  function table(title, rows) {
+    const { box, plot } = statBox(title, ""), list = elem("ol", "records");
+    for (const [a, when, value] of rows) {
+      const li = elem("li");
+      li.append(a, elem("span", "side-meta", when), elem("span", "record-number", value));
+      list.append(li);
+    }
+    plot.append(list);
+    return box;
+  }
+
+  function rest({ o, longest, trips: went, challenges, said, wordLink, counters: counts, year }) {
+    const out = [];
+    if (longest.length) {
+      const rows = longest.map(([id, seconds, parts]) => [videoLink(videos[id], 0, "", streamName(videos[id]).name),
+        [longDay(videos[id].date), parts > 1 ? plural(parts, "part") : ""].filter(Boolean).join(", "), fmtTs(seconds)]);
+      out.push(table(say("Longest streams"), rows));
+    }
+    if (o.week && o.days > 7 && out.length) {
+      const day = longDay(weekStart(...o.week[0].split("-").map(Number)));
+      out[0].append(pageLink(`index.html?w=${o.week[0]}`, say("The busiest week: {n} h, from {day}", { n: Math.round(o.week[1]), day })));
+    }
+    if (went.length) {
+      out.push(table(say("Trips"), went.map((t) => {
+        const facts = t.facts.meta.split(" - ");
+        return [pageLink(`trip.html?c=${encodeURIComponent(t.slug)}`, t.title), facts.slice(0, -1).join(", "), facts[facts.length - 1]];
+      })));
+    }
+    if (challenges.length) {
+      const { box, plot } = statBox(say("Challenges"), ""), list = elem("ol", "challenges");
+      list.append(...challenges.map((c) => challengeRow(c, videos[c.v], [collections[c.c]?.title, videos[c.v]?.date && longDay(videos[c.v].date)].filter(Boolean).join(", ") + (c.note ? "." : ""))));
+      plot.append(list);
+      out.push(box);
+    }
+    if (said.length) {
+      const { box, plot } = statBox(say("The words of this year"), say("and how often each was said"));
+      plot.className = "pills";
+      plot.append(...said.map(([one, n]) => {
+        const a = pageLink(wordLink(one), `${one} `);
+        a.className = "pill";
+        a.append(elem("span", "", fmtN(n)));
+        return a;
+      }));
+      out.push(box);
+    }
+    for (const { c, n } of counts) {
+      const at = (c.at || []).filter(([v]) => (videos[v]?.date || "").startsWith(year)).map(([v, s]) => [videos[v], s, `${shortDay(videos[v].date)}, ${fmtTs(s)}`]);
+      out.push(countBox(c, n, [], { at, link: c.every && pageLink(wordLink(c.q), say("said {n} times", { n })) }));
+    }
+    return out;
+  }
+})();
+
+// "227 h on 24 days"
+const hoursOnDays = (m) => say("{hours} h on {days}", { hours: Math.round(m.hours), days: plural(m.days, "day") });

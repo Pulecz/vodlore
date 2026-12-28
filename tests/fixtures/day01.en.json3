@@ -1,0 +1,11 @@
+{
+  "events": [
+    {"tStartMs": 2000, "dDurationMs": 1800, "segs": [{"utf8": "good"}, {"utf8": " morning", "tOffsetMs": 500}]},
+    {"tStartMs": 2500, "dDurationMs": 1300, "segs": [{"utf8": " morning", "tOffsetMs": 0}]},
+    {"tStartMs": 5000, "dDurationMs": 2000, "segs": [{"utf8": "what"}, {"utf8": " a", "tOffsetMs": 200}, {"utf8": " beautiful", "tOffsetMs": 500}, {"utf8": " castle", "tOffsetMs": 1100}]},
+    {"tStartMs": 9000, "dDurationMs": 2000, "segs": [{"utf8": "this"}, {"utf8": " is", "tOffsetMs": 200}, {"utf8": " Rosvale", "tOffsetMs": 600}, {"utf8": " castle", "tOffsetMs": 1300}]},
+    {"tStartMs": 14000, "dDurationMs": 2200, "segs": [{"utf8": "down"}, {"utf8": " by", "tOffsetMs": 300}, {"utf8": " the", "tOffsetMs": 600}, {"utf8": " river", "tOffsetMs": 900}]},
+    {"tStartMs": 18000, "dDurationMs": 2000, "segs": [{"utf8": "Oldmere"}, {"utf8": " castle", "tOffsetMs": 700}, {"utf8": " is", "tOffsetMs": 1300}, {"utf8": " beautiful", "tOffsetMs": 1600}]},
+    {"tStartMs": 22000, "dDurationMs": 1500, "segs": [{"utf8": "[Music]"}]}
+  ]
+}

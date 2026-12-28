@@ -1,0 +1,21 @@
+{
+  "_comment": "Shared tokenizer fixture - consumed by tests/test_tokenizer.py (Python) AND tests/js/tokenizer.test.js (wordlib.js). One rule, two runtimes, zero drift. Changing tokenizer behavior means bumping tokenizer REV and re-pinning this file.",
+  "cases": [
+    {"input": "Bear Spray!", "tokens": ["bear", "spray"]},
+    {"input": "don't [censored] 12", "tokens": ["don't", "censored", "12"]},
+    {"input": "don’t", "tokens": ["don't"]},
+    {"input": "Über café", "tokens": ["uber", "cafe"]},
+    {"input": "größe", "tokens": ["große"]},
+    {"input": "ß", "tokens": ["ß"]},
+    {"input": "İstanbul", "tokens": ["istanbul"]},
+    {"input": "안녕하세요 세계", "tokens": ["안녕하세요", "세계"]},
+    {"input": "日本語のテスト", "tokens": ["日本語のテスト"]},
+    {"input": "kočka", "tokens": ["kocka"]},
+    {"input": "co-op 3x3", "tokens": ["co", "op", "3x3"]},
+    {"input": "²", "tokens": ["2"]},
+    {"input": "...", "tokens": []},
+    {"input": "", "tokens": []},
+    {"input": "€100", "tokens": ["100"]},
+    {"input": "'''", "tokens": ["'''"]}
+  ]
+}

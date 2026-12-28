@@ -1,0 +1,12 @@
+# .release-check - the rulings that release-check of llm_slop_rules reads for the public repo of vodlore.
+# Kept in the private repo as docs/public/release-check; scripts/public_sync.py writes it as .release-check (D-136).
+# Tab-separated: accept <class> <path> <count> <reason>: the hits of that class in that file, accepted at
+# exactly <count>. The rows and the read-through row at the end are the owner's yes, one by one.
+accept	licence	pyproject.toml	1	rich (MIT) and tomlkit (MIT) at run time; ruff, pytest and playwright (MIT, MIT, Apache-2.0) for tests: read by hand, no check reads Python yet
+accept	licence	src/vodlore/setup.py	1	the setup page of this program, not a package file
+accept	vendored	site/vendor/basemaps.js	1	its notice stands in site/vendor/LICENSES.txt, which every site carries
+accept	vendored	site/vendor/fonts	1	its notice stands in site/vendor/LICENSES.txt, which every site carries
+accept	vendored	site/vendor/maplibre-gl.css	1	its notice stands in site/vendor/LICENSES.txt, which every site carries
+accept	vendored	site/vendor/pmtiles.js	1	its notice stands in site/vendor/LICENSES.txt, which every site carries
+accept	vendored	site/vendor/sprites	1	its notice stands in site/vendor/LICENSES.txt, which every site carries
+aur	none	no AUR package; it is started from its folder with uv

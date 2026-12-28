@@ -1,0 +1,616 @@
+// Map page: every trip on one globe, or one trip with its days, places and moments; or the
+// countries visited (countries.js).
+// The only page that loads the map library (vendor/). Everything comes from this host:
+// tiles are PMTiles files under data/tiles/, read in byte ranges.
+// URL params (?c= trip slug, &d= day; ?v=countries, &y= year) are the permalink API - never
+// rename them.
+"use strict";
+
+const MOMENTS = 5;      // moments listed per day before "Show more"
+const SAID_PAD = 20;    // seconds of talk shown around a moment
+const FULL_ZOOM = 6;    // from here on the thinned lines would look coarse
+const TURN = 4;         // degrees a second when the globe turns
+const VENDOR = new URL("vendor/", location.href).href;
+const DATA = new URL("data/", location.href).href;
+
+(async function () {
+  const [meta, videos, collections] = await Promise.all(
+    ["meta", "videos", "collections"].map((n) => loadData(`${n}.json`)));
+  mountPage(meta, "Map", collections);
+  const byId = (id) => document.getElementById(id);
+  const note = (text) => { byId("map-note").textContent = text; byId("map-note").hidden = !text; };
+
+  const all = await loadTrips(collections, videos);
+  const trips = all.trips.filter((t) => t.days);
+  if (!trips.length && !meta.countries) {
+    note(say("No trip has a route yet."));
+    return;
+  }
+
+  const params = new URLSearchParams(location.search);
+  let view = meta.countries && (params.get("v") === "countries" || !trips.length)
+    ? "countries" : "trips";
+  let trip = trips.find((t) => t.slug === params.get("c")) || null;
+  let day = trip && trip.days[params.get("d")] ? params.get("d") : null;
+  let popup = null;
+  let aim = null;               // the box that was fitted, until somebody moves the map
+  // The background as chosen once; before that the countries lie on the picture, the trips
+  // on the drawn map. null: this archive has no picture.
+  const wantsPhoto = () => {
+    const kept = localStorage.getItem("map-background");
+    return kept ? kept === "satellite" : view === "countries";
+  };
+  let photo = meta.satellite_tiles && features.satellite !== false ? wantsPhoto() : null;
+  const places = new Map();   // trip -> its markers.json, loaded when the trip is opened
+  const full = new Map();     // trip -> its routes.geojson, the lines at full detail
+  const said = new Map();     // video id -> [[seconds, word], ...]
+
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const countries = meta.countries ? mountCountries({ videos, css, year: params.get("y"),
+    onYear: countriesUrl, boxes: { side: byId("days"), bar: byId("years"), play: byId("play-years"),
+      playText: byId("play-years").lastElementChild, slider: byId("year"), first: byId("year-first"),
+      last: byId("year-last"), said: byId("year-said"), passedKey: byId("passed-key") } }) : null;
+  if (view === "countries") await countries.load();
+  const map = makeMap();
+  const globe = map && mountTurning();
+  let paintBackground = () => {};
+  if (map && photo !== null) mountBackground();
+  buildPills();
+  if (countries && trips.length) mountViews();
+  showParts();
+  if (view === "countries") openCountries();
+  else await open(trip, day, false);
+
+  // --- what the map draws ----------------------------------------------------------
+
+  function routes() {
+    const features = trips.flatMap((t) => (full.has(t) ? full.get(t).features
+      : Object.entries(t.days).map(([d, lines]) => ({ type: "Feature", properties: { day: Number(d) },
+        geometry: { type: "MultiLineString",
+          coordinates: lines.map((l) => l.map(([lon, lat]) => [lon, lat])) } })))
+      .map((f) => ({ ...f, properties: { day: String(f.properties.day), trip: t.slug } })));
+    return collect(features);
+  }
+
+  function point(at, properties) {
+    return { type: "Feature", properties, geometry: { type: "Point", coordinates: at } };
+  }
+
+  function collect(features) {
+    return { type: "FeatureCollection", features };
+  }
+
+  // The start of each day of the open trip; with no trip open, one dot and name per trip.
+  function labels() {
+    return collect(trip
+      ? Object.entries(trip.days).map(([d, lines]) => point(lines[0][0].slice(0, 2),
+        { name: say("Day {n}", { n: d }), kind: "day" }))
+      : trips.map((t) => point([(t.bbox[0] + t.bbox[2]) / 2, (t.bbox[1] + t.bbox[3]) / 2],
+        { name: t.title, kind: "trip", trip: t.slug })));
+  }
+
+  function dots() {
+    return collect((trip && places.get(trip) || []).map((p, i) =>
+      point([p.lng, p.lat], { i, on: p.m.length ? 1 : 0 })));
+  }
+
+  function style() {
+    const dark = resolvedTheme() === "dark";
+    const world = view === "countries";
+    const sources = world ? countries.sources() : {
+      routes: { type: "geojson", data: routes() },
+      labels: { type: "geojson", data: labels() },
+      places: { type: "geojson", data: dots() },
+    };
+    const flavor = { ...basemaps.namedFlavor(dark ? "dark" : "light"),
+      background: css("--sea"), water: css("--sea"), earth: css("--panel") };
+    const layers = [];
+    if (photo) {
+      sources.photo = { type: "raster", url: `pmtiles://${DATA}tiles/${meta.satellite_tiles}`,
+        tileSize: 512 };
+      layers.push({ id: "photo", type: "raster", source: "photo",
+        paint: { "raster-fade-duration": 0 } });
+    }
+    if (meta.world_tiles) {
+      sources.globe = { type: "vector", url: `pmtiles://${DATA}tiles/${meta.world_tiles}` };
+      // over the picture only the borders and names of the drawn map are left
+      const seen = basemaps.layers("globe", photo ? basemaps.namedFlavor("dark") : flavor, { lang: language })
+        .filter((l) => !photo || l.type === "symbol" || l.id.startsWith("boundaries"))
+        .map((l) => (photo && l.type === "symbol" ? { ...l, paint: { ...l.paint,
+          "text-color": css("--on-space"), "text-halo-color": css("--space"), "text-halo-width": 1.2 } } : l));
+      layers.push(...seen.map((l) =>
+        // these shine through and would darken twice where a trip's own tiles take over
+        (l.type === "fill" && l.maxzoom == null &&
+          /land(cover|use)|park|wood|forest|grass|scrub|sand|wetland|glacier|beach|pedestrian/i
+            .test(l.id) ? { ...l, maxzoom: 7 } : l)));
+    } else if (!photo && !world) {
+      sources.land = { type: "geojson", data: collect([{ type: "Feature", properties: {},
+        geometry: { type: "MultiPolygon", coordinates: all.land.map((ring) => [ring]) } }]) };
+      layers.push({ id: "sea", type: "background", paint: { "background-color": css("--sea") } },
+        { id: "land", type: "fill", source: "land",
+          paint: { "fill-color": css("--panel"), "fill-outline-color": css("--line") } });
+    }
+    if (world) {       // under the names, over everything else
+      const at = layers.findIndex((l) => l.type === "symbol");
+      layers.splice(at < 0 ? layers.length : at, 0, ...countries.layers(photo, !photo && !meta.world_tiles));
+    }
+    for (const t of world ? [] : trips.filter((x) => x.tiles)) {
+      const id = `tiles-${t.slug}`;
+      sources[id] = { type: "vector", url: `pmtiles://${DATA}tiles/${t.slug}.pmtiles` };
+      // the background would cover the globe; ids repeat per trip; below zoom 7 the globe rules
+      layers.push(...basemaps.layers(id, flavor, { lang: language })
+        .filter((l) => l.type !== "background")
+        .map((l) => ({ ...l, id: `${l.id}__${t.slug}`,
+          minzoom: Math.max(l.minzoom || 0, meta.world_tiles ? 7 : 0) })));
+    }
+    // The library draws a globe up to zoom 12. Without a graphics card the browser draws it on
+    // the processor, and there it sits beside its own clicks: 5 px at zoom 9, 22 at zoom 11. So
+    // from zoom 8 on, where a screen is a few hundred km wide, the map is flat.
+    const projection = { type: ["step", ["zoom"], "vertical-perspective", 8, "mercator"] };
+    const sky = { "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] };
+    return { version: 8, projection, ...(photo ? { sky } : {}), sources,
+      layers: world ? layers : [...layers, ...ownLayers()],
+      glyphs: `${VENDOR}fonts/{fontstack}/{range}.pbf`,
+      sprite: `${VENDOR}sprites/${dark ? "dark" : "light"}` };
+  }
+
+  function lineOpacity() {
+    return trip ? ["case", ["!=", ["get", "trip"], trip.slug], 0.35,
+      ...(day ? [["!=", ["get", "day"], day], 0.45] : []), 1] : 1;
+  }
+
+  function ownLayers() {
+    const round = { "line-cap": "round", "line-join": "round" };
+    const text = { "text-color": css("--fg"), "text-halo-color": css("--sea"), "text-halo-width": 1.5 };
+    return [
+      { id: "route", type: "line", source: "routes", layout: round,
+        paint: { "line-color": css("--trip"), "line-opacity": lineOpacity(),
+          "line-width": ["interpolate", ["linear"], ["zoom"], 1, 2, 6, 5] } },
+      { id: "place", type: "circle", source: "places", filter: ["==", ["get", "on"], 0],
+        paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 2.5, 9, 6],
+          "circle-color": css("--sea"), "circle-opacity": 0.5,
+          "circle-stroke-color": css("--muted"), "circle-stroke-width": 2 } },
+      { id: "moment", type: "circle", source: "places", filter: ["==", ["get", "on"], 1],
+        // Far out a long trip has a moment every few pixels: beads inside the line, not over it.
+        paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 7.5, 1.2, 9.5, 8],
+          "circle-color": css("--accent"), "circle-stroke-color": css("--sea"),
+          "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 7.5, 0, 9.5, 2] } },
+      { id: "chosen", type: "circle", source: "places", filter: ["==", ["get", "i"], -1],
+        paint: { "circle-radius": 11, "circle-color": css("--accent"),
+          "circle-stroke-color": css("--fg"), "circle-stroke-width": 3 } },
+      { id: "start", type: "circle", source: "labels",
+        paint: { "circle-radius": ["match", ["get", "kind"], "day", 5, 7],
+          "circle-color": ["match", ["get", "kind"], "day", css("--fg"), css("--trip")] } },
+      { id: "names", type: "symbol", source: "labels",
+        layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Medium"], "text-size": 13,
+          // a trip's name stands under its dot: beside it, a phone cut it off at the edge
+          "text-variable-anchor-offset": ["match", ["get", "kind"],
+            "trip", ["literal", ["top", [0, 0.8], "bottom", [0, -0.8], "left", [0.8, 0], "right", [-0.8, 0]]],
+            ["literal", ["left", [0.8, 0], "right", [-0.8, 0], "top", [0, 0.8], "bottom", [0, -0.8]]]] },
+        paint: text },
+    ];
+  }
+
+  function makeMap() {
+    maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tile);
+    const options = { container: "map", style: style(), attributionControl: false,
+      renderWorldCopies: false, ...(view === "countries" ? { center: [20, 20], zoom: farZoom() }
+        : { bounds: unionBox(trips.map((t) => t.bbox)), fitBoundsOptions: { padding: 60 } }) };
+    let m;
+    try {
+      m = new maplibregl.Map(options);         // throws without WebGL
+    } catch (e) {
+      note(say("This browser cannot draw the map (it needs WebGL). The days and moments are listed here."));
+      console.warn(e);
+      byId("map-buttons").hidden = true;
+      return null;
+    }
+    byId("map").map = m;                     // the page's own tests look at it here
+    credit();
+    const press = (id, act) => byId(id).addEventListener("click", () => { globe.stop(); act(); });
+    press("zoom-in", () => m.zoomIn());
+    press("zoom-out", () => m.zoomOut());
+    press("globe", () => m.flyTo({ zoom: 1 }));
+    document.addEventListener("themechange", () => m.setStyle(style(), { diff: false }));
+    for (const by of ["pointerdown", "wheel", "keydown"]) byId("map-box").addEventListener(by, () => { aim = null; }, { passive: true });
+    // MapLibre watches its box too, but takes the first change for the start and ignores it: the
+    // map stayed as tall as before the header got its second line, its lower end out of sight.
+    new ResizeObserver(() => {
+      const c = m.getCanvas(), box = byId("map");
+      if (Math.abs(c.clientHeight - box.clientHeight) > 1 || Math.abs(c.clientWidth - box.clientWidth) > 1) m.resize();
+    }).observe(byId("map"));
+    m.on("resize", () => { if (aim && view === "trips") fit(aim, false); });
+    m.on("style.load", () => { if (view === "countries") countries.paint(m); });
+    for (const layer of ["moment", "place", "route", "start", "country"]) {
+      m.on("mouseenter", layer, () => { m.getCanvas().style.cursor = "pointer"; });
+      m.on("mouseleave", layer, () => { m.getCanvas().style.cursor = ""; });
+    }
+    m.on("click", (e) => {
+      if (view === "countries") {
+        const box = countries.click(m.queryRenderedFeatures(e.point, { layers: ["country"] }));
+        if (popup) popup.remove();
+        if (box) popup = new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(e.lngLat).setDOMContent(box).addTo(m);
+        return;
+      }
+      const near = [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]];
+      const hit = m.queryRenderedFeatures(near, { layers: ["moment", "place", "start", "route"] })[0];
+      if (!hit) return;
+      const p = hit.properties;
+      if (p.i != null) openPlace(p.i);
+      else if (!trip) open(trips.find((t) => t.slug === p.trip), null);
+      else if (p.kind !== "day" && p.trip !== trip.slug) open(trips.find((t) => t.slug === p.trip), null);
+      else open(trip, p.kind === "day" ? p.name.slice(4) : p.day);
+    });
+    m.on("zoomend", () => {
+      if (view === "trips" && !trip && m.getZoom() >= FULL_ZOOM) {
+        const b = m.getBounds();
+        for (const t of trips) {
+          if (t.bbox[0] < b.getEast() && t.bbox[2] > b.getWest() &&
+              t.bbox[1] < b.getNorth() && t.bbox[3] > b.getSouth()) loadFull(t);
+        }
+      }
+    });
+    return m;
+  }
+
+  // A box of the earth, clear of the legend; again when the map changes its size, since that
+  // keeps only the middle.
+  function fit(box, animate) {
+    const room = byId("map").getBoundingClientRect(), legend = byId("legend").getBoundingClientRect();
+    const bottom = legend.height ? Math.max(60, room.bottom - legend.top + 24) : 60;
+    map.fitBounds(box, { padding: { top: 60, left: 60, right: 60, bottom }, maxZoom: 13, duration: animate ? 1200 : 0 });
+    aim = box;
+  }
+
+  // Far enough out to see the whole globe, on a phone too.
+  function farZoom() {
+    const box = byId("map");
+    return Math.max(0.4, Math.log2(Math.min(box.clientWidth, box.clientHeight) / 190));
+  }
+
+  // --- Trips or Countries ------------------------------------------------------------
+
+  function showParts() {
+    const world = view === "countries";
+    byId("pills").hidden = world;
+    byId("legend").hidden = world || !map;
+    byId("country-legend").hidden = byId("years").hidden = !world || !map;
+    for (const b of byId("view").children) b.setAttribute("aria-pressed", String(b.dataset.to === view));
+  }
+
+  function mountViews() {
+    byId("view").hidden = false;
+    for (const b of byId("view").children) {
+      b.addEventListener("click", async () => {
+        if (b.dataset.to === view) return;
+        if (globe) globe.stop();
+        if (popup) popup.remove();
+        if (b.dataset.to === "countries") {
+          try { await countries.load(); } catch (e) { note(say("the countries did not load: {what}", { what: e.message })); return; }
+        } else countries.stop();
+        view = b.dataset.to;
+        if (photo !== null) photo = wantsPhoto();
+        paintBackground();
+        showParts();
+        if (map) {
+          credit();
+          map.setStyle(style(), { diff: false });
+        }
+        if (view === "countries") openCountries();
+        else open(trip, day);
+      });
+    }
+  }
+
+  function countriesUrl(year) {
+    const p = new URLSearchParams({ v: "countries" });
+    if (year) p.set("y", year);
+    history.replaceState(null, "", `?${p}`);
+  }
+
+  function openCountries() {
+    countriesUrl(countries.year());
+    countries.side();
+    if (!map) return;
+    if (map.getZoom() > farZoom() + 0.5) map.jumpTo({ zoom: farZoom() });
+    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) globe.start();
+  }
+
+  function credit() {
+    const osm = meta.world_tiles || trips.some((t) => t.tiles)
+      ? 'map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" ' +
+        'rel="noopener">OpenStreetMap</a> contributors - <a href="https://protomaps.com" ' +
+        'target="_blank" rel="noopener">Protomaps</a>'          // as its licence words it, in every language
+      : photo ? "" : say("country outlines: Natural Earth");
+    byId("credit").innerHTML = [photo ? say("satellite picture: NASA Blue Marble") : "",
+      view === "countries" ? say("borders: Natural Earth") : "", osm,
+      `<a href="vendor/LICENSES.txt">${say("licences")}</a>`]
+      .filter(Boolean).join(" - ");
+  }
+
+  // Map or Satellite; the choice is remembered, like the theme.
+  function mountBackground() {
+    const box = byId("background");
+    box.hidden = false;
+    const paint = paintBackground = () => {
+      document.body.classList.toggle("on-photo", photo);
+      for (const b of box.children) {
+        b.setAttribute("aria-pressed", String((b.dataset.to === "satellite") === photo));
+      }
+    };
+    for (const b of box.children) {
+      b.addEventListener("click", () => {
+        if ((b.dataset.to === "satellite") === photo) return;
+        photo = !photo;
+        localStorage.setItem("map-background", b.dataset.to);
+        paint();
+        credit();
+        map.setStyle(style(), { diff: false });
+      });
+    }
+    paint();
+  }
+
+  // The globe turns until somebody touches it, and stands still by itself on a computer that
+  // draws fewer than 30 frames a second.
+  function mountTurning() {
+    const button = byId("turn");
+    let run = 0;                              // the turn that is on; 0 = it stands still
+    const paint = () => {
+      button.setAttribute("aria-pressed", String(run > 0));
+      button.setAttribute("aria-label", say(run ? "Stop turning" : "Turn the globe"));
+      button.title = button.getAttribute("aria-label");
+    };
+    function stop() {
+      if (!run) return;
+      run = 0;
+      paint();
+    }
+    function start() {
+      const mine = run = Date.now();
+      const keepsUp = frameJudge();
+      let last = null;
+      paint();
+      const frame = (now) => {
+        if (run !== mine) return;
+        if (!keepsUp(now)) { stop(); return; }
+        if (last !== null) {
+          const c = map.getCenter();
+          map.jumpTo({ center: [c.lng - Math.min(now - last, 100) / 1000 * TURN, c.lat] });
+        }
+        last = now;
+        requestAnimationFrame(frame);
+      };
+      const go = () => { if (run === mine) requestAnimationFrame(frame); };
+      if (map.getZoom() > farZoom() + 1) {    // first out to where the whole globe is seen
+        map.once("moveend", () => map.once("idle", go));
+        map.easeTo({ zoom: farZoom(), duration: 1200 });
+      } else if (map.loaded()) go();
+      else map.once("idle", go);
+    }
+    button.addEventListener("click", () => (run ? stop() : start()));
+    for (const e of ["mousedown", "touchstart", "wheel"]) {
+      map.getCanvasContainer().addEventListener(e, stop, { passive: true });
+    }
+    map.getCanvas().addEventListener("keydown", stop);
+    paint();
+    return { start, stop };
+  }
+
+  // Put the current trip and day on the map. The style may still be loading: a source that
+  // is not there yet gets the same data from style() when it is.
+  function redraw() {
+    if (!map) return;
+    const put = (id, data) => { const s = map.getSource(id); if (s) s.setData(data); };
+    put("labels", labels());
+    put("places", dots());
+    if (map.getLayer("route")) map.setPaintProperty("route", "line-opacity", lineOpacity());
+  }
+
+  async function loadFull(t) {
+    if (full.has(t)) return;
+    const lines = await loadData(`geo/${t.slug}/routes.geojson`, null);
+    if (!lines || full.has(t)) return;
+    full.set(t, lines);
+    if (map && map.getSource("routes")) map.getSource("routes").setData(routes());
+  }
+
+  // --- opening a trip, a day, a place ------------------------------------------------
+
+  async function open(t, d, animate = true) {
+    [trip, day] = [t, d];
+    if (globe) globe.stop();
+    const p = new URLSearchParams();
+    if (trip) p.set("c", trip.slug);
+    if (day) p.set("d", day);
+    history.replaceState(null, "", p.size ? `?${p}` : location.pathname);
+    if (popup) popup.remove();
+    for (const b of byId("pills").children) {
+      b.setAttribute("aria-pressed", String(b.dataset.trip === (trip ? trip.slug : "")));
+    }
+    if (map) {
+      const lines = day ? trip.days[day].flat() : null;
+      const box = lines ? unionBox(lines.map(([x, y]) => [x, y, x, y]))
+        : trip ? trip.bbox : unionBox(trips.map((x) => x.bbox));
+      fit(box, animate);
+    }
+    if (trip && !places.has(trip)) {
+      places.set(t, await loadData(`geo/${trip.slug}/markers.json`, []));
+      if (trip !== t) return;                 // another trip was opened meanwhile
+    }
+    redraw();
+    renderSide();
+    if (trip) await loadFull(trip);
+  }
+
+  function openPlace(i, only) {
+    const p = places.get(trip)[i];
+    if (popup) popup.remove();
+    if (!map) return;
+    const box = elem("div", "place");
+    const v0 = p.m.length ? trip.videos[p.m[0][0]] : null;
+    box.append(elem("div", "caption", !p.m.length ? say("place")
+      : v0 && v0.day != null ? say("Day {n} - moment", { n: v0.day }) : say("moment")),
+      elem("div", "place-name", p.name));
+    const moments = only ? [only] : p.m;
+    for (const [vid, t] of moments.slice(0, 4)) {
+      const v = videos[vid] || {};
+      box.appendChild(elem("div", "place-video", [streamName(v).name, v.date].filter(Boolean).join(" - ")));
+      const links = elem("div", "place-links");
+      links.append(videoLink(v, t, "", say("Open at {time}", { time: fmtTs(t) })), playButton(v, t, p.name, true));
+      const words = elem("button", "link", say("Words said here"));
+      words.type = "button";
+      const text = elem("p", "place-said");
+      text.hidden = true;
+      words.setAttribute("aria-expanded", "false");
+      words.addEventListener("click", async () => {
+        text.hidden = !text.hidden;
+        words.setAttribute("aria-expanded", String(!text.hidden));
+        if (text.textContent) return;
+        text.textContent = await saidAt(vid, t);
+        const line = await translatedAt(v, vid, t - SAID_PAD, t + SAID_PAD);
+        if (line) text.append(line);
+      });
+      links.appendChild(words);
+      box.append(links, text);
+    }
+    if (moments.length > 4) box.appendChild(elem("div", "place-video", say("and {n} more moments", { n: moments.length - 4 })));
+    if (!p.m.length) box.appendChild(elem("div", "place-video", say("no video is tied to this place yet")));
+    const change = changeButton(say("Suggest a change"), { kind: "place", trip: trip.slug, of: p.name, at: [p.lat, p.lng], about: trip.title }, () => byId("place-change"));
+    if (change) box.append(change);
+    popup = new maplibregl.Popup({ maxWidth: "320px", offset: 12 })
+      .setLngLat([p.lng, p.lat]).setDOMContent(box).addTo(map);
+    map.setFilter("chosen", ["==", ["get", "i"], i]);
+    if (map.isMoving()) map.once("moveend", showWhole);
+    else showWhole();
+    popup.on("close", () => { popup = null; if (map.getLayer("chosen")) map.setFilter("chosen", ["==", ["get", "i"], -1]); });
+  }
+
+  // On a phone the box is nearly as wide as the map: beside a place at the edge it would be cut.
+  function showWhole() {
+    if (!popup) return;
+    const box = popup.getElement().getBoundingClientRect(), room = byId("map").getBoundingClientRect();
+    const over = (from, to, start, end) => (from < start ? from - start - 8 : to > end ? to - end + 8 : 0);
+    const by = [over(box.left, box.right, room.left, room.right), over(box.top, box.bottom, room.top, room.bottom)];
+    if (by[0] || by[1]) map.panBy(by);
+  }
+
+  async function saidAt(vid, t) {
+    if (!said.has(vid)) {
+      said.set(vid, (await loadData(`tokens/${vid}.json`, [])).map(([ds, raw]) => [ds / 10, raw]));
+    }
+    const entries = said.get(vid);
+    const text = ctxWindow(entries, entries.map((e) => e[0]), t, SAID_PAD);
+    return text ? `\u2026 ${text} \u2026`
+      : say(entries.length ? "nobody spoke around this moment" : "this stream has no captions");
+  }
+
+  // --- the pane beside the map -------------------------------------------------------
+
+  function buildPills() {
+    for (const t of [null, ...trips]) {
+      const b = elem("button", "pill", t ? t.title : say("All trips"));
+      b.type = "button";
+      b.dataset.trip = t ? t.slug : "";
+      b.addEventListener("click", () => open(t, null));
+      byId("pills").appendChild(b);
+    }
+  }
+
+  function renderSide() {
+    const side = byId("days");
+    side.textContent = "";
+    side.scrollTop = 0;
+    if (!trip) {
+      side.appendChild(elem("h2", "", say("Trips")));
+      for (const t of trips) side.appendChild(tripButton(t, false, () => open(t, null)));
+      return;
+    }
+    const form = elem("div");            // of a suggested change: in the box on the map a phone has no room for it
+    form.id = "place-change";
+    side.appendChild(form);
+    const head = elem("div");
+    const facts = elem("div", "side-meta");
+    facts.append(elem("span", "", trip.facts.dates), elem("span", "", trip.facts.meta));
+    head.append(elem("h2", "", trip.title), facts);
+    if (meta.recap) {
+      const more = elem("a", "", say("This trip in numbers"));
+      more.href = `trip.html?c=${encodeURIComponent(trip.slug)}`;
+      head.append(more);
+    }
+    side.appendChild(head);
+    const order = Object.keys(trip.videos).map(Number)
+      .sort((a, b) => (trip.videos[a].part || 0) - (trip.videos[b].part || 0) || a - b);
+    const moments = {};         // day -> [[order of its video, second, video id, place], ...]
+    const seen = new Set();     // three shops of one name can share one chapter: listed once
+    places.get(trip).forEach((p, i) => {
+      for (const [vid, t] of p.m) {
+        const key = `${vid} ${t} ${p.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const d = trip.videos[vid] ? trip.videos[vid].day : null;
+        (moments[d == null ? "" : d] ||= []).push([order.indexOf(vid), t, vid, i]);
+      }
+    });
+    const days = new Set([...Object.keys(trip.days), ...Object.values(trip.videos)
+      .map((v) => (v.day == null ? "" : String(v.day)))]);
+    const last = (d) => (d === "" ? Infinity : Number(d));
+    for (const d of [...days].sort((a, b) => last(a) - last(b))) {
+      side.appendChild(dayBlock(d, order.filter((id) => String(trip.videos[id].day ?? "") === d),
+        (moments[d] || []).sort((a, b) => a[0] - b[0] || a[1] - b[1])));
+    }
+    const chosen = day && side.querySelector(`[data-day="${day}"]`);
+    if (chosen) side.scrollTop = chosen.offsetTop - side.offsetTop;  // never scrolls the page
+  }
+
+  function dayBlock(d, ids, moments) {
+    const box = elem("section", "day");
+    box.dataset.day = d;
+    const head = elem("div", "day-head");
+    const lines = trip.days[d];
+    const badge = elem(lines ? "button" : "span", "badge", d === "" ? say("No day") : say("Day {n}", { n: d }));
+    if (lines) {
+      badge.type = "button";
+      badge.title = say("show this day on the map");
+      badge.setAttribute("aria-pressed", String(d === day));
+      badge.addEventListener("click", () => open(trip, d === day ? null : d));
+    }
+    const first = videos[ids[0]] || {};
+    head.append(badge, elem("span", "day-title", streamName(first).name), elem("span", "side-meta", [first.date ? shortDay(first.date) : "",
+      plural(ids.length, "video"), lines ? kmDrawn(dayKm(lines), trip.cut) : say("no route")]
+      .filter(Boolean).join(" - ")));
+    box.appendChild(head);
+    const list = elem("ul", "moments");
+    const more = elem("div", "more");
+    let shown = 0;
+    let above = null;             // each part counts its time from zero, so each has its line
+    const grow = () => {
+      for (const [, t, vid, i] of moments.slice(shown, shown + MOMENTS)) {
+        if (ids.length > 1 && vid !== above) {
+          list.appendChild(elem("li", "part", say("Part {n}", { n: trip.videos[vid].part || ids.indexOf(vid) + 1 })));
+        }
+        above = vid;
+        const li = elem("li");
+        const name = elem("button", "link", places.get(trip)[i].name);
+        name.type = "button";
+        name.disabled = !map;
+        name.addEventListener("click", () => {
+          const p = places.get(trip)[i];
+          aim = null;
+          if (!map.getBounds().contains([p.lng, p.lat])) map.easeTo({ center: [p.lng, p.lat] });
+          openPlace(i, [vid, t]);
+        });
+        li.append(videoLink(videos[vid], t, "at", fmtTs(t)),
+          playButton(videos[vid], t, name.textContent), name);
+        list.appendChild(li);
+      }
+      shown += MOMENTS;
+      showMore(more, moments.length - shown, 20, () => { grow(); });
+    };
+    if (moments.length) {
+      grow();
+      box.append(list, more);
+    }
+    return box;
+  }
+})();

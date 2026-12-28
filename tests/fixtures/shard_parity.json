@@ -1,0 +1,117 @@
+{
+ "_comment": "index shard names per word (D-067): [split, unsplit]; generated from export.shard_names, checked by tests/test_export.py and tests/js/wordlib.test.js",
+ "cases": [
+  {
+   "word": "hello",
+   "names": [
+    "index-he",
+    "index-h"
+   ]
+  },
+  {
+   "word": "a",
+   "names": [
+    "index-a_",
+    "index-a"
+   ]
+  },
+  {
+   "word": "don't",
+   "names": [
+    "index-do",
+    "index-d"
+   ]
+  },
+  {
+   "word": "3x3",
+   "names": [
+    "index-3x",
+    "index-3"
+   ]
+  },
+  {
+   "word": "w",
+   "names": [
+    "index-w_0",
+    "index-w"
+   ]
+  },
+  {
+   "word": "w'll",
+   "names": [
+    "index-w_0",
+    "index-w"
+   ]
+  },
+  {
+   "word": "wonder",
+   "names": [
+    "index-wo",
+    "index-w"
+   ]
+  },
+  {
+   "word": "\uc548\ub155\ud558\uc138\uc694",
+   "names": [
+    "index-w_c5",
+    "index-w"
+   ]
+  },
+  {
+   "word": "\uac00",
+   "names": [
+    "index-w_ac",
+    "index-w"
+   ]
+  },
+  {
+   "word": "\ud7a3",
+   "names": [
+    "index-w_d7",
+    "index-w"
+   ]
+  },
+  {
+   "word": "\u4f60\u597d",
+   "names": [
+    "index-w_4f",
+    "index-w"
+   ]
+  },
+  {
+   "word": "\u00df",
+   "names": [
+    "index-w_0",
+    "index-w"
+   ]
+  },
+  {
+   "word": "\u0436\u0443\u043a",
+   "names": [
+    "index-w_4",
+    "index-w"
+   ]
+  },
+  {
+   "word": "k\ud31d",
+   "names": [
+    "index-k_",
+    "index-k"
+   ]
+  },
+  {
+   "word": "\ud83d\ude00",
+   "names": [
+    "index-w_1f6",
+    "index-w"
+   ]
+  },
+  {
+   "word": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "names": [
+    "index-xx",
+    "index-x"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,36 @@
+# Every third-party file of this repo, compared by tests/test_vendored.py.
+# path	sha256	name and version	where it comes from, and the file inside; %40 is an @, so that nobody takes
+# a picture for a mail address
+site/vendor/basemaps.js	551864f01da1bfe3005e99987197f22f56d0c35f9a10fa1727a889e2434af16d	Protomaps basemaps 5.7.2	https://registry.npmjs.org/@protomaps/basemaps/-/basemaps-5.7.2.tgz package/dist/basemaps.js
+site/vendor/fonts/Noto Sans Devanagari Regular v1/62720-62975.pbf	a0a09f66e93e2bb5a0d215513c1a88968fd2aad43f71a8346156df481f8961ff	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Devanagari Regular v1/62720-62975.pbf
+site/vendor/fonts/Noto Sans Devanagari Regular v1/62976-63231.pbf	be7f98b6c4901402e099c162f04ca7a09deb59c0b540c765726b6c25402747d9	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Devanagari Regular v1/62976-63231.pbf
+site/vendor/fonts/Noto Sans Devanagari Regular v1/63232-63487.pbf	6b378bfde50aa44c346e772fa2b4dd5a5dce69b7ef743d037abc18dd6587da76	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Devanagari Regular v1/63232-63487.pbf
+site/vendor/fonts/Noto Sans Devanagari Regular v1/63488-63743.pbf	2f3c6b937839e3e46b3e024f1a8680683db67dd4ff62cd83347635e0f8947a9f	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Devanagari Regular v1/63488-63743.pbf
+site/vendor/fonts/Noto Sans Italic/0-255.pbf	43edfca91c285ba1226f09d5e74d68e1473a088c517f02a5212ff6ccb10037dc	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Italic/0-255.pbf
+site/vendor/fonts/Noto Sans Italic/1024-1279.pbf	9c3f67dce1f538ee635405a5562c364c95ba4db06a6b312a45c84ad6edf4c28a	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Italic/1024-1279.pbf
+site/vendor/fonts/Noto Sans Italic/256-511.pbf	a6f9f6574c86a4a28aba630ca1017857ceadd2370ed32a1293c35f819ab9bd60	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Italic/256-511.pbf
+site/vendor/fonts/Noto Sans Italic/512-767.pbf	5849298255f12639422a8b8ef32927b1ac49d59f725afaa6cbaf51550a5752fe	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Italic/512-767.pbf
+site/vendor/fonts/Noto Sans Italic/768-1023.pbf	52bfd64775b91f7847da983b7bbc277135e006423cec22a44499e03e182e614e	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Italic/768-1023.pbf
+site/vendor/fonts/Noto Sans Medium/0-255.pbf	ba2f0118dd024e3041b158e5f9eb49bc0a658019f53f458e9f5c0b8efcd79b91	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Medium/0-255.pbf
+site/vendor/fonts/Noto Sans Medium/1024-1279.pbf	1fd3385560bae824ee48de8c920412ca3a75cabe5ada5ea67d8d188787018319	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Medium/1024-1279.pbf
+site/vendor/fonts/Noto Sans Medium/256-511.pbf	d5e801a1a5b1d409d3298c3a1e1ca76328e2314a751078833a618620e8e66e4d	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Medium/256-511.pbf
+site/vendor/fonts/Noto Sans Medium/512-767.pbf	985e56060887a8e774fdf62ec4619f26bd44d264fcb837d315023f87d768f8e2	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Medium/512-767.pbf
+site/vendor/fonts/Noto Sans Medium/768-1023.pbf	4b92939b4d3779b2d0b6be5b69c105e8c88352c047170e474011e82511ac03e9	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Medium/768-1023.pbf
+site/vendor/fonts/Noto Sans Regular/0-255.pbf	62c6d49b15fa836eb6aa45e259c7ca6762f44b011b09e47776efbe4a6db1b397	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Regular/0-255.pbf
+site/vendor/fonts/Noto Sans Regular/1024-1279.pbf	302231023f7048d9694a7b3f3b737c8bc378f5af0175aed5bb4f2f3b6188919a	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Regular/1024-1279.pbf
+site/vendor/fonts/Noto Sans Regular/256-511.pbf	2eca7561f9f566bcacfda5dd04fb5880baec1328ec0f5484678289a13994de8a	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Regular/256-511.pbf
+site/vendor/fonts/Noto Sans Regular/512-767.pbf	6abc80badad0e823e228ab739515be257c8b33bc68bb077dd873030e9b2d143a	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Regular/512-767.pbf
+site/vendor/fonts/Noto Sans Regular/768-1023.pbf	537ccbee79180f4f8b3f6d2bdd27df979260ce1a0358c40d7aa7db505d9b03aa	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Regular/768-1023.pbf
+site/vendor/maplibre-gl.css	ab1e70d59ec40465bae7e7030da2f3ccf28133fd502e62bd598eefbadfd7a732	MapLibre GL JS 5.24.0	https://registry.npmjs.org/maplibre-gl/-/maplibre-gl-5.24.0.tgz package/dist/maplibre-gl.css
+site/vendor/maplibre-gl.js	45a9b07a9189ce56054c620a947ccf41e291e58c95e9b61533b740aaa65ee5cb	MapLibre GL JS 5.24.0	https://registry.npmjs.org/maplibre-gl/-/maplibre-gl-5.24.0.tgz package/dist/maplibre-gl.js
+site/vendor/pmtiles.js	36bcbe1ba97cc07b3fc90cee9cba11729b04e25ec8790cf65a0787d5b38e091b	PMTiles 4.4.1	https://registry.npmjs.org/pmtiles/-/pmtiles-4.4.1.tgz package/dist/pmtiles.js
+site/vendor/sprites/dark.json	bfac76cf7ed5c2aa2992695904056a1c6b07785b7fd20e6c640cb44fd6244a2e	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets sprites/v4/dark.json
+site/vendor/sprites/dark.png	8920f68e8f9f7a4188da43e62a81bbc426532579fff7b5f27aad09e130f4246e	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets sprites/v4/dark.png
+site/vendor/sprites/dark%402x.json	1fb5b123fbe35d2e1f6ac171513ce01df89e671273a417ee89c44886a4c132f0	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets sprites/v4/dark%402x.json
+site/vendor/sprites/dark%402x.png	6e01b4e366d304f27bbd55390511a3d4e39aa1d03eb3e82f873f7ea32e74cbe4	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets sprites/v4/dark%402x.png
+site/vendor/sprites/light.json	bfac76cf7ed5c2aa2992695904056a1c6b07785b7fd20e6c640cb44fd6244a2e	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets sprites/v4/light.json
+site/vendor/sprites/light.png	b6a34640917bdc57d0bd080836db33376371a3312ebe7b849045268015de3481	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets sprites/v4/light.png
+site/vendor/sprites/light%402x.json	1fb5b123fbe35d2e1f6ac171513ce01df89e671273a417ee89c44886a4c132f0	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets sprites/v4/light%402x.json
+site/vendor/sprites/light%402x.png	23f6e9df27c2e9a14385763980a24e3608966bfc8192a106058bc2ca959ab563	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets sprites/v4/light%402x.png
+tests/vendor/axe.LICENSE.txt	af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e	axe-core 4.14.1	https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz package/LICENSE
+tests/vendor/axe.min.js	29348999450cdf2849a8e70b7912fc2da85a849da39c0d0d5394f51d4a9ed95c	axe-core 4.14.1	https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz package/axe.min.js

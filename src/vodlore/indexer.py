@@ -1,0 +1,197 @@
+"""Indexer (M2) - dirty video -> tokens blob / postings / words / optional fts.
+
+Contracts from DESIGN.md "Data store":
+- old-word capture + postings replace + dirty_words insert = ONE transaction per
+  video (export must never see half-replaced state; the archive lock keeps
+  export and index from overlapping).
+- fts (when present) stores the NORMALIZED token stream, never raw text - the
+  prefilter can only diverge from our tokenizer if we feed it different bytes.
+- words.total is recomputed FROM postings after every batch, never patched;
+  zero-total words keep their row (slug stability).
+"""
+
+import datetime, hashlib, json, time
+from collections import Counter
+from pathlib import Path
+
+from . import db, fixes, geo, takeout, tokens, translated
+from .search import slugify
+from .subs import info_language, parse_sub, pick_sub
+from .tokenizer import REV, tokenize
+from .ui import console, escape, progress, trunc, warn
+
+
+def parse_fp(cfg):
+    """Everything that shapes a token blob (format pinned in DESIGN.md rev 8)."""
+    return f"cg={cfg.collapse_gap};next=1;ct={cfg.censor_token};tok={REV}"      # next: only neighbours collapse
+
+
+def index(conn, cfg, root, limit=None, now=None):
+    root, began = Path(root), time.time()
+    now = int(now if now is not None else time.time())
+    fp = parse_fp(cfg)
+    moved = _repick_pass(conn, root)
+    if moved:
+        console.print(f"index: {moved} video(s) moved to another caption file "
+                      f"(the pick rule: hand edit, original language, -orig track)",
+                      soft_wrap=True)
+    sha_cache = _rehash_pass(conn, root, fp)
+    corrected = fixes.sync(conn, root, warn)
+    blocked = takeout.blocked_of(conn)
+    changed = takeout.pending(conn)
+    today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
+    hold = takeout.Held(cfg, geo.fresh(conn, geo.place_limit(cfg, today)))
+    look, free = hold.due(conn)
+    with conn:
+        conn.executemany("UPDATE videos SET index_dirty=1 WHERE id=?", ((v,) for v in {*changed, *look, *free}))
+    if changed:
+        console.print(f"index: {len(changed)} video(s) with a changed takeout", soft_wrap=True)
+    if free:
+        console.print(f"index: the minutes that {len(free)} video(s) kept back may show now", soft_wrap=True)
+
+    rows = conn.execute(
+        "SELECT id, youtube_id, subs_path, COALESCE(title_override, title), cuts, held, duration FROM videos "
+        "WHERE index_dirty=1 AND subs_status='fetched' ORDER BY id"
+        + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
+    use_fts = db.has_fts(conn)
+    console.print(f"index: {len(rows)} video(s) to (re)index"
+                  + ("" if use_fts else " (no FTS accelerator)"), soft_wrap=True)
+    n_tokens_total = waiting = 0
+    with progress() as prog:
+        task = prog.add_task("index", total=len(rows))
+        for vid, yid, subs_path, title, cuts, held, duration in rows:
+            prog.update(task, description=f"{yid} {trunc(title, 45)}")
+            path = root / subs_path
+            if not path.exists():
+                prog.console.print(f"  {yid}  [red]subs file missing[/] ({escape(subs_path)}) "
+                                   f"- keeping its existing index", soft_wrap=True)
+                prog.advance(task)
+                continue
+            cuts = json.loads(cuts or "[]")
+            words = parse_sub(path, cfg.collapse_gap, cfg.censor_token)
+            by_hand = None
+            if vid in corrected:
+                sha, asked = corrected[vid]
+                words, lost = fixes.apply(words, asked)
+                by_hand = fixes.record(sha, asked, lost)
+                for f in lost:
+                    warn(f"{fixes.DIR}/{yid}.toml: \"{f.was}\" does not stand at {fixes.clock(f.at)} any more - not corrected")
+            held = hold.make(vid, words, duration, held)
+            waiting += held is not None
+            words, found = takeout.apply(words, json.loads(takeout.spans(json.dumps(cuts), held)), blocked)
+            stream = [tok for _, raw in words for tok in tokenize(raw)]
+            counts = Counter(stream)
+            n_tokens_total += len(stream)
+            with conn:  # ONE transaction per video
+                # it reads before it writes, and the desk may write at the same time (counters)
+                conn.execute("BEGIN IMMEDIATE")
+                old_ids = [r[0] for r in conn.execute(
+                    "SELECT word_id FROM postings WHERE video_id=?", (vid,))]
+                ids = _word_ids(conn, counts)
+                conn.execute("DELETE FROM postings WHERE video_id=?", (vid,))
+                conn.executemany(
+                    "INSERT INTO postings (word_id, video_id, n) VALUES (?,?,?)",
+                    ((ids[w], vid, n) for w, n in counts.items()))
+                conn.executemany(
+                    "INSERT OR IGNORE INTO dirty_words (word_id) VALUES (?)",
+                    ((i,) for i in {*old_ids, *ids.values()}))
+                conn.execute(
+                    "INSERT OR REPLACE INTO tokens (video_id, n_tokens, parse_fp, blob) "
+                    "VALUES (?,?,?,?)", (vid, len(stream), fp, tokens.encode(words)))
+                if use_fts:
+                    conn.execute("DELETE FROM fts WHERE rowid=?", (vid,))
+                    conn.execute("INSERT INTO fts (rowid, text) VALUES (?,?)",
+                                 (vid, " ".join(stream)))
+                conn.execute(
+                    "UPDATE videos SET indexed_at=?, subs_sha1=?, index_dirty=0, "
+                    "taken_out=?, held=?, fixes=?, export_dirty=1 WHERE id=?",
+                    (now, sha_cache.get(vid) or _sha1(path),
+                     takeout.record(cuts, blocked, found, counts), held, by_hand, vid))
+            prog.advance(task)
+
+    with conn:
+        conn.execute("UPDATE words SET total = COALESCE((SELECT SUM(n) FROM postings p "
+                     "WHERE p.word_id = words.id), 0)")
+    (vocab,) = conn.execute("SELECT count(*) FROM words WHERE total > 0").fetchone()
+    console.print(f"index: {len(rows)} video(s) done, vocabulary {vocab} words, "
+                  f"{n_tokens_total} tokens this run", soft_wrap=True)
+    if waiting:
+        console.print(f"index: {waiting} new video(s) keep back the minutes around \"hotel\" and the like, and twice as "
+                      f"many random ones, until their places may show", soft_wrap=True)
+    translated.import_all(conn, cfg, root)
+    if not limit:
+        db.ran(conn, "index", began)
+    return len(rows)
+
+
+def _repick_pass(conn, root):
+    """Caption files are the truth (D-001): the file a fetched video is indexed from
+    is whatever `pick_sub` chooses among its files in data/subs now (D-065), so a
+    hand-edited SRT dropped in later, or a stale track deleted, moves the row. A
+    moved row is re-dirtied; `_rehash_pass` then sees the new file's sha.
+    Returns how many rows moved."""
+    subs_dir = root / "data" / "subs"
+    if not subs_dir.is_dir():
+        return 0
+    groups = {}
+    for f in subs_dir.iterdir():
+        groups.setdefault(f.name.split(".", 1)[0], []).append(f)
+    rows = conn.execute("SELECT id, youtube_id, subs_path FROM videos "
+                        "WHERE subs_status='fetched'").fetchall()
+    moved = 0
+    with conn:
+        for vid, yid, subs_path in rows:
+            files = groups.get(yid)
+            if not files:
+                continue  # reported per video in the main loop if it was dirty
+            orig = (info_language(root / "data" / "info" / f"{yid}.info.json")
+                    if len(files) > 1 else None)
+            best = pick_sub(files, orig, lambda msg, y=yid: console.print(
+                f"  {y}  [yellow]warning[/]: {escape(msg)}", soft_wrap=True))
+            if best is None:
+                continue
+            rel = str(best.relative_to(root))
+            if rel != subs_path:
+                conn.execute("UPDATE videos SET subs_path=?, index_dirty=1 WHERE id=?",
+                             (rel, vid))
+                moved += 1
+    return moved
+
+
+def _rehash_pass(conn, root, fp):
+    """Re-sha1 every fetched sub file; mismatch vs stored subs_sha1 OR a stale
+    parse_fp re-dirties the row (the whole 'drop a polished SRT in and it just
+    reprocesses' mechanism). Returns {video_id: sha1} to skip double hashing."""
+    cache = {}
+    with conn:
+        for vid, subs_path, sha, row_fp in conn.execute(
+                "SELECT v.id, v.subs_path, v.subs_sha1, t.parse_fp FROM videos v "
+                "LEFT JOIN tokens t ON t.video_id = v.id "
+                "WHERE v.subs_status='fetched' AND v.subs_path IS NOT NULL").fetchall():
+            path = root / subs_path
+            if not path.exists():
+                continue  # reported per-video in the main loop if it was dirty
+            cur = _sha1(path)
+            cache[vid] = cur
+            if cur != sha or row_fp != fp:
+                conn.execute("UPDATE videos SET index_dirty=1 WHERE id=?", (vid,))
+    return cache
+
+
+def _word_ids(conn, counts):
+    """{word_key: words.id}, inserting new words (with slug) as needed."""
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS batch_words (word TEXT PRIMARY KEY)")
+    conn.execute("DELETE FROM batch_words")
+    conn.executemany("INSERT OR IGNORE INTO batch_words VALUES (?)",
+                     ((w,) for w in counts))
+    ids = dict(conn.execute(
+        "SELECT w.word, w.id FROM words w JOIN batch_words b ON b.word = w.word"))
+    for w in counts.keys() - ids.keys():
+        cur = conn.execute("INSERT INTO words (word, slug) VALUES (?,?)",
+                           (w, slugify(w)))
+        ids[w] = cur.lastrowid
+    return ids
+
+
+def _sha1(path):
+    return hashlib.sha1(Path(path).read_bytes()).hexdigest()

@@ -1,0 +1,549 @@
+// Shared page helpers - loaded by every page. Keep deps zero; plain globals
+// (no modules) so the pages stay build-free. White-label: no product names here.
+"use strict";
+
+// The single deep-link helper. Swap this one line for a self-hosted player later.
+function ytLink(id, t) {
+  return `https://youtu.be/${id}?t=${Math.floor(t || 0)}`;
+}
+
+function fmtTs(s) {
+  s = Math.floor(s || 0);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  const mm = String(m).padStart(2, "0"), ss = String(sec).padStart(2, "0");
+  return `${h}:${mm}:${ss}`;  // always with hours: a column of times lines up
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// --- theme: auto (follow OS) | dark | light, persisted; shared by both pages -----
+const THEME_KEY = "theme";
+const THEME_CYCLE = ["auto", "dark", "light"];
+
+function getTheme() {
+  const t = localStorage.getItem(THEME_KEY);
+  return THEME_CYCLE.includes(t) ? t : "auto";
+}
+
+function prefersDark() {
+  return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+// The concrete light|dark after resolving "auto" against the OS.
+function resolvedTheme() {
+  const t = getTheme();
+  return t === "auto" ? (prefersDark() ? "dark" : "light") : t;
+}
+
+function applyTheme() {
+  const r = resolvedTheme();
+  document.documentElement.dataset.theme = r;
+  document.dispatchEvent(new CustomEvent("themechange", { detail: { theme: r } }));
+}
+
+function cycleTheme() {
+  const next = THEME_CYCLE[(THEME_CYCLE.indexOf(getTheme()) + 1) % THEME_CYCLE.length];
+  localStorage.setItem(THEME_KEY, next);
+  applyTheme();
+  return next;
+}
+
+// Add a toggle button; its label and tooltip name the *chosen* mode (auto/dark/light).
+function mountThemeToggle(el) {
+  const names = { auto: word("theme: auto (click to change)"), dark: word("theme: dark (click to change)"), light: word("theme: light (click to change)") };
+  function paint() {
+    el.title = say(names[getTheme()]);
+    el.setAttribute("aria-label", el.title);
+  }
+  el.addEventListener("click", () => { cycleTheme(); paint(); });
+  if (window.matchMedia) {
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (getTheme() === "auto") applyTheme();
+    });
+  }
+  paint();
+}
+
+applyTheme(); // set data-theme ASAP (before first paint of the rest)
+
+// --- the site's data files ------------------------------------------------------
+
+// One file of data/, read. `none` is what a file means that is not there; without it a missing
+// file is an error, and every error says in words what happened.
+async function loadData(path, none) {
+  await wordsReady;                 // so nothing is said before the page knows its language
+  let r;
+  try {
+    r = await fetch(`data/${path}`);
+  } catch (_) {
+    throw new Error(location.protocol === "file:" ? say("this page needs a web server; a browser reads no data from a folder")
+      : say("no connection ({file})", { file: path }));
+  }
+  if (r.status === 404 && none !== undefined) return none;
+  if (!r.ok) throw new Error(r.status === 404 ? say("{file}: not there", { file: path }) : `${path}: ${r.status}`);
+  try {
+    return await r.json();
+  } catch (_) {
+    throw new Error(say("{file}: broken or cut off", { file: path }));
+  }
+}
+
+// Whatever a page did not expect: it says so above its content instead of staying empty.
+function showFailure(what) {
+  if (document.getElementById("failure")) return;            // the first one is the cause
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => showFailure(what));
+    return;
+  }
+  const name = document.getElementById("site-title");
+  if (name.textContent === "\u2026") name.textContent = document.title;
+  const box = document.createElement("div"), again = document.createElement("button");
+  box.id = "failure";
+  box.setAttribute("role", "alert");
+  // say.js itself may be what did not load
+  const words = typeof say === "function" ? [say("A part of this page did not load: {what}.", { what }), say("Try again")]
+    : [`A part of this page did not load: ${what}.`, "Try again"];
+  box.append(`${words[0]} `, again);
+  again.type = "button";
+  again.textContent = words[1];
+  again.addEventListener("click", () => location.reload());
+  document.querySelector("header").after(box);
+}
+window.addEventListener("unhandledrejection", (e) => showFailure(e.reason instanceof Error ? e.reason.message : String(e.reason)));
+// Our own scripts only: a browser's extensions fail on every page. `true`: a script or a style
+// sheet that is not there tells only itself, not the window.
+window.addEventListener("error", (e) => {
+  const file = e.target.src || (e.target.rel === "stylesheet" && e.target.href);
+  if (e.target.tagName === "SCRIPT" || (e.target.tagName === "LINK" && file)) showFailure(`${file.split("/").pop()}: not there`);
+  else if (e.error && (e.filename || "").startsWith(location.origin)) showFailure(e.message);
+}, true);
+
+// --- page furniture shared by the pages ----------------------------------------
+
+let features = {};      // meta.json's switches; one that is not there is on
+let known = { meta: {}, collections: {} };      // for what is loaded later: suggest.js
+
+// Title, footer and theme button; `page` names the page in the browser tab. The Map tab
+// shows only when some trip has a route to draw or a country is known.
+function mountPage(meta, page, collections) {
+  features = meta.features || {};
+  known = { meta, collections };
+  document.getElementById("nav-moments").hidden = !meta.moments && !keptList().items.length;
+  const tab = document.getElementById("nav-trips");
+  tab.hidden = !meta.recap;                        // "Series" for a channel that does not travel
+  tab.textContent = say(Object.values(collections).some((c) => c.kind === "trip") ? "Trips" : "Series");
+  document.getElementById("nav-map").hidden =
+    !meta.countries && !Object.values(collections).some((c) => c.has_geo);
+  const title = meta.site.title || say("Archive");
+  document.title = page ? `${say(page)} — ${title}` : title;
+  document.getElementById("site-title").textContent = title;
+  const footer = document.getElementById("site-footer");
+  footer.textContent = meta.site.footer || "";
+  footer.hidden = !footer.textContent;
+  mountThemeToggle(document.getElementById("theme-toggle"));
+  if (features.random !== false && (meta.moments || meta.chapters)) mountRandom(meta);
+  document.getElementById("theme-toggle").before(languageButton());
+}
+
+// Names the next language in that language, so whoever needs it can read it.
+function languageButton() {
+  const codes = Object.keys(LANGUAGES), next = codes[(codes.indexOf(language) + 1) % codes.length];
+  const b = elem("button", "", LANGUAGES[next].name);
+  b.id = "language";
+  b.type = "button";
+  b.lang = next;
+  b.addEventListener("click", () => {
+    localStorage.setItem("language", next);
+    location.reload();
+  });
+  return b;
+}
+
+function elem(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+// The translated lines of a stream, [[from, to, translated, original], ...] in tenths of a
+// second (D-093); a file is asked for once.
+const trFiles = new Map();
+function translatedLines(vid, lang) {
+  const url = `tr/${lang}/${vid}.json`;
+  if (!trFiles.has(url)) {
+    trFiles.set(url, loadData(url, []).catch((e) => {
+      trFiles.delete(url);
+      throw e;
+    }));
+  }
+  return trFiles.get(url);
+}
+
+// What a program made of the talk between two seconds, for a stream that has it, else null.
+async function translatedAt(v, vid, from, to = from) {
+  const texts = [];
+  for (const lang of v.tr || []) {
+    const lines = (await translatedLines(vid, lang))
+      .filter(([a, b]) => a <= Math.round(to * 10) && b > Math.round(from * 10));
+    texts.push(...lines.map((l) => l[2]));
+  }
+  return texts.length ? elem("span", "tr-line", say("Translated by a program: {text}", { text: texts.join(" ") })) : null;
+}
+
+// A filter with nothing to choose is not shown: a channel without trips, or in one language.
+// `least`: its options that are no choice.
+function hideIdle(select, least) {
+  select.parentElement.hidden = select.options.length <= least && !select.value;
+}
+
+// "Europe  28 of 50" with a bar under it.
+function partLine(name, have, all) {
+  const line = elem("div", "continent");
+  const bar = elem("div", "part-bar");
+  const fill = elem("div");
+  fill.style.width = `${(have / all * 100).toFixed(1)}%`;
+  bar.appendChild(fill);
+  line.append(elem("span", "", name), elem("span", "side-meta", say("{n} of {all}", { n: have, all })), bar);
+  return line;
+}
+
+// A link into a video at a second. It opens its own tab, so the page keeps its place.
+function videoLink(v, t, className, text) {
+  const a = elem("a", v.rm ? `${className} dead` : className, text);
+  a.href = ytLink(v.yt, t);
+  a.target = "_blank";
+  a.rel = "noopener";
+  if (v.rm) a.title = say("no longer on YouTube");
+  return a;
+}
+
+// YouTube's own small picture of a stream (D-119), its length on it. The browser asks for it
+// when it comes near the screen; a stream without one keeps the place empty.
+function streamPicture(id, v, { t = 0, length = true } = {}) {
+  const a = videoLink(v, t, "pic", "");
+  a.tabIndex = -1;                        // the title beside it is the same link
+  a.setAttribute("aria-hidden", "true");
+  if (v.pic) {
+    const img = elem("img");
+    img.alt = "";
+    img.loading = "lazy";
+    img.width = 320;
+    img.height = 180;
+    img.src = `data/pictures/${id}.jpg`;
+    a.append(img);
+  }
+  if (length && v.dur) a.append(elem("span", "clip-len", fmtTs(v.dur)));
+  return a;
+}
+
+// --- one box at the lower right for the whole page: the player, or a random moment ---
+
+// A clip in it lets go of its file first, or the browser keeps the connection open.
+function emptyBox(box) {
+  box.dispatchEvent(new Event("closed"));
+  for (const v of box.querySelectorAll("video")) stopVideo(v);
+  box.remove();
+}
+
+function stopVideo(v) {
+  v.pause();
+  v.removeAttribute("src");
+  v.load();
+}
+
+// The size button of a player: big over the page for this one time. Only a class changes; a
+// frame that is moved in the document would load again and start from the beginning.
+function sizeButton(box) {
+  const b = elem("button", "size");
+  b.type = "button";
+  const show = (big) => {
+    box.classList.toggle("big", big);
+    b.setAttribute("aria-label", say(big ? "Make the player small" : "Make the player big"));
+    b.title = say(big ? "small again" : "bigger");
+    b.innerHTML = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path fill="none" ' +
+      `stroke="currentColor" stroke-width="1.5" d="${big ? "M6 2v4H2M8 12V8h4" : "M2 6V2h4M12 8v4H8"}"></path></svg>`;
+  };
+  b.addEventListener("click", () => show(!box.classList.contains("big")));
+  show(false);
+  return b;
+}
+
+// An empty box with a title and a close button. Opening another one replaces it. `label` is
+// "Player" or "Random moment".
+function openBox(label, title, opener) {
+  if (player) emptyBox(player.box);
+  const box = elem("section", "player panel");
+  box.setAttribute("aria-label", say(label));
+  const head = elem("div", "player-head");
+  const close = elem("button", "", "\u00d7");
+  close.type = "button";
+  close.setAttribute("aria-label", say(label === "Player" ? "Close the player" : "Close the random moment"));
+  close.addEventListener("click", closePlayer);
+  head.append(elem("span", "player-title", title), label === "Player" ? sizeButton(box) : "", close);
+  box.appendChild(head);
+  document.body.appendChild(box);
+  document.body.classList.add("playing");
+  player = { box, opener };
+  close.focus({ preventScroll: true });
+  return box;
+}
+
+// "Suggest this moment" copies one line, a link and a name, to send to the streamer by hand:
+// no account, and this page sends nothing. Without the clipboard (a site that is not on
+// https) the line is shown, marked for copying.
+function suggestButton(v, t, title) {
+  if (v.rm) return "";
+  if (features.suggest_changes === true) return changeButton(say("Suggest this moment"), { kind: "moment", v, t, title: "", about: streamName(v).name },
+    (b) => b.closest(".player"));
+  if (features.suggest === false) return "";
+  const b = elem("button", "suggest", say("Suggest this moment"));
+  b.type = "button";
+  b.title = say("copies a line that you can send to the streamer");
+  b.addEventListener("click", async () => {
+    const line = `${ytLink(v.yt, t)} ${title}`;
+    try {
+      await navigator.clipboard.writeText(line);
+      b.textContent = say("Copied. Send it to the streamer.");
+    } catch (_) {
+      const field = elem("input", "suggest");
+      field.readOnly = true;
+      field.value = line;
+      field.setAttribute("aria-label", say("copy this line and send it to the streamer"));
+      b.replaceWith(field);
+      field.focus();
+      field.select();
+    }
+  });
+  return b;
+}
+
+// The header's "Random moment": a small card first, so nobody lands in the middle of a
+// stream unasked. What it draws from is loaded by the first press.
+function mountRandom(meta) {
+  const b = elem("button");
+  b.id = "random-moment";
+  b.type = "button";
+  b.setAttribute("aria-label", say("Random moment"));
+  b.title = say("Random moment");
+  b.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="13" ' +
+    'height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"></rect><circle cx="5.3" cy="5.3" r="1.3" ' +
+    'fill="currentColor"></circle><circle cx="8" cy="8" r="1.3" fill="currentColor"></circle><circle cx="10.7" ' +
+    'cy="10.7" r="1.3" fill="currentColor"></circle></svg>';
+  b.appendChild(elem("span", "", say("Random moment")));
+  document.getElementById("theme-toggle").before(b);
+  let data = null;
+  b.addEventListener("click", async () => {
+    try {
+      data = data || await Promise.all([loadData("videos.json"), meta.moments ? loadData("moments.json") : [],
+        meta.chapters ? loadData("titles.json") : []]);
+    } catch (e) {
+      openBox("Random moment", say("Not loaded: {what}", { what: e.message }), b);
+      return;
+    }
+    const m = pickMoment(...data);
+    if (!m) return;
+    const v = data[0][m.id];
+    const box = openBox("Random moment", say("Random moment"), b);
+    const text = elem("div", "card-text");
+    const foot = elem("div", "card-foot");
+    const again = elem("button", "", say("Another one"));
+    again.type = "button";
+    again.addEventListener("click", () => b.click());
+    foot.append(videoLink(v, m.t, "", say("Open at {time}", { time: fmtTs(m.t) })), playButton(v, m.t, m.title, true), keepButton(v, m.t, m.title), again,
+      suggestButton(v, m.t, m.title));
+    text.append(elem("h3", "", m.title), elem("div", "side-meta", [v.date, streamName(v).name].filter(Boolean).join(" - ")), foot);
+    box.appendChild(text);
+    again.focus({ preventScroll: true });
+  });
+}
+
+// --- a helper's changes (T-074) and a fan's own list (T-076) ---------------------------
+// Both live in this browser alone. What a change needs is loaded by the first press; a site that
+// did not switch it on never loads it.
+let changing = null;
+function loadChanges() {
+  changing = changing || new Promise((done, failed) => {
+    const s = elem("script");
+    s.src = "suggest.js";
+    s.onload = done;
+    s.onerror = () => failed(new Error(say("{file}: not there", { file: "suggest.js" })));
+    document.head.append(s);
+  });
+  return changing;
+}
+
+// `what`: {kind: "subtitle" | "moment" | "place" | "challenge", ...}, as suggest.js reads it. The form opens
+// at the end of the element that `host` names, or of the button's own row.
+function changeButton(text, what, host) {
+  if (features.suggest_changes !== true || (what.was || "").length > 400) return "";
+  const b = elem("button", "change");
+  b.type = "button";
+  b.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 10l.6-2.4L8.4 1.8l1.8 1.8-5.8 5.8z" ' +
+    'fill="none" stroke="currentColor" stroke-width="1.4"></path></svg>';
+  b.append(text);
+  b.setAttribute("aria-expanded", "false");
+  b.addEventListener("click", async () => {
+    await loadChanges();
+    openChange(what, b, host ? host(b) : b.parentElement);
+  });
+  return b;
+}
+
+// Kept per folder: two sites of one address do not share a list.
+const here = (what) => `${what} ${location.pathname.replace(/[^/]*$/, "")}`;
+const unkept = {};      // a browser that keeps nothing: it holds until the page is closed
+
+function kept(what, none) {
+  try {
+    return JSON.parse(localStorage.getItem(here(what))) || unkept[what] || none;
+  } catch (_) {
+    return unkept[what] || none;
+  }
+}
+
+function keep(what, value) {
+  unkept[what] = value;
+  try {
+    localStorage.setItem(here(what), JSON.stringify(value));
+  } catch (_) { /* told by the page that shows it: keepsNothing() */ }
+  document.dispatchEvent(new Event(`kept-${what}`));
+}
+
+function keepsNothing() {
+  try {
+    localStorage.setItem(here("test"), "1");
+    localStorage.removeItem(here("test"));
+    return false;
+  } catch (_) {
+    return true;
+  }
+}
+
+function keptList() {
+  const list = kept("list", {});
+  const good = (i) => i && /^[\w-]{11}$/.test(i.y) && Number.isInteger(i.t) && Number.isInteger(i.s);
+  return { name: String(list.name || ""), items: Array.isArray(list.items) ? list.items.filter(good) : [] };
+}
+
+const listed = (list, v, t) => list.items.findIndex((i) => i.y === v.yt && i.t === Math.floor(t));
+
+// Puts a moment into the fan's list, or takes it out again.
+function keepButton(v, t, title, seconds) {
+  if (!v || !v.yt || features.my_list === false) return "";
+  const b = elem("button", "keep");
+  b.type = "button";
+  const show = () => {
+    const on = listed(keptList(), v, t) >= 0;
+    b.setAttribute("aria-pressed", String(on));
+    b.setAttribute("aria-label", say(on ? "Kept in my list: {title}, {time}" : "Keep in my list: {title}, {time}", { title, time: fmtTs(t) }));
+    b.innerHTML = `<svg width="10" height="12" viewBox="0 0 10 12" aria-hidden="true"><path d="M1.5 1h7v10L5 8 1.5 11z" ` +
+      `fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.4"></path></svg>`;
+    b.append(say(on ? "Kept" : "Keep"));
+  };
+  b.addEventListener("click", () => {
+    const list = keptList(), at = listed(list, v, t);
+    if (at >= 0) list.items.splice(at, 1);
+    else if (list.items.length >= LIST_MOST) return b.replaceChildren(say("The list is full, {n} moments", { n: LIST_MOST }));
+    else list.items.push({ y: v.yt, t: Math.floor(t), s: seconds || LIST_SECONDS });
+    keep("list", list);
+    document.getElementById("nav-moments").hidden = false;
+  });
+  b.show = show;
+  show();
+  return b;
+}
+document.addEventListener("kept-list", () => { for (const b of document.querySelectorAll("button.keep")) b.show(); });
+
+// Hands the reader a file that this page made; nothing leaves the browser.
+function saveFile(name, what) {
+  const a = elem("a");
+  a.href = URL.createObjectURL(new Blob([`${JSON.stringify(what, null, 1)}\n`], { type: "application/json" }));
+  a.download = `${[...fold(name).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "")].slice(0, 60).join("") || "list"}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return a.download;
+}
+const LIST_SECONDS = 20;       // of a moment that says nothing about its length
+
+// --- "Play here" -------------------------------------------------------------------
+// Nothing is asked of YouTube before the press: the frame is made by it and removed again
+// by closing. The site sends no referrer, and YouTube refuses to play without one, so this
+// one frame says which site it is on.
+let player = null;      // {box, opener} while the box is open
+
+function closePlayer() {
+  if (!player) return;
+  const { box, opener } = player;
+  player = null;
+  emptyBox(box);
+  document.body.classList.remove("playing");
+  if (opener.isConnected) opener.focus();
+}
+
+function openPlayer(v, t, title, opener) {
+  // pressed inside the box itself: give the keyboard back to what opened that
+  const box = openBox("Player", say("{title}, from {time}", { title, time: fmtTs(t) }),
+    player && player.box.contains(opener) ? player.opener : opener);
+  const frame = elem("iframe");
+  frame.title = title;
+  frame.referrerPolicy = "strict-origin-when-cross-origin";
+  frame.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+  frame.allowFullscreen = true;
+  frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(v.yt)}` +
+    `?autoplay=1&start=${Math.floor(t || 0)}`;
+  const foot = elem("div", "player-foot");
+  foot.append(elem("span", "", say("Plays from YouTube, which sees your visit.")),
+    videoLink(v, t, "", say("Open in a new tab")), keepButton(v, t, title), suggestButton(v, t, title));
+  box.append(frame, foot);
+}
+
+// An own clip (`src`) in the place of YouTube, with sound.
+function openClip(v, t, title, src, opener) {
+  const box = openBox("Player", title, opener);
+  const clip = elem("video");
+  clip.controls = clip.autoplay = clip.playsInline = true;
+  clip.src = src;
+  const foot = elem("div", "player-foot");
+  foot.append(videoLink(v, t, "", say("Open the stream here")), keepButton(v, t, title), suggestButton(v, t, title));
+  box.append(clip, foot);
+}
+
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePlayer(); });
+
+// The small button beside a moment's link, or an empty text where nothing can play here.
+// `label` writes the words beside the triangle; long lists leave them out.
+function playButton(v, t, title, label = false) {
+  if (!v || !v.yt || v.rm || features.play_here === false) return "";
+  const b = elem("button", "play");
+  b.type = "button";
+  b.title = say("Play here");
+  b.setAttribute("aria-label", say("Play here: {title}, {time}", { title, time: fmtTs(t) }));
+  b.innerHTML = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">' +
+    '<path d="M2 1l7 4-7 4z" fill="currentColor"></path></svg>';
+  if (label) b.append(say("Play here"));
+  b.addEventListener("click", () => openPlayer(v, t, title, b));
+  return b;
+}
+
+// Put a "Show N more" button into `box`, or empty it when nothing is left. A second
+// click while the first still loads does nothing; keyboard focus stays on the button.
+function showMore(box, left, step, onClick) {
+  const focused = box.contains(document.activeElement);
+  box.textContent = "";
+  if (left <= 0) return;
+  const b = elem("button", "", left > step ? say("Show {n} more of {all}", { n: step, all: left })
+    : say("Show {n} more", { n: left }));
+  b.type = "button";
+  let busy = false;
+  b.addEventListener("click", () => {
+    if (busy) return;
+    busy = true;
+    onClick();
+  });
+  box.appendChild(b);
+  if (focused) b.focus();
+}

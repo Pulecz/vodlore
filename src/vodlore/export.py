@@ -1,0 +1,683 @@
+"""Static-site export (M3) - DESIGN.md "Export" is the contract.
+
+Key mechanics:
+- Deterministic JSON (sort_keys, compact, ensure_ascii=False) + sha-gated writes
+  (export_state rows commit in batches, never before their file is written);
+  deletion pass runs LAST, only after a clean sweep, scoped to the regenerated
+  prefixes.
+- Incremental scope (rev 9): dirty words = dirty_words + words of export_dirty
+  videos; affected years = effective years of export_dirty videos + their
+  export_snapshot OLD years + years of dirty words' videos.
+- Per-year sweep bounds RAM: occurrences accumulate as JSON byte fragments, not
+  Python objects; COLD words spool per-year partials to one file
+  (site/.export-tmp) and assemble at the end - never an all-years accumulator.
+- Stopwords get no per-word files (the page cannot reach them, D-047).
+- Videos off the site (hidden, or removed from YouTube, D-104) are excluded from every
+  artifact and count (postings JOIN videos, never words.total); with `[site] keep_removed`
+  removed videos export with rm:1.
+- Takeouts (D-106) are out of the token blobs already; titles and chapters are cleaned here.
+- Routes, days and places younger than `[site] place_delay_days` are withheld (D-107).
+"""
+
+import errno, gzip, hashlib, json, os, shutil, time
+from collections import defaultdict
+from pathlib import Path
+
+from . import db, geo as geo_mod, theme, tiles as tiles_mod, tokens as tokens_mod
+from . import achievements as achievements_mod, clips as clips_mod, counters as counters_mod, landing, listen
+from . import feed, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
+from . import stats as stats_mod, takeout
+from . import translated, trips as trips_mod, year as year_mod
+from .search import Around, read_stopwords, slugify
+from .subs import track_lang
+from .tokenizer import REV, keys
+from .ui import console, progress, warn
+
+COLD_MAX = 2000          # occurrences; above = hot (v.json + year pages)
+PAGE_OCC = 10_000        # max occurrences per hot year page
+SHARD_SPLIT = 1 << 20    # gz bytes; larger 1-char shards split into 2-char
+# [site] keys not for the page
+SITE_PRIVATE = {"address", "colors", "hide_nights", "hold_minutes", "hold_words", "keep_removed", "never_random", "not_said_most", "place_delay_days", "preview"}
+STATE_BATCH = 500        # export_state rows per commit (a commit is an fsync)
+EFF_DATE = "COALESCE(date_override, stream_date)"
+EFF_TITLE = "COALESCE(title_override, title)"
+EFF_YEAR = f"COALESCE(substr({EFF_DATE}, 1, 4), 'undated')"
+
+
+def dumps(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def occ_fragment(vid, t, ctx, nth=0):
+    """One occurrence as the exact bytes dumps([vid, round(t * 10), ctx]) gives, with `nth`
+    behind when the word stands in ctx before: it is the one after that many equal ones.
+    Fragments are joined with commas into pages and cold-word files, so a year
+    of occurrences is held as bytes instead of millions of lists and strings."""
+    return b"[%d,%d,%s%s]" % (vid, round(t * 10), json.dumps(ctx, ensure_ascii=False).encode("utf-8"),
+                              b",%d" % nth if nth else b"")
+
+
+def cold_word_bytes(word, total, parts):
+    """The exact bytes of dumps({"w": word, "n": total, "occ": [...]}), built from
+    comma-joined fragment runs (sort_keys order: n, occ, w)."""
+    return (b'{"n":%d,"occ":[' % total + b",".join(parts) + b'],"w":'
+            + json.dumps(word, ensure_ascii=False).encode("utf-8") + b"}")
+
+
+class Spool:
+    """Cold words' per-year fragment runs: one append-only file plus an in-memory
+    {word_id: [(offset, length), ...]} index. RAM holds only the index; one file
+    replaces a file per cold word (120 k of them at practice size)."""
+
+    def __init__(self, path):
+        self.f = open(path, "w+b")
+        self.index, self.pos = defaultdict(list), 0
+
+    def add(self, wid, data):
+        self.f.write(data)
+        self.index[wid].append((self.pos, len(data)))
+        self.pos += len(data)
+
+    def parts(self, wid):
+        out = []
+        for off, n in self.index.get(wid, ()):
+            self.f.seek(off)
+            out.append(self.f.read(n))
+        return out
+
+    def close(self):
+        self.f.close()
+
+
+def data_dir_resolver(name):
+    """Packaged resource dir/file ('site' shell, 'stopwords.txt') with a
+    repo-checkout fallback for editable installs."""
+    pkg = Path(__file__).resolve().parent / name       # wheel: force-included here
+    if pkg.exists():
+        return pkg
+    repo = Path(__file__).resolve().parents[2] / name  # src/vodlore/../../<name>
+    if repo.exists():
+        return repo
+    raise SystemExit(f"packaged {name!r} not found - broken install?")
+
+
+class Writer:
+    """sha-gated emit + export_state bookkeeping + optional .gz siblings + dry-run.
+
+    The gate is the stored sha plus the file's existence (D-047): an unchanged
+    file is neither read nor rewritten. `verify` (--full) compares with the bytes
+    on disk instead. State rows are queued and committed in batches, always
+    AFTER their files exist; a crash loses at most one batch of rows, which the
+    next run repairs by comparing those files once."""
+
+    def __init__(self, conn, site_dir, gz=False, dry=False, verify=False):
+        self.conn, self.site, self.gz, self.dry = conn, Path(site_dir), gz, dry
+        self.verify = verify
+        self.state = dict(conn.execute("SELECT path, sha1 FROM export_state"))
+        self.generated, self.wrote, self.would = set(), 0, []
+        self.pending = []
+
+    def emit(self, rel, data):
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        self.generated.add(rel)
+        sha = hashlib.sha1(data).hexdigest()
+        if self.gz:
+            self.generated.add(rel + ".gz")
+        if self.dry:
+            if self.state.get(rel) != sha:
+                self.would.append(("write", rel))
+            return
+        path = self.site / rel
+        known = self.state.get(rel) == sha
+        wrote = False
+        if self.verify or not known or not path.exists():
+            wrote = db.write_if_changed(path, data)
+        self.wrote += wrote
+        gz_rel = rel + ".gz"
+        if self.gz and (wrote or not (self.site / gz_rel).exists()):
+            with open(self.site / gz_rel, "wb") as raw:
+                # mtime=0: deterministic bytes, or every export re-rsyncs the world
+                with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as z:
+                    z.write(data)
+        now = int(time.time())
+        for p in ([rel, gz_rel] if self.gz else [rel]):
+            if self.state.get(p) != sha:
+                self.state[p] = sha
+                self.pending.append((p, sha, now))
+        if len(self.pending) >= STATE_BATCH:
+            self.flush()
+
+    def link(self, rel, src):
+        """Place a large immutable file (map tiles) by hard link, or by copy when the
+        site is on another file system (D-068). Tracked by the source's identity
+        (inode, size, mtime), never hashed: reading a 1.5 GB corridor on every export
+        is the cost the sha gate exists to avoid (D-047). No .gz sibling."""
+        st = Path(src).stat()
+        ident = f"file:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}"
+        self.generated.add(rel)
+        if self.dry:
+            if self.state.get(rel) != ident:
+                self.would.append(("write", rel))
+            return
+        path = self.site / rel
+        if self.state.get(rel) == ident and path.exists() and not (
+                self.verify and not _placed(path, st)):
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".part")
+        tmp.unlink(missing_ok=True)
+        try:
+            os.link(src, tmp)
+        except OSError as e:
+            if e.errno != errno.EXDEV:
+                raise
+            shutil.copyfile(src, tmp)
+        os.replace(tmp, path)
+        self.wrote += 1
+        self.state[rel] = ident
+        self.pending.append((rel, ident, int(time.time())))
+
+    def flush(self):
+        """Commit the queued state rows; their files are already on disk."""
+        if self.pending:
+            with self.conn:
+                self.conn.executemany("INSERT OR REPLACE INTO export_state (path, sha1, "
+                                      "exported_at) VALUES (?,?,?)", self.pending)
+            self.pending.clear()
+
+    def delete_stale(self, in_scope):
+        """Remove state-tracked paths that are in the regenerated scope but were
+        not produced this run. Runs LAST, only after a clean sweep."""
+        stale = [p for p in self.state if p not in self.generated and in_scope(p)]
+        if self.dry:
+            self.would.extend(("delete", rel) for rel in stale)
+            return stale
+        self.flush()
+        for rel in stale:
+            (self.site / rel).unlink(missing_ok=True)
+        with self.conn:  # rows go after the files: a crash here re-deletes, harmlessly
+            self.conn.executemany("DELETE FROM export_state WHERE path=?",
+                                  ((rel,) for rel in stale))
+        return stale
+
+
+def _placed(path, st):
+    """--full's check of a linked file, without reading it: the same inode as its
+    source, or (a copy on another file system) the same size."""
+    p = path.stat()
+    return (p.st_dev, p.st_ino) == (st.st_dev, st.st_ino) or p.st_size == st.st_size
+
+
+def export(conn, cfg, root, full=False, gz=None, dry=False, today=None):
+    root, began = Path(root), time.time()
+    db.apply_visibility(conn, cfg)
+    nights.refresh(conn, root)               # an archive from before has no zones yet; a broken private.toml stops here (D-123)
+    if waiting := takeout.pending(conn):
+        raise SystemExit(f"export: {len(waiting)} video(s) still show what overrides.toml takes "
+                         f"out - run `vodlore index` first (nothing written)")
+    limit = geo_mod.place_limit(cfg, today)
+    hold = takeout.Held(cfg, geo_mod.fresh(conn, limit))
+    if look := hold.due(conn)[0]:
+        raise SystemExit(f"export: {len(look)} new video(s) still show what is said about hotels "
+                         f"- run `vodlore index` first (nothing written)")
+    if n := translated.pending(conn):
+        raise SystemExit(f"export: {n} translated track(s) are older than overrides.toml or "
+                         f"their original - run `vodlore index` first (nothing written)")
+    site = root / "site"
+    w = Writer(conn, site, gz=cfg.gzip if gz is None else gz, dry=dry, verify=full)
+    try:
+        stale = _export(conn, cfg, root, w, full, dry, limit, hold)
+    finally:
+        w.flush()  # a crashed run still records the files it wrote
+    if not dry:
+        db.ran(conn, "export", began)
+    for sentence in geo_mod.loud(cfg):
+        warn(sentence)
+    return stale
+
+
+def stopwords(cfg, root):
+    return set(read_stopwords(Path(root) / cfg.stopwords if cfg.stopwords
+                              else data_dir_resolver("stopwords.txt")))
+
+
+def _export(conn, cfg, root, w, full, dry, limit, hold):
+    trips = geo_mod.build(conn, limit, nights.on(cfg))  # rebuilt every run: a few sha-gated files per trip
+    tiles = tiles_mod.coverage(root, trips)  # fails before anything is written
+    colours = site_colours(cfg)  # so does a bad [site.colors]
+    preview.picture(cfg.site)
+    feed.address(cfg.site)
+    _copy_shell(w, conn, cfg.site)
+    w.emit("theme.css", colours)
+    stopset = stopwords(cfg, root)
+    shown = pictures.ready(conn, root)
+    never, unasked = takeout.never_random(cfg), takeout.not_said_most(cfg)
+    chapters = _emit_singles(conn, w, trips, tiles, root / tiles_mod.TILES, never, shown, hold, cfg.site)
+    for vid, path in shown.items():
+        w.link(f"data/pictures/{vid}.jpg", path)
+
+    diary = _diary(conn, limit, cfg, root)
+    for m in diary.get("data/moments.json", ()):      # files before the list that names them
+        for end in (".jpg", ".mp4") if "clip" in m else ():
+            w.link(f"data/clips/{m['clip']}{end}", root / clips_mod.DIR / f"{m['clip']}{end}")
+    for cid in diary.get("data/recap.json", ()):      # what a day of a trip shows (T-059)
+        w.emit(f"data/chapters/{cid}.json", dumps(_chapters_of(conn, cid, chapters)))
+    for name, obj in diary.items():
+        w.emit(name, dumps(obj))
+    if "data/places.json" in diary:
+        w.emit("data/countries.geojson", dumps(places_mod.outlines()))
+
+    totals = _nonhidden_totals(conn)
+    # a word that entered or left the stopword list gains or loses its files
+    flipped = stopset ^ _exported_stopwords(w.site, stopset)
+    dirty_words, dirty_vids, years = _scope(conn, full, totals, flipped)
+    console.print(f"export: {len(dirty_words)} dirty word(s), {len(dirty_vids)} dirty "
+                  f"video(s), years: {', '.join(sorted(years)) or '(none)'}"
+                  + (" [dry-run]" if dry else ""), soft_wrap=True)
+    stats = stats_mod.build(conn, len(totals))
+    w.emit(stats_mod.NAME, dumps(stats))
+    _sweep(conn, cfg, w, root, dirty_words, dirty_vids, years, stopset)
+    _emit_word_index(conn, w, stopset, totals, stats, [*never, *unasked])
+    into = translated.emit(conn, w, stopset, _emit_shards)
+    # meta.json carries the stopword list and goes LAST: a crash before this line
+    # leaves the old list on disk, so the next run still sees which words flipped
+    site = {k: v for k, v in cfg.site.items() if k not in SITE_PRIVATE}
+    meta = {"site": site, "features": cfg.features, "stopwords": sorted(stopset),
+            "ctx_pad": cfg.ctx_pad, "tokenizer_rev": REV, "page_occ": PAGE_OCC}
+    if tiles["world"]:
+        meta["world_tiles"] = tiles["world"]  # the globe base under data/tiles/ (D-068)
+    if tiles["satellite"]:
+        meta["satellite_tiles"] = tiles["satellite"]  # D-096
+    if shown:
+        meta["pictures"] = len(shown)
+    if feed.address(cfg.site):
+        meta["feed"] = feed.NAME
+    if drawn := sum(1 for _, found in chapters if any(len(c) == 2 for c in found)):
+        meta["chapters"] = drawn  # videos with chapters: the random button has something
+    if into:
+        meta["tr"], meta["tr_rev"] = into, translated.rev(conn)  # languages under data/tr/ (D-093)
+    if diary:
+        meta["diary_rev"] = _diary_rev(diary)
+    if "data/places.json" in diary:
+        meta["countries"] = sum(1 for c in diary["data/places.json"]["countries"] if c[4])
+    if "data/moments.json" in diary:
+        meta["moments"] = len(diary["data/moments.json"])
+    if "data/recap.json" in diary:
+        meta["recap"] = len(diary["data/recap.json"])  # collections with a page of their own
+    if year_mod.NAME in diary:
+        meta["years"] = len(diary[year_mod.NAME])     # each has a page (D-144)
+    if "data/counters.json" in diary:             # the ones a helper may count for, by name
+        meta["counters"] = [[c["id"], c["name"], c.get("trip")] for c in diary["data/counters.json"] if "every" not in c]
+    if "data/achievements.json" in diary:
+        meta["achievements"] = len(diary["data/achievements.json"])
+    w.emit("data/meta.json", dumps(meta))
+
+    stale = w.delete_stale(_scope_matcher(conn, dirty_words, dirty_vids))
+    if dry:
+        for op, rel in w.would:
+            print(f"  would {op}: {rel}")
+        print(f"export --dry-run: {sum(1 for o, _ in w.would if o == 'write')} write(s), "
+              f"{sum(1 for o, _ in w.would if o == 'delete')} delete(s)")
+        return w.would
+    with conn:
+        for vid, y, h in conn.execute(
+                f"SELECT id, {EFF_YEAR}, off_site FROM videos").fetchall():
+            snap = dumps({"h": h, "y": y})
+            conn.execute("UPDATE videos SET export_snapshot=? WHERE id=? "
+                         "AND export_snapshot IS NOT ?", (snap, vid, snap))
+        conn.execute("DELETE FROM dirty_words")
+        conn.execute("UPDATE videos SET export_dirty=0")
+    console.print(f"export: {w.wrote} file(s) written, {len(stale)} deleted, "
+                  f"{len(w.generated)} tracked", soft_wrap=True)
+    return w.wrote
+
+
+def _chapters_of(conn, cid, titles):
+    """{video: [[seconds, name], ...]} of a collection, without what never comes up by chance
+    (D-114). titles.json has it too, with every other stream: 1 MB for one day of a trip."""
+    mine = {v for (v,) in conn.execute("SELECT video_id FROM video_collections WHERE collection_id=?", (cid,))}
+    return {str(vid): plain for vid, marked in titles if vid in mine
+            and (plain := [c for c in marked if len(c) == 2])}
+
+
+def _exported_stopwords(site, default):
+    """The stopword list of the last finished export (from its meta.json);
+    `default` when there is none to compare with."""
+    try:
+        return set(json.loads((site / "data" / "meta.json").read_text(
+            encoding="utf-8"))["stopwords"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return default
+
+
+def site_colours(cfg):
+    """theme.css for this archive's `[site.colors]`; SystemExit on a bad entry (D-078)."""
+    app = (data_dir_resolver("site") / "app.css").read_text(encoding="utf-8")
+    return theme.theme_css(cfg.site, theme.tokens(app))
+
+
+def _copy_shell(w, conn, site):
+    shell = data_dir_resolver("site")
+    # one in ten without a day: the archive is young, and the oldest day known is not its first
+    n, since = conn.execute(f"SELECT COUNT(*), CASE WHEN COUNT({EFF_DATE}) * 10 >= COUNT(*) * 9 THEN "
+                            f"substr(MIN({EFF_DATE}), 1, 4) END FROM videos WHERE off_site=0").fetchone()
+    for f in sorted(shell.iterdir()):
+        if f.suffix == ".html":
+            w.emit(f.name, preview.head(f.name, f.read_text(encoding="utf-8"), site, n, since))
+        elif f.suffix in (".js", ".css"):
+            w.emit(f.name, f.read_bytes())
+    for f in sorted((shell / "lang").glob("*.json")):          # the words of the other languages (D-140)
+        w.emit(f"lang/{f.name}", f.read_bytes())
+    w.emit("icon.svg", preview.icon(site))
+    # the map page's library, fonts and icons, unchanged (D-059); no other page loads them
+    for f in sorted((shell / "vendor").rglob("*")):
+        if f.is_file():
+            w.emit(f.relative_to(shell).as_posix(), f.read_bytes())
+
+
+def _diary(conn, limit, cfg, root):
+    """What the diary files put on the site: {file name: object}. Built the same way by the
+    export and by `diary_pending`; a place waits like a route does (D-107)."""
+    out = {}
+    waiting = geo_mod.fresh(conn, limit)
+    clips = clips_mod.ready(conn, cfg, root, waiting) if cfg else {}
+    for name, found in (("data/places.json", places_mod.build(conn, waiting)),
+                        ("data/moments.json", moments_mod.build(conn, waiting, clips)),
+                        ("data/achievements.json", achievements_mod.build(conn, root, waiting)),
+                        ("data/recap.json", recap_mod.build(conn, waiting)),
+                        ("data/counters.json", counters_mod.build(conn, waiting)),
+                        (year_mod.NAME, year_mod.build(conn, waiting))):
+        if found:
+            out[name] = found
+    return out
+
+
+def _diary_rev(diary):
+    return hashlib.sha1("".join(k + dumps(v) for k, v in sorted(diary.items()))
+                        .encode("utf-8")).hexdigest()[:12] if diary else None
+
+
+def diary_pending(conn, site_dir, limit, cfg=None):
+    """True when the site shows another diary than the files say. `update` runs the export
+    then: a new visit marks no video dirty, and a place may only have grown old enough."""
+    try:
+        meta = json.loads((Path(site_dir) / "data" / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    return (meta.get("tr_rev") != translated.rev(conn)
+            or meta.get("pictures", 0) != len(pictures.ready(conn, Path(site_dir).parent))
+            or meta.get("diary_rev") != _diary_rev(_diary(conn, limit, cfg, Path(site_dir).parent)))
+
+
+def _emit_singles(conn, w, trips, tiles, tdir, quiet, shown, hold, site):
+    videos, timeline, titles, blocked = {}, {}, [], takeout.blocked_of(conn)
+    into = translated.of_site(conn)
+    for vid, yid, title, date, dur, rm, subs_path, cuts, held in conn.execute(
+            f"SELECT id, youtube_id, {EFF_TITLE}, {EFF_DATE}, duration, "
+            f"yt_removed_at IS NOT NULL, "
+            f"CASE WHEN subs_status='fetched' THEN subs_path END, cuts, held "
+            f"FROM videos WHERE off_site=0 ORDER BY id"):
+        cols = [c for (c,) in conn.execute(
+            "SELECT collection_id FROM video_collections WHERE video_id=? "
+            "ORDER BY collection_id", (vid,))]
+        entry = {"yt": yid, "title": takeout.clean(title, blocked), "date": date, "dur": int(dur or 0),
+                 "cols": cols}
+        if rm:
+            entry["rm"] = 1
+        if vid in shown:
+            entry["pic"] = 1
+        lang = track_lang(subs_path)  # the indexed track's language (D-066)
+        if lang:
+            entry["lang"] = lang
+        if listen.is_heard(subs_path):
+            entry["heard"] = 1               # words by a program at home, the page says so (D-133)
+        if tr := [to for to, vids in into.items() if vid in vids]:
+            entry["tr"] = tr
+        videos[str(vid)] = entry
+        day = date or "undated"
+        t = timeline.setdefault(day, {"n": 0, "hours": 0, "ids": []})
+        t["n"] += 1
+        t["hours"] += (dur or 0) / 3600
+        t["ids"].append(vid)
+        cuts, wait = json.loads(takeout.spans(cuts, held) or "[]"), hold.words if vid in hold.fresh else ()
+        chapters = [[int(t), c] for t, c in ((t, takeout.clean(c, blocked)) for t, c in conn.execute(
+            "SELECT t, title FROM chapters WHERE video_id=? ORDER BY seq", (vid,)))
+            if c and not takeout.in_cut(t, cuts) and not takeout.names(c, wait)]
+        if chapters:
+            whole = takeout.names(title, quiet)
+            for c in chapters:  # a third entry: the random button passes it by (D-114)
+                if whole or takeout.names(c[1], quiet):
+                    c.append(1)
+            titles.append([vid, chapters])
+    for t in timeline.values():
+        t["hours"] = round(t["hours"], 2)
+    w.emit("data/videos.json", dumps(videos))
+    if feed.address(site):
+        w.emit(feed.NAME, feed.atom(site, videos, hold))
+    w.emit("data/timeline.json", dumps(timeline))
+    w.emit("data/titles.json", dumps(titles))
+
+    for trip in trips.values():  # before collections.json: see geo.export_pending
+        base = f"data/geo/{trip['slug']}/"
+        w.emit(base + "routes.geojson", dumps(trip["routes"]))
+        w.emit(base + "markers.json", dumps(trip["markers"]))
+        w.emit(base + "track.json", dumps(trip["track"]))
+    small = trips_mod.build(conn, trips)  # the home and Words pages' own trip file (D-087)
+    if small:
+        w.emit("data/trips.json", dumps(small))
+    for name in [tiles["world"], tiles["satellite"], *tiles["corridors"].values()]:  # also before it
+        if name:
+            w.link(f"data/tiles/{name}", tdir / name)
+    collections = {}
+    for cid, slug, title, kind, color, sort in conn.execute(
+            "SELECT id, slug, title, kind, color, sort FROM collections ORDER BY id"):
+        (n,) = conn.execute(
+            "SELECT count(*) FROM video_collections vc JOIN videos v ON v.id=vc.video_id"
+            " WHERE vc.collection_id=? AND v.off_site=0", (cid,)).fetchone()
+        entry = {"slug": slug, "title": title, "kind": kind, "color": color, "sort": sort,
+                 "n": n}
+        if cid in trips:  # only trips with geo: other archives' bytes stay the same
+            entry["has_geo"] = 1
+            entry["bbox"] = trips[cid]["bbox"]
+            entry["geo_rev"] = trips[cid]["rev"]  # also a cache key for the map page
+            if cid in tiles["corridors"]:
+                entry["has_tiles"] = 1  # data/tiles/<slug>.pmtiles (D-068)
+        collections[str(cid)] = entry
+    w.emit("data/collections.json", dumps(collections))
+    return titles
+
+
+def _scope(conn, full, totals, flipped=()):
+    """(dirty word rows {id: (word, slug, nonhidden_total)}, export_dirty video ids,
+    affected year keys). The dirty word ids sit in a TEMP table, never in a
+    `IN (?,?,...)` list: one SQL variable per word hits SQLite's variable limit
+    (250,000 here) on a large vocabulary."""
+    conn.execute("CREATE TEMP TABLE IF NOT EXISTS scope_words "
+                 "(word_id INTEGER PRIMARY KEY)")
+    conn.execute("DELETE FROM scope_words")
+    if full:
+        conn.execute("INSERT INTO scope_words SELECT id FROM words")
+        vids = [v for (v,) in conn.execute("SELECT id FROM videos")]
+        years = {y for (y,) in conn.execute(f"SELECT DISTINCT {EFF_YEAR} FROM videos "
+                                            f"WHERE off_site=0 AND indexed_at IS NOT NULL")}
+    else:
+        conn.execute(
+            """INSERT OR IGNORE INTO scope_words
+                 SELECT word_id FROM dirty_words
+                 UNION SELECT word_id FROM postings WHERE video_id IN
+                   (SELECT id FROM videos WHERE export_dirty=1)""")
+        conn.executemany("INSERT OR IGNORE INTO scope_words "
+                         "SELECT id FROM words WHERE word=?", ((x,) for x in flipped))
+        vids = [v for (v,) in conn.execute("SELECT id FROM videos WHERE export_dirty=1")]
+        years = set()
+        for (y,) in conn.execute(f"SELECT {EFF_YEAR} FROM videos WHERE export_dirty=1"):
+            years.add(y)
+        for (snap,) in conn.execute(
+                "SELECT export_snapshot FROM videos WHERE export_dirty=1 "
+                "AND export_snapshot IS NOT NULL"):
+            years.add(json.loads(snap)["y"])  # the OLD year a moved video vacated
+        for (y,) in conn.execute(
+                f"SELECT DISTINCT {EFF_YEAR} FROM videos v JOIN postings p "
+                f"ON p.video_id=v.id WHERE v.off_site=0 AND p.word_id IN "
+                f"(SELECT word_id FROM scope_words)"):
+            years.add(y)  # cold words' single files span all their years
+    word_rows = conn.execute("SELECT id, word, slug FROM words WHERE id IN "
+                             "(SELECT word_id FROM scope_words)").fetchall()
+    conn.commit()  # closes the implicit transaction; TEMP rows are not archive data
+    return ({wid: (word, slug, totals.get(wid, 0)) for wid, word, slug in word_rows},
+            vids, years)
+
+
+def _nonhidden_totals(conn):
+    """{word_id: occurrences in non-hidden videos}, every word, one pass."""
+    return dict(conn.execute(
+        "SELECT p.word_id, SUM(p.n) FROM postings p JOIN videos v ON v.id=p.video_id "
+        "WHERE v.off_site=0 GROUP BY p.word_id"))
+
+
+def _sweep(conn, cfg, w, root, dirty_words, dirty_vids, years, stopset):
+    """Per-year decode: emit hot year pages + tokens files; spool cold partials."""
+    by_word = {word: (wid, slug, total) for wid, (word, slug, total) in dirty_words.items()}
+    dirty_keys = set(by_word) - stopset
+    dirty_vidset = set(dirty_vids)
+    tmp = root / "site" / ".export-tmp"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True, exist_ok=True)
+    spool = Spool(tmp / "cold.bin")
+
+    try:
+        with progress() as prog:
+            task = prog.add_task("export sweep", total=len(years))
+            for year in sorted(years):
+                prog.update(task, description=f"sweep {year}")
+                # word -> [bytearray, ...] THIS year only; each bytearray is one
+                # page: up to PAGE_OCC comma-joined occurrence fragments
+                pages, counts = defaultdict(list), defaultdict(int)
+                rows = conn.execute(
+                    f"SELECT v.id, t.blob FROM videos v JOIN tokens t ON t.video_id=v.id "
+                    f"WHERE v.off_site=0 AND {EFF_YEAR}=? ORDER BY {EFF_DATE}, v.id",
+                    (year,)).fetchall()
+                for vid, blob in rows:
+                    words = tokens_mod.decode(blob)
+                    around = Around(words)
+                    for i, (t, raw) in enumerate(words):
+                        if dirty_keys.isdisjoint(keys(raw)):
+                            continue
+                        for tok, ctx, nth in around.moments(i):
+                            if tok not in dirty_keys:
+                                continue
+                            frag = occ_fragment(vid, t, ctx, nth)
+                            n = counts[tok]
+                            if n % PAGE_OCC:
+                                page = pages[tok][-1]
+                                page += b","
+                                page += frag
+                            else:
+                                pages[tok].append(bytearray(frag))
+                            counts[tok] = n + 1
+                    if vid in dirty_vidset:
+                        w.emit(f"data/tokens/{vid}.json",
+                               dumps([[round(t * 10), raw] for t, raw in words]))
+                for word, word_pages in pages.items():
+                    wid, slug, total = by_word[word]
+                    if total > COLD_MAX:  # hot: year pages now, v.json later
+                        for i, page in enumerate(word_pages):
+                            w.emit(f"data/words/{slug}/{year}-{i}.json",
+                                   b"[" + page + b"]")
+                    else:  # cold: spool, assemble after all years
+                        spool.add(wid, b",".join(word_pages))
+                prog.advance(task)
+
+        for wid, (word, slug, total) in dirty_words.items():
+            if total == 0 or word in stopset:
+                continue  # vanished word or stopword: no file; deletion pass cleans up
+            if total > COLD_MAX:
+                v = conn.execute(
+                    "SELECT p.video_id, p.n FROM postings p JOIN videos vv "
+                    "ON vv.id=p.video_id WHERE p.word_id=? AND vv.off_site=0 "
+                    "ORDER BY p.video_id", (wid,)).fetchall()
+                w.emit(f"data/words/{slug}/v.json", dumps([list(r) for r in v]))
+            else:
+                w.emit(f"data/words/{slug}.json",
+                       cold_word_bytes(word, total, spool.parts(wid)))
+    finally:
+        spool.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    # tokens for export_dirty videos in UNAFFECTED years can't exist (a dirty
+    # video's year is always in scope), but a dirty video with no blob (subs
+    # pending) generates nothing - deletion scope handles a formerly-exported one.
+
+
+def _emit_word_index(conn, w, stopset, totals, stats, quiet):
+    rows = conn.execute("SELECT w.id, w.word, w.slug FROM words w").fetchall()
+    entries = [(word, totals.get(wid, 0), slug, wid) for wid, word, slug in rows
+               if totals.get(wid, 0) > 0 and word not in stopset]
+    w.emit("data/words/top.json", dumps(
+        landing.build(conn, [(word, n, wid) for word, n, _, wid in entries], stats, stopset, quiet)))
+    _emit_shards(w, "data/words/", {word: [n, slug] for word, n, slug, _ in entries},
+                 {word: slug for word, _, slug, _ in entries})
+
+
+def _emit_shards(w, base, entries, slugs=None):
+    """`{word: value}` as index files, by the rule of shard_names; the page's `shardEntry`
+    finds a word in them."""
+    slugs = slugs or {word: slugify(word) for word in entries}
+    shards = defaultdict(dict)
+    for word, val in entries.items():
+        shards[slugs[word][0]][word] = val
+    for c, words in sorted(shards.items()):
+        payload = dumps(words)
+        if len(gzip.compress(payload.encode("utf-8"))) > SHARD_SPLIT:
+            two = defaultdict(dict)
+            for word, val in words.items():
+                two[shard_names(word, slugs[word])[0]][word] = val
+            for c2, sub in sorted(two.items()):
+                w.emit(f"{base}index-{c2}.json", dumps(sub))
+        else:
+            w.emit(f"{base}index-{c}.json", dumps(words))
+
+
+def shard_names(word, slug):
+    """(split, unsplit) index shard keys of a word (D-067); `shardNames` in
+    site/wordlib.js mirrors it from the word alone. Unsplit: the slug's first char.
+    Split: its first two, except that every word with no ASCII letter or digit has
+    the slug prefix `w_` (D-046), which would split into one shard as big as before;
+    those go by the 256-code-point block of their first character instead
+    (`w_c5` holds Hangul syllables from U+C500), one shard per block."""
+    two = slug[:2]
+    if two == "w_":
+        two = f"w_{ord(word[0]) >> 8:x}"
+    return two, slug[0]
+
+
+def _scope_matcher(conn, dirty_words, dirty_vids):
+    """Predicate: is this export_state path inside the regenerated scope?
+    A word path is in scope when its slug belongs to a dirty word, or to no word
+    at all (an orphan: the leftover of an older slug rule, D-046)."""
+    dirty_slugs = {slug for _, slug, _ in dirty_words.values()}
+    all_slugs = {slug for (slug,) in conn.execute("SELECT slug FROM words")}
+    tok = {f"data/tokens/{v}.json" for v in dirty_vids}
+    prefix = "data/words/"
+
+    def in_scope(path):
+        if not path.startswith("data/"):
+            return True                      # site shell files: always regenerated
+        base = path[:-3] if path.endswith(".gz") else path
+        if base in tok or base.startswith(("data/geo/", "data/tiles/", "data/clips/", "data/pictures/", "data/tr/",
+                                                 "data/chapters/")):  # every run
+            return True
+        if base.startswith(prefix):
+            if base.startswith("data/words/index-") or base == "data/words/top.json":
+                return True
+            # 'data/words/<slug>.json' (cold) or 'data/words/<slug>/...' (hot)
+            slug = base[len(prefix):].split("/", 1)[0].removesuffix(".json")
+            return slug in dirty_slugs or slug not in all_slugs
+        return base in ("data/meta.json", "data/videos.json", "data/timeline.json",
+                        "data/titles.json", "data/collections.json", "data/trips.json",
+                        "data/places.json", "data/countries.geojson", "data/stats.json",
+                        "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME,
+                        "data/ngrams.json")  # no longer written (D-085): goes away
+    return in_scope

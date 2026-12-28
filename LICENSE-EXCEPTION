@@ -1,0 +1,33 @@
+vodlore Website Exception, version 1.0
+
+This is an additional permission under section 7 of the GNU Affero General Public License,
+version 3 ("AGPLv3"). It applies to vodlore ("the Program"), whose licence is the AGPLv3 or,
+at your option, any later version; the full text is in the file LICENSE.
+
+1. What it covers
+
+"Website" means what running the Program writes for visitors to look at: pages, style sheets,
+scripts, pictures and data files, including the parts of the Program's own page shell that it
+copies into them.
+
+2. What you may do
+
+You may use, copy, change, publish and sell a Website, whole or in part, for any purpose. None
+of the conditions of the AGPLv3 apply to it: you do not have to offer source code, keep a
+notice, or name the Program. As far as the law allows, the copyright holders of the Program
+dedicate the parts of it that a Website contains to the public under the Creative Commons CC0
+1.0 Universal Public Domain Dedication.
+
+3. What it does not cover
+
+a) The Program itself. Whoever passes it on, changed or not, or lets others use a changed
+   version of it over a network, follows the AGPLv3.
+b) Parts of the Program that are in a Website only because somebody changed the Program so that
+   it copies more of itself than its pages need.
+c) The work of others: the map programs, fonts and icons, whose notices are in
+   vendor/LICENSES.txt of every Website, map data, and what the operator puts in, such as
+   captions, titles and pictures.
+
+4. Without it
+
+You may remove this permission from your copy of the Program. The AGPLv3 allows that.

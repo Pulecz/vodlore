@@ -1,0 +1,1419 @@
+# vodlore operator manual
+
+vodlore turns one streamer's YouTube VOD channel into a searchable archive: every
+stream findable by **what was said** (word search — available now), **where**
+(maps, from M5), and **when** (dates, chapters — available now). It never
+downloads full videos; it collects metadata and subtitles and builds a database
+you can query and (from M3) publish as a static website.
+
+This manual covers what is built today (milestones M1–M3): the full loop from
+channel to published website.
+
+## Concepts
+
+- **An archive is just a folder.** You create it with `vodlore init`, it holds a
+  config file (`vodlore.toml`), a database (`archive.db`), and a `data/` directory.
+  One archive per streamer. Delete the folder, the archive is gone — nothing is
+  stored anywhere else. All commands run from inside the folder (or use
+  `vodlore -C /path/to/archive <command>` from anywhere).
+- **A video row** is what vodlore knows about one VOD: title, date, duration,
+  chapter list, where its subtitle file lives, and its pipeline status.
+- **The date** of a video is the day it was RECORDED, taken from the first source that has
+  one: your manual override; a date written at the start or end of the title (`2017 05 14
+  - Lake walk`, `Harbour day 2 2023 08 14`, `[2023/08/14] Harbour`, `Harbour - Aug 14 2023 Part 2`;
+  not `1/8/2024`, which two countries read differently); YouTube's stream timestamp for a
+  real live stream; and last the upload day, marked `upload-approx`. VOD channels
+  re-upload old streams years later, which is why the title outranks YouTube's timestamps.
+  A title date later than the upload is ignored. When nothing is known the video sits in
+  an honest "undated" bucket (visible in `status`, never silently dropped). Titles are
+  read at `discover`, so videos are dated before they are fetched. To ignore titles
+  entirely set `[channel] title_date = false`.
+- **An override** is a per-video manual correction you write into
+  `data/overrides.toml`. It always wins.
+- **A collection** groups videos into trips or tags; a video can be in many.
+  Membership lives in `data/collections/<slug>.toml` files you edit by hand —
+  see "Collections" below.
+- **Subtitle status** per video: `pending` (not tried yet), `fetched` (subs on
+  disk), `none` (YouTube has no captions), `error` (temporary failure — retried
+  automatically next run), `unavailable` (members-only / age-gated / private —
+  skipped from now on; `fetch --retry-unavailable` forces another try).
+
+## Prerequisites
+
+- Linux or macOS.
+- [uv](https://docs.astral.sh/uv/) (Python environment manager) — Python 3.12+.
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) on PATH — used by `discover`/`fetch`.
+- ffmpeg — only needed for supercuts (`super`); everything else works without it.
+
+Install from the repo checkout: `uv tool install .` puts a `vodlore` command on
+your PATH (or run everything as `uv run vodlore …` inside the repo).
+
+Run `vodlore check` any time to verify all of the above — it is always the first
+debugging step.
+
+## Command reference
+
+### `vodlore init [DIR]`
+
+Creates a new archive in DIR (default: current directory). Refuses a non-empty
+directory unless you pass `--force`; never overwrites an existing archive.
+Writes `vodlore.toml` (edit it next), `archive.db`, `data/` dirs, and a
+`.gitignore`. `--no-fts` skips the optional search accelerator (results stay
+identical, queries at full scale get a bit slower).
+
+After init, run `vodlore setup`, or open `vodlore.toml` and set the channel by hand:
+
+```toml
+[channel]
+urls = ["https://www.youtube.com/@YourStreamerVods/streams"]
+```
+
+### `vodlore setup`
+
+Opens a page in your browser that asks, in six short steps, for the settings worth a
+thought before the site is public: the channel, what stays private, name and colour, what
+visitors can press, how a trip is told, and translation. Every step can be skipped, and
+"Skip setup" writes nothing. Run it again at any time: it shows today's answers, and the
+last page lists them all with a link to change one.
+
+- **What it writes:** only answers that changed, into `vodlore.toml`, and the words that
+  never appear into `data/overrides.toml`. Your comments and all other lines stay. The file
+  as it was before is kept as `vodlore.toml.before-setup`; the next run that changes
+  something replaces it. The page never sees your cookies line.
+- **Which archive:** the first page and the foot of every step name it, with its folder.
+  To try things out, make a second archive (`vodlore init`) and run setup there.
+- **Taking it back:** "Undo all of this" on the last page puts back both files as they were
+  when setup started. Later, copy `vodlore.toml.before-setup` over `vodlore.toml`.
+- **What comes next:** the last page names the commands that bring the answers to the site.
+  `vodlore export` is among them, because `vodlore update` alone does not export when only a
+  setting changed.
+- **Translation:** under each language you choose every stream or single trips, and see how
+  long each takes on a graphics card. That can be weeks for a whole channel. `vodlore
+  translate` can be stopped with Ctrl-C and goes on where it stopped; `index` and `export`
+  bring what is done to the site.
+- **Taking a channel link away:** every stream that no other link lists leaves the site at
+  the next update. The page says up to how many and asks again. Their text stays on your
+  computer and comes back with the link.
+- **Who can open it:** this computer only, with a key in the address that is made anew for
+  each run. It ends when you close it, with Ctrl-C, or after half an hour without a press.
+- **On a server without a screen:** run `vodlore setup --port 8123` there, and on your own
+  computer `ssh -L 8123:127.0.0.1:8123 THE_SERVER`. Then open the printed address on your
+  own computer. `--no-browser` only prints the address.
+
+### `vodlore admin`
+
+Opens the admin's desk in your browser: one page for everything that waits for you, and
+for doing by hand what automation got wrong. It answers this computer only, like `vodlore
+setup`, and takes the same `--port` and `--no-browser`. Nothing you change there is on the
+site before you press "Put them on the site", which runs `vodlore index` and `vodlore
+export`.
+
+- **Streams**: see "Sorting streams on the desk".
+- **Waiting** lists new streams in no trip, corrections that do not fit any more, minutes
+  that are held back, minutes in which somebody asked to keep something out, and streams
+  without captions. Beside it stands what is protected and what you did today. Every
+  change has its "Undo", and "Undo all of it" gives back the files of this morning, byte
+  for byte.
+- **Subtitles**: see "Correcting subtitles".
+- **Map**: see "The map, drawn by hand".
+- **Counters**: see "Counters", and challenges in "What a trip's page tells".
+- **Year**: see "The page of a year".
+
+What you did is remembered in `data/desk.json`, the last 300 changes. It also holds the
+private places you changed: keep it to yourself, like `data/private.toml`.
+
+### `vodlore discover`
+
+Scans the channel (fast, one request per page of the listing) and creates one
+row per video — ids and titles only. Also notices videos that vanished from the
+channel and marks them removed (the row and its search entries stay; links are
+marked dead; nothing is ever re-hosted).
+
+### `vodlore fetch`
+
+Works through videos that still need data: ONE yt-dlp call per video downloads
+its metadata (`data/info/…info.json`) and auto-generated subtitles
+(`data/subs/…`). Flags:
+
+- `--limit N` — stop after N videos (recommended for the first load, see below).
+- `--retry-none` — also retry old videos YouTube reported captionless. Fresh
+  videos retry automatically for the first `retry_none_days` (captions often
+  appear hours-to-days after a stream). Run it once on an archive fetched before
+  2026-12-12: earlier versions stored a refused answer as `none` (see "Rate
+  limits", the third halt).
+- `--retry-unavailable` — also retry members-only/age-gated/private rows.
+
+Progress is committed per video — interrupting loses nothing; the next run
+resumes exactly where it stopped.
+
+**Which captions.** vodlore fetches each video's auto-captions in the
+**original spoken language** (`[channel] sub_lang = ".*-orig"` — a yt-dlp
+`--sub-langs` expression). A Korean stream is indexed in Korean, an English one
+in English; the archive is multilingual on purpose, because the index answers
+"where was this word *said*". Do not set a fixed language like `"en"` unless
+every stream is spoken in it: for any other stream YouTube would hand out a
+machine translation — not what was said, and throttled so hard that `fetch`
+halts (`vodlore check` warns about this setting).
+
+**Rate limits.** vodlore sleeps a random interval between calls
+(`[ytdlp] sleep_min/max`) and HALTS the run after a few consecutive refusals —
+retrying harder makes it worse. A halted run exits nonzero; just run again
+later (a cron job does this naturally). A video that fails is parked and
+retried *after* the untried ones, so a few bad videos never block the queue.
+Three different halts, told apart by the message:
+
+- **"subtitle downloads refused (HTTP 429) while the player API still
+  answers"** — only caption downloads fail. Nearly always a translated track:
+  check `sub_lang` (above). With `".*-orig"` already set, the subtitle
+  endpoint itself is throttling; wait and re-run. The video's title, date and
+  chapters are fetched anyway (a green `metadata` line).
+- **"answers without video formats or caption tracks"** — YouTube answered,
+  but with an empty answer: no formats, no captions, no error. A quiet bot
+  check. Each such video prints `refused` and is parked as `error` (retried,
+  never given up on); wait and re-run, and try the remedies below.
+- **"rate-limits / bot challenges"** — YouTube refuses this client entirely
+  ("confirm you're not a bot"). Remedies, in this order:
+
+1. **Update yt-dlp** (`yt-dlp -U` or your package manager). YouTube's bot
+   detection changes faster than packaged releases; a stale yt-dlp is the most
+   common cause of a seemingly permanent block.
+2. **Cookies** — being signed in raises the limits a lot. Set
+   `[ytdlp] cookies = "cookies.txt"` (path relative to the archive), or pass
+   `--cookies PATH` to `discover`/`fetch`/`update`/`super` for one run. The
+   file must be **Netscape format**: export it with the "Get cookies.txt
+   LOCALLY" browser extension. A raw browser JSON export will NOT work —
+   `vodlore check` tells the two apart and names the fix. With cookies, lower
+   the sleeps to `0.2`/`0.8`.
+
+**Cookie hygiene** — that file holds live account tokens:
+
+- Use a **throwaway account**, never your main one — accounts doing bulk
+  metadata scraping can get flagged.
+- Export from a **private window, then close it**. YouTube rotates the tokens
+  of a session that keeps browsing, which kills your export within hours —
+  the private-window trick freezes them.
+- `chmod 600 cookies.txt`, and never commit it — `vodlore init`'s `.gitignore`
+  already ignores `cookies.txt`. If an export ever leaks, change the account
+  password: that invalidates all of its sessions.
+
+**The first load is the slow one.** ~3000 videos means days-to-weeks of polite
+batching (`fetch --limit 200` per run, or a cron job). Steady state is one new
+video a day — trivial.
+
+### `vodlore ingest DIR`
+
+The offline alternative to `fetch`: point it at a folder of existing yt-dlp
+downloads (`<title> [youtube-id].ext` naming). Subtitle files are copied into
+the archive (`--symlink` to link instead), `.info.json` sidecars fill in
+metadata, and video files are recorded as `local_path` so supercuts use
+them directly (no clip download for those videos). Warnings you should act on:
+
+- `incomplete download (….part)` — finish the download; until then that video
+  would be a hole in any supercut.
+- `only a split-DASH stream (….f251.webm)` — that file is audio-only (or
+  video-only); re-download a normal muxed file.
+
+`discover`/`fetch` and `ingest` can be mixed freely — they never overwrite each
+other's data.
+
+### `vodlore status`
+
+Counts per pipeline stage: how many videos, how far metadata/subtitles are, the
+date-quality breakdown (override / title / stream / upload-approx / undated), and how
+much is waiting to be indexed/exported. Read-only, safe anytime.
+
+### `vodlore videos`
+
+The query command — find videos by title and time:
+
+```
+vodlore videos --title korea            # substring over titles AND chapter titles
+vodlore videos --year 2024
+vodlore videos --date 2024-03-01..2024-03-21
+vodlore videos --undated                # the honesty bucket
+vodlore videos --title "day 1" --year 2023 --limit 20
+```
+
+Output: id, date, duration, markers (`H` hidden, `R` removed from YouTube),
+title. Overridden titles/dates are what you see — overrides win everywhere.
+Word search (what was *said*) is `vodlore search`, below.
+
+### `vodlore index`
+
+Builds the word index from fetched subtitles (only new/changed videos are
+reprocessed; `--limit N` caps a run). Three things happen automatically every run:
+
+- **Hand-edited subtitles are picked up.** Drop a corrected `.srt` into
+  `data/subs/` (same `<youtube-id>.<lang>.srt` naming — an `.srt` beats a
+  fetched auto-sub) or edit a file in place; the next `index` notices the
+  changed content and reprocesses just that video.
+- **The right caption file is chosen.** When a video has several files in
+  `data/subs/`, the index reads one: a hand-edited `.srt` first, then the track
+  in the language the stream was spoken in (from its `.info.json`), then an
+  original-language (`-orig`) track over a plain one, `.json3` over `.vtt`.
+  YouTube's auto-dubbing gives a stream one `-orig` track per dubbed language;
+  the language rule keeps the German dub of an English stream out of the index.
+  A line `N video(s) moved to another caption file` says the choice changed; a
+  `warning` naming several languages means the stream's language is unknown, so
+  delete the wrong tracks from `data/subs/` and run `index` again.
+- **Config changes are absorbed.** Changing `[parse]` settings re-indexes
+  affected videos on the next run — no flags needed.
+
+Search is accent-insensitive by design: `café`, `über`, `kočka` are found as
+`cafe`, `uber`, `kocka` (and as typed). Korean and other non-Latin text is
+searchable by its contiguous chunks.
+
+### `vodlore search`
+
+Find where something was said, across the whole archive:
+
+```
+vodlore search "bear spray"                  # a phrase
+vodlore search "shut up|shut your|wonder"    # any of several alternatives
+vodlore search barcelona --year 2026         # narrowed by time
+vodlore search "visa" --date 2024-03-01..2024-03-21 --limit 50
+vodlore search bear --lang ko                # only streams captioned in Korean
+```
+
+`--lang` keeps the videos whose caption track (the file `index` reads, see
+above) is in that language: `ko` matches a `.ko-orig.json3` track. The Words
+page has the same filter, Language, and the same answer; its address carries
+it as `l=ko`. A track file without a language tag (`<id>.srt`) matches no
+language.
+
+Each line: youtube-id, date, timestamp, and the spoken context. Combine with the
+video id to build a YouTube link (`youtube.com/watch?v=<id>&t=<seconds>s`).
+Longest alternative wins at a position (`shut up` beats `shut`). How many seconds
+of words are printed around a hit is `[export] ctx_pad`; the site does not use it.
+A word that follows itself within half a second counts once, because captions stutter
+(`[parse] collapse_gap`); with another word between, both count.
+
+### `vodlore translate`
+
+Translates caption tracks with a model that runs on your own machine (through ollama), into
+ordinary subtitle files: `data/translated/<id>.<lang>.srt`. Nothing is sent anywhere. Say
+what you want once, in `vodlore.toml`:
+
+```toml
+[translate]
+model = "gemma4-vk"
+[[translate.into]]
+lang = "en"                     # every stream not spoken in English
+[[translate.into]]
+lang = "ko"
+collections = ["summer-trip"]   # English streams of this trip only
+```
+
+`vodlore translate` then works that list, newest stream first, and goes on where it stopped.
+`--to en`, `--collection summer-trip`, `--limit 3` or a few video ids narrow it.
+
+- An hour of speech takes roughly one to three minutes on a graphics card.
+- You may edit a finished file. An edited file is never overwritten, not even with `--redo`.
+- When a stream's own captions change, its translation is only reported as "with a changed
+  original" by `vodlore status`. `vodlore translate --redo` makes those again.
+- A stream where the model lost more than 2 of 100 lines gets no file and a red line.
+- It never blocks `vodlore update`: both may run at the same time.
+
+A translation is a program's guess. It never mixes with the words really said: word counts
+and the plain search do not see it.
+
+After `vodlore index` and `vodlore export` (or `vodlore update`) the Words page has a second
+part under the results, "In translations": the translated line and under it what was really
+said. In a stream with a translation, every ordinary result shows its translated line, and
+so does "Words said here" on the map. On the command line: `vodlore search --translated
+market`.
+
+What you take out leaves the translation too. A line goes when it touches a cut, holds a
+blocked word, or when a blocked word was taken out of the original under it.
+
+### `vodlore listen`
+
+```
+vodlore listen --dry-run      # which streams have no words, nothing is loaded
+vodlore listen --limit 5      # hear the five newest of them
+vodlore listen --year 2021    # only streams of one year
+vodlore listen ID --lang en   # one stream, again, in a language you name
+vodlore listen --sound ID     # only its sound again, to check the words
+```
+
+Words for streams without captions. YouTube makes none for some streams, mostly older ones;
+nobody can search those. This command loads the sound of one stream, lets the program
+`vid2text` recognise it on this computer and goes on with the next. It needs `vid2text`
+0.4.0 or newer and a graphics card.
+
+- **What it costs:** an hour of speech is 22 MB to load and about 40 seconds of the card. While
+  it is worked on it takes 140 MB of the disk. It stops when less than 5 GB would stay free.
+- **Stop it whenever you like** (Ctrl-C). Finished streams stay, the next run goes on.
+- **It never uses your cookies**, even when `[ytdlp] cookies` is set. When YouTube refuses three
+  streams in a row it stops; try again some hours later.
+- It leaves out streams younger than `retry_none_days`, because their captions may still come,
+  and for 30 days those it could not get or where nobody speaks (`data/heard/left-out.json`).
+- It may run beside `vodlore update`.
+
+The words lie in `data/heard/`. After `vodlore index` and `vodlore export` they are found like
+captions, and each line says "heard by a program": it mishears, as YouTube's captions do. If
+it took the language wrong, name it with `--lang`. To check the words, see "Checking heard
+words". `vodlore fetch --retry-none` asks YouTube
+again; captions that come then take the place of the heard words.
+
+### `vodlore pictures`
+
+```
+vodlore pictures              # every video that has none yet, the newest first
+vodlore pictures --limit 50   # at most 50 this time
+vodlore pictures --dry-run    # only say how many are missing
+```
+
+Gets the small picture that YouTube shows for each video (320 x 180), once, without your
+cookies, into `data/pictures/`. `vodlore update` does it for new videos by itself. The site
+serves the copies, so no visitor asks YouTube. When YouTube refuses, the run stops and says
+so; the next one goes on where it was. An empty file means that YouTube has no picture;
+delete the file to ask again. About 3,000 videos take a quarter of an hour and 40 MB.
+
+`picture = false` in the overrides file keeps one picture off the site.
+
+### `vodlore super`
+
+Builds a supercut of every place a word/phrase was said (same query language
+as `search`: word, phrase, `|`-alternation):
+
+```
+vodlore super wonder --year 2024 --demo          # list matches + YouTube links, no render
+vodlore super "bear spray" --collection mytrip -o bears.mp4
+```
+
+- Filters: `--collection a,b,c` (clips ordered collection-major, then
+  day/part), `--year`, `--date A..B`. `--pre`/`--post` pad each clip
+  (default 1.0 s — auto-captions drift; keep some padding).
+- **No VODs needed for `.mp4`**: per clip, a local video file (`ingest` /
+  `local_path` override) wins; otherwise vodlore downloads JUST that clip's
+  seconds into `data/clips/` — a cache, so re-runs are free, and safe to
+  delete anytime. Fetched clip resolution is capped by `[clips] max_height`
+  in vodlore.toml (default 1080; 0 = source).
+- Over 25 clips to download it asks first; `--yes` skips the question
+  (scripts), `--demo` previews for free, `--local-only` never downloads.
+- The `-o` extension picks the format: `.mp4` bakes the video (re-encode);
+  `.edl` (mpv) and `.xml` (Premiere/Resolve/FCP7) are cut lists referencing
+  your ORIGINAL local VODs — instant, no re-encode, but videos without a
+  local file are skipped there.
+- Videos removed from YouTube with no local file are skipped with a warning
+  (nothing left to download); heed the "not indexed yet" / "sub file changed"
+  warnings — run `vodlore index` and re-try to cut from current subtitles.
+- Rate limits behave like `fetch`: a clip YouTube refuses (429) is counted and
+  the run goes on; `[ytdlp] halt_after_consecutive_rate_limits` refusals in a
+  row (default 3) halt it. A run with any refused clip renders nothing and says
+  so: run the same command again later, and the clips it did fetch are cached.
+- While a clip downloads, its line shows the seconds done of its window and
+  the bytes so far (`1-35s 12/34s 1.2 MB`).
+- **A list as one video**: `vodlore super --list soup.json -o soup.mp4` takes the file that
+  "Save as a file" on the Moments page writes, yours or a visitor's. The moments come in the
+  order of the list, each as long as the list says; `--pre` and `--post` add room around
+  them. Minutes that the site hides are left out, and the run says which.
+- Every downloaded clip is checked against its window: one more than half a
+  second off would cut the wrong words, so it is skipped, renamed
+  `….rejected` in `data/clips/` and downloaded again on the next run.
+
+### `vodlore check`
+
+The doctor. Validates `vodlore.toml`, `data/overrides.toml`, database integrity,
+data directories, external tools (yt-dlp, ffmpeg), and stale locks. `ok` lines
+are fine, `WARN` is informational, `FAIL` names the file and the fix. Exit code
+is the number of failures — cron-friendly. It also names every video your collections
+list and the archive does not have, with the likely reason.
+
+### `vodlore update`
+
+Everything in one shot: discover → apply overrides + collection tomls → fetch
+(`--limit N` budget) → index → export (skipped when nothing changed). This is
+the cron target:
+
+```
+# crontab: every 6 hours, fetch at most 200 videos per tick
+0 */6 * * *  cd /home/me/archives/streamer && vodlore update --limit 200
+```
+
+A rate-limit halt exits nonzero mid-run and loses nothing — the next tick
+resumes exactly where it stopped. During the first big load this cron IS the
+backfill; at steady state it absorbs one new video a day and republishes the
+site data automatically.
+
+### `vodlore export`
+
+Emits the static site into `site/` inside the archive: the page shell
+(html/js/css packaged with vodlore) plus `site/data/` (all the JSON the pages
+read). Incremental — only artifacts affected since the last export are
+rewritten, and stale files are deleted. Flags:
+
+- `--dry-run` — list exactly what would be written/deleted, write nothing.
+  Trust-builder before the first real export.
+- `--full` — regenerate everything and compare every file with what is on disk.
+  A normal export trusts its own record of what it wrote; use `--full` after
+  files under `site/data/` were edited, damaged or restored from elsewhere.
+- `--gzip` (or `[export] gzip = true`) — write `.gz` siblings for nginx
+  `gzip_static`. Static hosts that compress on the fly don't need this.
+
+What to expect: a first export of 1968 videos (54 million words) took about four
+minutes, 0.8 GB of memory, and wrote 217,000 files (2.4 GB, map tiles not
+counted). One new stream takes about two minutes, an export with nothing new
+about three seconds. Words on the stopword list ("the", "and", …)
+get no page of their own; change the list (`[parse] stopwords`) and the next
+export adds or removes the affected words by itself.
+
+`site/extra/` is yours (recap images, custom assets) — export never touches it.
+
+**Deploy** = copy `site/` to any static host: `rsync -a site/
+host:/var/www/archive/`. First deploy of a big archive is many small files —
+`tar` it across once, rsync incrementally after. The copy never deletes on the
+host: files a later export removed from `site/` stay there until you remove
+them. To list them by name, compare the two trees:
+
+```
+ssh host 'cd /var/www/archive && find . -type f' | sort > /tmp/remote.txt
+(cd site && find . -type f) | sort > /tmp/local.txt
+comm -23 /tmp/remote.txt /tmp/local.txt
+```
+
+Look at the list before deleting anything there: a file you put on the host
+yourself shows up in it too. Host limits: ~200 k files at
+full scale is fine on your own nginx; Cloudflare Pages caps deploys at 20 k
+files (incompatible for now); GitHub Pages caps repo size ~1 GB.
+
+### A private link
+
+The site works in any folder of a server and behind a password, so a few people can see it
+before it is public. With nginx, one password file only for them, and the site in a folder
+of its own:
+
+```nginx
+location /streams/ {
+    alias /srv/streams/;
+    auth_basic           "streams";
+    auth_basic_user_file /etc/nginx/htpasswd-streams;
+    gzip on;
+    gzip_types application/json text/javascript application/javascript text/css image/svg+xml;
+    add_header Cache-Control "no-cache" always;
+    add_header X-Robots-Tag "noindex" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; worker-src blob:; frame-src https://www.youtube-nocookie.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" always;
+}
+```
+
+- **Both names for scripts** in `gzip_types`: newer versions of nginx call them `text/javascript`,
+  older ones the other name, and a name that is not in the list goes out unpacked.
+- **`no-cache`** means "ask whether it is still the same". Without it a visitor's browser mixes
+  old and new data after an upload.
+- **A limit on requests** (`limit_req`) has to let 200 through at once: one search for a sentence
+  asks for about 70 small files, and a globe that is turned goes on asking.
+- **Only `site/` goes to the server.** The archive's folder holds the cookies, the routes with
+  every hotel, and `private.toml`; none of that is in `site/`.
+- The password goes to them on another way than the link. Everybody who has both sees
+  everything on the site, and can copy it.
+
+**A page for the people who get the link** says what the site is, what it never does and what
+is not good yet, in English and Korean, with pictures of your own site:
+
+```sh
+uv run python -I scripts/team_page.py /path/to/archive --name NAME --contact "NAME on Discord"
+```
+
+It writes `site/extra/team/`, which an export leaves alone; send them the address
+`/extra/team/index.html`. Its numbers come from the site, so run it again after a large change.
+It refuses when a protection is off that the page promises. Read it before you send it: the
+sentences speak for you.
+
+### `vodlore serve`
+
+Local preview of `site/` at `http://localhost:8000` (`--port` to change).
+Only this computer can open it. `vodlore serve --lan` lets phones and other computers
+in your network open it too, at this computer's address, for as long as it runs.
+The pages fetch data over HTTP and never work from a `file://` open.
+
+## The site's pages
+
+**Streams** (the home page) lists every video. Each square of the calendar is one week;
+the stronger its colour, the more hours were streamed that week, compared with this
+archive's other weeks. Click a square to see only that week, click it again to undo. With
+the keyboard, Tab reaches the calendar and the arrow keys move inside it. The filters
+below narrow by year, collection, caption language and title; **Clear filters** resets
+them all. The title filter also finds chapters: they are listed under their stream, each
+with its time. Every stream shows its small picture (see `vodlore pictures`) and its
+length; **12 chapters** opens them below it. A title is shown without its date and its
+"[ Part 2 ]", because both stand under it; the filter still finds the whole title as YouTube
+has it. On a phone and on a tablet the streams come first; on a phone **Trips** and
+**Calendar** jump further down, **Filters** opens the rest.
+
+**English and Korean.** The site speaks the language of the visitor's browser; the button at
+the top right names the other one. Titles and what was said stay as they are. The Korean was
+written by a program: let somebody who speaks it read the pages once. A sentence is corrected
+in `site/lang/ko.json` of the program's folder, on the right side of its line; the next export
+takes it along. For another language, put a file with the same lines beside it and name it at
+the top of `site/say.js`; the tests name every line that is missing.
+
+**Trips**, beside the list, has a button and a line on a small map for each trip. Press
+either to see only that trip's streams, press again to undo. Its weeks have an edge in the
+calendar. The coloured **Island loop, day 6** in a stream's line opens that day on the
+trip's page.
+
+**Words** finds what was said: a word, a phrase, or `one|other` for either. It
+shows how often it was said per year and the moments, newest first; the time is
+a link that opens the video there. A sentence is found wherever it was said, with the same
+count as `vodlore search`. When its words are all frequent, the newest years come first and
+a button looks in the older ones; until then the line above says from which year on it
+counted. A very common word alone ("the", "and") has no index; use `vodlore search` for it.
+A sentence of only such words ("it is what it is") is looked for in 20 streams at a time,
+newest first, each press 20 more.
+
+With an empty search field the page shows three examples to press, **Said most** and the
+words you confirmed for each trip. A word is under **Said most** when at least one stream in
+20 says it, but not half of them: what everybody says all the time is no news. With fewer
+than 20 streams there are no such limits. The spelling is the one of the newest 40 streams.
+What YouTube writes in brackets, like `[Music]`, is not in the list, because nobody said it;
+it can still be searched, and "Words said" on the Stats page counts it. The first name of
+somebody who often comes along can be in the list. To keep a word out of it, and out of the
+examples:
+
+```toml
+[site]
+not_said_most = ["alex"]
+```
+
+It can still be searched. To remove a word from the site altogether, use `blocked_words`.
+
+**On the route**, beside the results, shows where on a trip the word was said. A dot is
+placed by the time, between the places known for that stream, so a long stop can shift
+it; press a dot or its line for the moments. Words from streams whose way is not known
+are counted below the map. For a common word, press the button to load the dots.
+
+**Map** appears once a trip has a route (see "Trips on the map"). All trips are on
+one globe; click one, or its name above, to open it. Its line, the start of each
+day, blue dots (a moment with a video) and hollow dots (a place without one) are on
+the map; the pane beside it lists every day. A **time** opens the video there, a
+**name** shows the place on the map, and **Day 3** zooms to that day. In a dot's
+popup, **Words said here** shows what was said around that moment. The globe button
+zooms all the way out.
+
+**Trips** tells one trip on one page: hours live, kilometres, countries, words, the route,
+hours per day, challenges and moments. The newest trip opens first, **Another trip**
+changes it. **Press a day** to see what happened: the chapters of each part with their
+times, the picture, the kilometres, and that day bright on the route. `<` and `>` go to
+the next day with a stream; "Its streams in the list" leads to the Streams page. The page
+opens on the first day, and each day has its own address to share. Chapters that never
+come up by chance (see `never_random`) are not in this list. A word leads to where it was
+said. A trip of more than 62 days shows months. If none of your collections is a trip, the
+tab is called **Series**; without collections there is no tab. What you can add to the
+page is in "What a trip's page tells".
+
+**One year on one page** opens from the Streams page (choose a year, then "2024 on one page")
+and from Stats. It shows the hours, every day as a square, the countries in the order of the
+visits, each month with pictures and your chosen moments, and the records. **Show it** makes
+it a show for a stream or a television: one thing at a time, over the whole screen. See "The
+page of a year".
+
+**Play here**, the small triangle beside a time, plays that moment in a player at the
+lower right of the page. A time itself still opens YouTube in a new tab. YouTube is asked
+for nothing until a visitor presses the button; then it sees their visit, and the player
+says so. The button with two corners makes it bigger, over the page, for that moment; the
+next one opens small again. Escape or the cross closes it. To leave **Play here** out:
+
+```toml
+[features]
+play_here = false
+```
+
+Open the preview as `http://localhost:8000`, never as `127.0.0.1`: YouTube may refuse to
+play on a page whose address is a number.
+
+**Keep** puts a moment into the visitor's own list: on the Moments page, in the player and in
+the random moment. The list stands on top of the Moments page. It has a name, an order and a
+length for each moment; **Play all** plays one after another; **Copy the link** gives an address
+that carries the whole list; **Save as a file** writes it down. It lives in the visitor's
+browser and is sent to nobody, you neither. `my_list = false` under `[features]` removes it.
+
+**On this day**: the first page names up to four streams of today's day and month, one of each
+other year. `on_this_day = false` under `[features]` removes the line.
+
+The address bar always holds the current search and filters (`?q=`, `y=`, `c=`, `l=`, `p=`
+for a country, `w=` for a week, `d=` for a trip's day: its number on the map, its date on
+the trip's page), so a link to a result can be shared. The title filter is not part of it.
+A link to a video always opens a new tab.
+
+### Title, footer and colours
+
+All branding comes from `vodlore.toml`; the next `vodlore export` applies it.
+`vodlore setup` asks for name, bottom line and accent with a preview; the rest is written
+by hand.
+
+```toml
+[site]
+title = "My Streamer Archive"
+footer = "Unofficial fan archive"
+
+[site.colors]            # both themes
+accent = "#e0a030"
+
+[site.colors.light]      # only the light theme (there is also: dark)
+accent = "#8a5a00"
+```
+
+The pages are dark, or light when the viewer's system asks for it; the round button in the
+toolbar overrides that. The tab's icon has the accent colour. A shared link shows the
+site's name and one sentence about the page; put a picture of yours into `site/extra/` and
+its whole public address under `[site]` as `preview = "https://..."`, and the link shows
+that too. With the address of the site itself, `address = "https://example.org/archive/"`,
+the export also writes `feed.xml`: the 30 newest streams for a feed reader, title, date and
+link, nothing else. A reader keeps what it once loaded. A colour is written as `#rgb` or `#rrggbb`. A name that does not exist, or any
+other value, stops the export with a message, and `vodlore check` reports it too. The
+names:
+
+| Name | Used for |
+|------|----------|
+| `bg`, `panel`, `field` | the page, boxes and rows on it, inputs and buttons |
+| `fg`, `muted`, `line` | text, secondary text, borders |
+| `accent` | links, the current page, an active filter, the focus outline |
+| `trip` | trips: the route, a trip's weeks, the bar of a challenge |
+| `good`, `bad` | the sign of a challenge that is done, or failed |
+| `mark`, `mark-fg` | the searched word: background and text |
+| `cal-0` to `cal-4` | calendar squares, from no stream to the most hours |
+
+## Collections — organizing trips and tags
+
+Membership is YOUR call, in plain files: `data/collections/<slug>.toml`, one
+file per collection, re-read by every `update`/`index`/`export` run. YouTube
+playlists are messy (wrong order, missing parts, stray videos) — so vodlore
+only ever writes *suggestions*; you curate.
+
+```toml
+title = "River 2025"
+kind = "trip"          # or "tag"; trips can carry GPS routes later
+# color = "#4ea1ff"
+# sync = false         # stop seed re-runs from appending suggestions
+
+[[videos]]
+youtube_id = "dQw4w9WgXcQ"
+day = 1
+[[videos]]
+youtube_id = "xxxxxxxxxxx"
+day = 2
+part = 1               # multi-video days: part 1, 2, …
+```
+
+Rules (same safety model as overrides.toml): a broken file is skipped loudly
+as a whole and its collection keeps its previous state — you cannot break the
+archive; deleting a file removes its collection on the next run; day gaps are
+fine (rest days exist); an id that isn't in the archive yet just waits.
+
+**Seeding** — three ways to get a starter file, all suggestions-only:
+
+```
+vodlore collection seed river-2025 --playlist "https://www.youtube.com/playlist?list=…"
+vodlore collection seed korea2024   --date-range 2024-03-01..2024-03-21
+vodlore collection seed cooking     --title-match "cook"      # accent-insensitive
+```
+
+The starter comes ordered with suggested `day` numbers (consecutive stream
+dates; parts on multi-video days) and a title comment per entry — prune in
+your editor with YouTube open in the other window. Re-running the same seed =
+**sync**: new ids are appended as commented-out suggestions; your curated
+entries and comments are never touched. Playlist entries that are
+`[Private video]`/`[Deleted video]` are skipped with a note; a collab VOD from
+another channel is skipped unless you pass `--adopt` (which adds it as a
+normal row).
+
+**External tools** can propose memberships: `vodlore suggestions import
+file.jsonl` (rows `{"youtube_id": …, "collection": …, "confidence": …,
+"note": …}`) appends commented suggestions to the matching tomls; re-imports
+never duplicate.
+
+### Sorting streams on the desk
+
+`vodlore admin`, then "Streams". It opens with the new streams that are in no trip. Tick
+them, choose a trip under "Put into", or "a new trip" with its name, and press "Put them
+there". Days and parts are numbered by date, the way the trip counts so far; days that are
+there keep their numbers, because the route on the map is told by day. Choose a trip on top
+to see its streams, and to take some out.
+
+A press on a stream opens its page:
+
+- **About this stream**: its title, the day it was streamed, its day and part in each trip,
+  and "keep it off the site".
+- **Chapters**: correct a name or a time, remove one, add one. "A chapter begins here"
+  takes the second from the player. Your list then stands in the place of YouTube's, also
+  when `fetch` reads the stream again, and lies in `data/chapters/<id>.toml`. "Take
+  YouTube's again" goes back.
+- **Moments**: "This is a moment" while the player runs, a name, and "Set the moment".
+
+Everything can also be written by hand, in the files that this manual describes.
+
+## Trips on the map - routes, places and moments
+
+A trip collection (`kind = "trip"`) can carry geo: the route of each day, named
+places, and moments that tie a place to a video at a time. Like collections, it
+lives in plain files, `data/geo/<slug>/`, re-read by every `update`, `index` and
+`export`. The export writes each trip's routes, places and moments into
+`site/data/geo/<slug>/`, and `update` exports after a route edit even when no video
+changed. The site's Map page shows them.
+
+Places get their videos by themselves where they can: a moment from your CSV wins; a
+place named `Day 3` opens day 3's first video at its start; a place named like a chapter
+of one of the trip's videos opens that chapter. Other places are drawn without a video.
+
+```
+vodlore geo import river-2025 day1.gpx day2.gpx places.kml anchors.csv
+```
+
+`geo import` checks the files together with what the trip already has and copies
+them in; if one fails, nothing is copied and the message names the file and the
+spot. The collection file (`data/collections/<slug>.toml`, `kind = "trip"`) must
+exist first. Importing a file of the same name again replaces it: edit the route,
+export it again, import it again.
+
+What it reads:
+
+- **GPX** (draw and edit routes at gpx.studio, or record them with GPSLogger):
+  tracks and routes are the route lines, waypoints are places.
+- **KML** (Google My Maps, "Export to KML"): lines and points; areas are ignored
+  with a note.
+- **GeoJSON** (`.geojson` or `.json`): lines and points.
+- **Moments**, a CSV with the header `lat,lng,youtube_id,timestamp,label`; the time
+  is `1:02:03`, `2:03` or seconds.
+- **Track points**, a CSV with the header `youtube_id,t_seconds,lat,lng`: where the
+  streamer was at a time of a video.
+
+**Days.** Every route line needs a day. Name it with the day (`Day 3`, `DAY 3`,
+`day3`; gpx.studio names a track after its file, so `day3.gpx` works), or say it in
+`data/geo/<slug>/days.toml`:
+
+```toml
+[files]
+"loop-east.gpx" = 3        # every line of this file is day 3
+[lines]
+"Ferry crossing" = 5       # one line, by its name
+```
+
+A line with no day stops the import and is named; it is never dropped quietly.
+
+Rules: a broken file makes its whole trip keep its previous geo, with a warning;
+removing a trip's folder removes its geo on the next run; a moment for a video
+that is not in the archive yet waits for it; a latitude past 90 is reported as
+"latitude and longitude swapped?" (CSV files are `lat,lng`, KML and GeoJSON store
+`lng,lat`, and `geo import` reads each the right way round).
+
+### Nights and private places
+
+On a route one day ends where the next begins, so a map of a trip is a list of beds. The
+site leaves them out by itself. Around each place where a day starts or ends lies a circle
+of 1.4 to 2 km, its centre moved at random; the line ends up to 2 km before it. The
+circles stay in `archive.db`: the same bed has the same circle in every export, so old
+copies of the site tell nothing more. Also gone are points named "Day 5", hotels, camps
+and "my room", and places in a circle that belong to the first or last half hour of a day.
+An old temple beside the hotel stays.
+
+A day says how many km are drawn. A trip says its true length to the nearest 10 km, or from
+fewer than five days only what is drawn: an exact number would say how much is hidden.
+
+**Home, family, a friend:** write them into `data/private.toml`, one block each. Nothing at
+all is shown there, on no day of any trip.
+
+```toml
+[[places]]
+name = "home"         # for you; it is never written to the site
+lat = 48.2
+lng = 16.37
+radius_km = 2         # from 0.2 to 50; 1 without this line
+```
+
+An export stops while this file can not be read. Keep it out of a repository that others
+see.
+
+**Do not switch this off.** `hide_nights = false` under `[site]` draws every line to its
+end. Whoever wants to find the streamer then has every hotel as a point, and sees which
+one they come back to. Private places stay hidden even then. What no setting can hide:
+what the video itself shows, and streams that are still on YouTube.
+
+### The map, drawn by hand
+
+`vodlore admin`, then "Map". The dark hatched circles are what no visitor sees.
+
+- **A day without a line, or with a wrong one:** press "Draw" or "Change" beside the day
+  and press along the way. Drag a point to move it, press on the line to put one between,
+  Backspace takes the last one back, Enter saves. Without a mouse, type positions the way
+  every map program copies them: `50.3569, 7.5890`. The page then says how many kilometres
+  of the day visitors see.
+- **A place:** press its dot, or find it by its name on the right. Move it, rename it,
+  hide it. Moments of the streams that stand there go with it.
+- **A private place:** a circle on every trip, on no page. It is written to
+  `data/private.toml`.
+
+Your route files keep every byte. Drawn days go into `data/geo/<trip>/by-hand.geojson`,
+places into `by-hand.toml` beside it; without these two files the map is the old one.
+
+### Map tiles
+
+The map's background comes from your own server, never from a tile service. It is
+made of PMTiles files in `data/tiles/`:
+
+- `world.pmtiles`: the whole globe, down to country and big-city detail (zoom 6).
+- `<slug>.pmtiles`: one per trip, street detail (zoom 12) along the route and
+  around every marked place.
+
+`vodlore tiles` cuts them with the `pmtiles` tool (Arch package `pmtiles`) from a
+Protomaps build of OpenStreetMap. Look first; it downloads nothing:
+
+```sh
+vodlore tiles trip-2025 --dry-run
+# tiles: trip-2025.pmtiles: box 15.8203,47.8721,16.5234,48.3416, 15 cells at zoom 11 ...
+# would run: pmtiles extract <SOURCE> data/tiles/trip-2025.pmtiles --region=...
+```
+
+Then cut, naming a build (the list is at https://maps.protomaps.com/builds/):
+
+```sh
+vodlore tiles trip-2025 --source https://build.protomaps.com/20261201.pmtiles
+vodlore tiles --world --source https://build.protomaps.com/20261201.pmtiles
+```
+
+`pmtiles` fetches only the tiles inside the corridor, not the whole planet. The
+corridor is a band of squares about 14 km wide along the route, plus one square of
+margin all round; its outline is saved beside the tiles as
+`<slug>.region.geojson`. A failed cut leaves the previous file as it was. Re-cut
+after adding places far from the route, or after a new route file.
+
+**The export checks the tiles before it writes anything.** Every marked place of a
+trip must lie inside the trip's corridor, and the corridor must reach street zoom;
+otherwise the export stops:
+
+```
+export: map tiles do not cover the trips (nothing written):
+  trip-2025: 2 marked place(s) outside the corridor trip-2025.pmtiles: Lookout, Old mill
+```
+
+Fix it by cutting the corridor again, or move the corridor file out of
+`data/tiles/` to publish that trip with the globe only. A trip with no corridor file
+is published with the globe only, and the export says so.
+
+The export places the tiles in `site/data/tiles/` as hard links: no second copy on
+disk, and an unchanged file is not touched again. If `site/` is on another disk, the
+export copies them instead, which costs their full size again. A file you remove
+from `data/tiles/` is removed from `site/` by the next export. Tiles cut elsewhere
+(for example by another map tool) work too; for those the check uses the area in
+the file's header.
+
+### The satellite picture
+
+```sh
+vodlore tiles --satellite
+```
+
+This downloads eight photographs of the Earth from NASA once (420 MB), checks them, and
+makes `data/tiles/satellite.pmtiles` (45 MB) out of them. It takes about 3 minutes and needs
+the Arch packages `gdal` and `pmtiles`, 2 GB of free disk while it works, and 3 GB of
+memory. If it is interrupted, run it again; it goes on where it was. `--dry-run` only prints
+what it would do.
+
+After the next `vodlore export` the map page has a switch **Map** / **Satellite**, and the
+browser remembers the choice. The round arrow lets the globe turn; a touch stops it, and on
+a slow computer it stops by itself. To hide the switch: `satellite = false` under
+`[features]`.
+
+### Bringing in trips from the old per-trip tool
+
+A trip folder of the old per-trip word map tool (one folder per trip, with
+`data/videos.toml`) comes in with the commands a new trip uses. The video list, with
+each video's day and part:
+
+```sh
+vodlore collection seed river-2025 --wayword /path/to/old/river-2025/data/videos.toml
+```
+
+A video the archive does not have yet stays in the file, marked
+`# not in the archive yet`, and joins the trip once `discover` finds it. Then the
+routes and places (`vodlore geo import`, above) and the tiles (`cp --link` the old
+corridor into `data/tiles/<slug>.pmtiles`; the export checks it covers the trip).
+
+
+## The backlog workflow (`vodlore todo`)
+
+For a years-deep archive, the intended order:
+
+1. Named trips first — playlist/date-range seeds, curate each toml.
+2. `vodlore todo` — everything unreviewed, grouped year → month, newest
+   first (`--year 2024` to focus). Work down the list: add videos to
+   collection tomls, or mark ordinary ones `reviewed = true` in
+   `data/overrides.toml` ("seen it, nothing special that day").
+3. Done-state = empty todo. `vodlore status` shows the score as you go.
+
+New videos flow in automatically (searchable by words+date on day one) and
+cost at most one toml line if they belong to a trip.
+
+### `vodlore subs` — the one flat-file utility
+
+`subs` exports cleaned, editable SRT/VTT from any folder of raw subtitle
+files. It is deliberately archive-independent (point it at anything, e.g. to
+prepare hand-edit copies); everything else operates on the archive.
+
+## Correcting subtitles
+
+`vodlore admin`, then "Subtitles", then a stream. Press the pencil beside a line, or its
+time to hear it first. Enter saves the line and opens the next one, Esc leaves it. "Nobody
+said this" takes a line away that speech recognition made up. Nothing comes from YouTube
+before you press play.
+
+If the same wrong words stand in other streams, the page shows where. "Make it Koblenz in
+all 14" corrects them together, and one "Undo" takes all of them back.
+
+The caption file is never changed. Corrections are small files, `data/fixes/<video
+id>.toml`, and can be written by hand too:
+
+```toml
+[[fix]]
+at = "1:12:43"        # when the first wrong word is said, to 2 seconds
+was = "cove lens"     # what the captions have there
+now = "Koblenz"       # what was said; "" when nobody said it
+```
+
+### Checking heard words
+
+The sound of a stream that `vodlore listen` heard stays on this computer for a while. The
+desk's Subtitles page lists those streams first, and plays the sound instead of YouTube's
+player: a press on a line plays from there at once, the bar goes anywhere, and the line that
+runs is marked. Nobody listens to eight hours: **Another place** jumps to a line anywhere,
+and a few of them tell how good the words are. **Picture from YouTube** changes to the video
+at the same second.
+
+**Checked** says that the words are good enough. It deletes the sound and remembers the day.
+Sounds that nobody checks go too, the oldest first, when all together take more than 5 GB,
+about 230 hours, or when the disk gets low:
+
+```toml
+[listen]
+keep_sound_gb = 5       # 0 keeps none
+```
+
+`vodlore listen --sound ID` loads a sound again, also for a stream with captions of YouTube.
+The sound lies in `data/heard/sound/` and never gets on the site. It holds the whole stream,
+also minutes that you cut from the site; only this computer can open the desk. When a stream
+leaves the site, its sound is deleted.
+
+### When captions change
+
+When YouTube makes new captions and the wrong words are gone from them, the correction is
+not used. `vodlore index`, `vodlore status` and the desk then name it; look, and forget it
+or write it anew.
+
+## The overrides file — `data/overrides.toml`
+
+Your manual corrections, one table per video (the 11-character id from the
+YouTube URL):
+
+```toml
+[videos.dQw4w9WgXcQ]
+hidden = true            # exclude from the published site (still indexed; cheap to undo)
+reviewed = true          # "seen it, deliberately in no collection" (for the M3 todo list)
+date = 2024-03-02        # fix a wrong calendar day (timezone, re-upload)
+title = "DAY 3 — The harbour"  # display title override
+local_path = "/vods/x.mp4"
+note = "re-upload of the crashed stream"
+picture = false          # do not show the picture of this video
+cut = ["1:02:10-1:05:00"]  # take these minutes out of search, pages, clips and supercuts
+```
+
+A list at the top of the file, above every `[videos...]` table, takes single words or names
+out of everything the site shows, also out of titles, chapters and place names:
+
+```toml
+blocked_words = ["Jane Doe"]
+```
+
+Rules, all deliberate:
+
+- The file is the single source of truth and is re-read by every
+  `discover`/`fetch`/`ingest` run. **Delete an entry and its effect is undone**
+  on the next run (exception: `local_path` is never un-set).
+- A broken file (typo, bad date) is **skipped loudly as a whole** — the message
+  names the entry, the problem, and a did-you-mean; the archive keeps the
+  previous good state. You cannot damage the archive by editing it.
+- An entry for a not-yet-known video warns and simply waits; it applies once
+  the video is discovered.
+
+### What should not be on the site
+
+- **A whole stream:** `hidden = true`.
+- **A picture:** `picture = false`. **A few minutes:** `cut`. **A name:** `blocked_words`
+  ("Jane Doe" goes only as a pair; "Jane" alone would take every Jane). Run `vodlore
+  index`, then `vodlore export`; an export that would still show it refuses to run. Delete
+  the entry and it is back. The caption file on your disk is never changed.
+- **A stream deleted on YouTube** leaves the site by itself at the next `update`: title,
+  words, places, all of it. Your copy stays, and it returns if the stream does. To keep such
+  streams on the site with a dead link: `keep_removed = true` under `[site]`.
+- **Where somebody is now:** routes, days and places appear 14 days after their stream.
+  `place_delay_days = 30` under `[site]` waits longer, `0` shows them at once. A day waits
+  until 14 days after the **last** night at the place where it ended: five days in one hotel
+  appear together, after the streamer has left.
+- **Where somebody slept, and home:** see "Nights and private places".
+- **What a new stream says about hotels:** as long as the places of a stream wait, so does
+  the minute before and after "hotel", "check in", "Airbnb", "lobby", "my room" and the
+  like, and twice as many random minutes, because a hole would point at itself. That is
+  about a sixth of a new stream. Neither the site nor `vodlore search` finds those words
+  before that; then `vodlore update` brings them back by itself. More words, for another
+  language: `hold_words = ["gasthof", "zimmer"]` under `[site]`. `hold_minutes = false`
+  turns it off, and "hotel" in the search box then finds tonight's hotel: **leave it on.**
+
+`vodlore status` says how much is kept back now. It and every export also say, in yellow,
+which of these protections is switched off and what a visitor sees then.
+
+`vodlore takeout suggest` helps to find such minutes: it lists every place where somebody
+says "don't clip that" or "delete the vod", with a link and the finished `cut` line. Listen
+before you paste. For a channel in another language give it your own phrases: `vodlore
+takeout suggest "nicht clippen|vod loeschen"`.
+
+## Countries visited
+
+The site can show which countries the streams came from. You decide; vodlore only suggests.
+It reads the flags and country names in the titles:
+
+```sh
+vodlore places suggest             # a table: how many titles name each country
+vodlore places suggest --alone     # flags with no other stream of that country near: read these
+vodlore places suggest KR          # the titles themselves
+```
+
+A title can name a country nobody was in ("tomorrow I fly to ..."). Take those out first,
+then write the rest in one go:
+
+```sh
+vodlore places reject US dQw4w9WgXcQ
+vodlore places confirm --single-flag
+vodlore places confirm --trips     # the countries under each trip's route
+vodlore places add JP dQw4w9WgXcQ  # by hand; --trip SLUG for a whole trip
+vodlore places add QA dQw4w9WgXcQ --transit   # a layover: shown, but not counted
+```
+
+An id that begins with a dash needs two dashes before it: `places add JP -- -dQw4w9WgXc`.
+Add `--dry-run` to see the counts first. Everything lands in `data/diary/places.toml`, one
+line per stream with its date and title. Delete a line to undo it. The list has the 237
+countries and territories that have a country code of their own; a flag outside it is
+reported. A place appears on the site 14 days after its stream, like a route.
+
+After the next `vodlore export` the map page has a switch **Trips** / **Countries**. Visited
+countries are bright with an edge, a layover has a dashed edge, the rest is dark. The list
+beside the globe counts them by continent and names those still to go. The slider and **Play
+the years** show how it grew. A press on a country opens a card with a link to its streams,
+and the Streams page has a **Country** filter. The globe turns by itself here until somebody
+touches it, but not for a visitor whose computer asks for less motion.
+
+## Chosen moments
+
+A page of good moments is the best door for somebody new. You choose them. On YouTube press
+Share, tick "Start at", copy the link, and:
+
+```sh
+vodlore moments add "https://youtu.be/dQw4w9WgXcQ?t=3765" "Fish market" --tag food
+```
+
+`--start` puts it under "Start here" as well, `--tag` may be repeated, `--dry-run` only
+checks. The block lands in `data/diary/moments.toml`; edit or delete it there. After the
+next `vodlore export` the site has a **Moments** tab. A moment of a stream younger than 14
+days waits, like a route.
+
+Every page has a **Random moment** button. It shows a card first, with a link and "Play
+here". Until you have chosen 20 moments it also draws from the chapters, but never from one
+that names a stalker, a creep, harassment, an assault, a threat or a break-in, in its own
+name or in the stream's title. Those chapters stay on the site and in the search; they only
+do not come up by chance. The words are English. Your own list replaces them:
+
+```toml
+[site]
+never_random = ["stalker", "break in", "hospital"]   # [] draws everything
+```
+
+Viewers can hand moments in: **Suggest this moment**, on the card and in the player, copies
+a line with the link and a name, and they send it to you in any way they like. Take such
+lines like this:
+
+```sh
+vodlore moments add        # paste the lines, then press Ctrl-D
+```
+
+Paste them there and not into the command itself: a stranger's text on a command line could
+do harm. `random = false` and `suggest = false` under `[features]` remove the two buttons.
+
+### Moments to choose from
+
+On the page "Waiting" of `vodlore admin`, **Look for some** reads the streams in which it
+gets loud and shows ten proposals: a chapter with an unusual name, at its loudest minute.
+"Play here" shows it, the name can be changed, "Keep" makes it a moment, "No" is never asked
+again. About every second one is worth keeping. Minutes that you hid are not proposed.
+
+**What viewers clipped on Twitch** can be among them:
+
+```sh
+vodlore twitch somechannel --dry-run     # the name in twitch.tv/NAME; lists, loads nothing
+vodlore twitch somechannel               # the 20 most watched ones that are new
+```
+
+It needs no account and no key. Each clip is loaded, heard by `vid2text` as in "`vodlore
+listen`", and deleted. Then its words are looked for in the streams of those days, because a
+second of the live video is another one in the published video. Expect a place for every
+second clip whose stream has captions. One that you cut out of the video is not found. Type
+your own name for it: what a viewer called it stands beside the field, and it is often
+nothing for a site. Play it before you keep it.
+
+`--range 30d` looks at the last month only (`24hr`, `7d`, `30d`, `all`), `--limit` loads more or
+fewer. A clip is never loaded twice.
+
+### Helpers
+
+Somebody you trust can do more than hand in moments. Switch it on in `vodlore setup` under
+"Visitors", or by hand, and export:
+
+```toml
+[features]
+suggest_changes = true
+```
+
+Beside each line on the Words page, each chosen moment and each place on the map stands then
+**Suggest a change**. "Suggest this moment" in the player can also be one more for a counter, or a
+challenge of the trip; a trip's page has **Suggest a challenge**. The helper corrects it, and the change waits in their browser, under "My
+suggestions" on the Words page. **Save them as a file** writes a small file, for example
+`ana-2026-12-24.json`; they send it to you like any other file. Everybody who opens the site sees
+the buttons, but nothing reaches you unless somebody sends you a file.
+
+Open it in `vodlore admin`: **Open a file of suggestions**. Each change shows what stands on the
+site now beside what is suggested. **Accept** writes it as if you had done it, **Refuse** puts it
+away, and both have an "Undo". The site changes when you press "Put them on the site".
+
+Some changes have no "Accept", and the page says why. Take care with one of the reasons: if a
+place lies where a night is hidden, do not write that to the helper. "I can not take this one" is
+enough; the reason would tell them where to look.
+
+When every change of a file is answered, the page has a text for the helper to copy: what
+was taken, by name, and how many were not. It never says which ones or why.
+
+### Achievements
+
+With confirmed countries the Stats page also lists achievements: 10, 25, 50 and 100
+countries, every continent, every country of a continent, every UN member. Each one links to
+the stream that completed it. Add your own in `data/diary/achievements.toml`:
+
+```toml
+[[achievement]]
+name = "The Nordic countries"
+countries = ["DK", "FI", "IS", "NO", "SE"]
+# count = 3        # when some of them are enough
+```
+
+### Own clips
+
+A card can show a short clip from your own web space. This is off by default: every 20
+seconds are about 6 MB on the server, and the video is then in your hands and no longer
+YouTube's.
+
+1. Ask for a clip: `--clip 20` with `moments add`, or `clip = 20` in the moment's block. At
+   most 60 seconds.
+2. `vodlore clips --dry-run`, then `vodlore clips`. It cuts from your own video file when
+   there is one and fetches the few seconds from YouTube otherwise. It stops at the first
+   refusal.
+3. Set `on_page = true` under `[clips]`, then `vodlore export`.
+
+The clip runs without sound while the pointer rests on its card, and opens with sound on a
+press. When the stream is deleted on YouTube, or the minute is taken out, the next export
+takes the clip off the site. **Listen to a clip before you publish it:** a blocked word is
+taken out of texts, not out of the sound.
+
+## Counters
+
+How many cats were petted, how many buses were missed, how often is one word said? `vodlore
+admin`, page **Counters**, button **New counter**: a name, the words to look for with commas
+between them, all streams or one trip, and what counts.
+
+- **Only what somebody confirms**, for things that happen. **Look at the places** shows each
+  place where the words fall, one for each 20 minutes, the newest stream first. "Play here"
+  shows it, then press **Counts** or **No**. What nobody says aloud: open the stream under
+  Subtitles, choose the counter beside "Count", and press **+1** beside the line where it
+  happens. Press it again to take it out.
+- **Every time it is said**, for words. No work, but jokes and old stories count too. The number
+  is the one that the Words page shows for the same words.
+
+With new words the page may read the streams first, once, up to a minute for a large archive. A
+counter without words is fine when people only press +1.
+
+**A counter is not on the site until you press "Put it on the site"**, and then "Put them on the
+site" on the page Waiting. It stands on each trip's page with a bar for each day, and on the Stats
+page with a bar for each year. A confirmed one opens its second in the video. When a stream is
+deleted or a minute is cut, what was counted there is gone from the number too.
+
+Everything lies in `data/diary/counters.toml`, every "No" as well, so nobody is asked twice.
+
+## What a trip's page tells
+
+Hours, streams, words, countries and the route are counted by the export. Two things only
+you can say: which challenges there were, and which words belong to the trip. Both stand
+in `data/diary/trips.toml`. A challenge is easiest on the page **Counters** of `vodlore admin`,
+button **New challenge**. Three commands write challenges and words too. `island-loop` is the
+short name of the trip, the name of its file in `data/collections/`.
+
+```sh
+vodlore recap suggest island-loop     # unusual words, and titles with "challenge"; only prints
+vodlore recap words island-loop lighthouse ferry squid
+vodlore recap challenge island-loop "Sleep under a lighthouse" --done --link "https://youtu.be/dQw4w9WgXcQ?t=13280"
+vodlore recap challenge island-loop "500 km by bicycle" --have 470 --of 500 --unit km --note "Too windy."
+vodlore recap challenge island-loop "No plastic bottle" --failed
+```
+
+A trip's most unusual words are often **names of people** who came along, so no word appears
+until you confirm it. A challenge without `--done` or `--failed` counts as not finished.
+`--dry-run` only checks. To change or undo something, edit the file:
+
+```toml
+[[challenge]]
+trip = "island-loop"
+title = "500 km by bicycle"
+status = "open"        # done, failed or open
+have = 470             # a bar; leave have, of and unit out for none
+of = 500
+unit = "km"
+note = "Too windy."
+
+[[words]]
+trip = "island-loop"
+words = ["lighthouse", "ferry", "squid"]
+```
+
+A challenge with a link goes from the site together with its moment: when the stream is
+deleted, the minute is cut, or the stream is younger than 14 days. To keep such a challenge,
+take its `video` and `t` lines out.
+
+Failed challenges are counted: "4 of 6, one failed". If you do not want that number:
+
+```toml
+[features]
+count_failed = false
+```
+
+The page then says "4 done". A failed challenge stays in the list; delete its block to
+take it out.
+
+## The page of a year
+
+Every year with a stream has a page, `year.html?y=2024`. The numbers need nothing from you.
+Two things make it a recap instead of a table, and only a person can choose them. Both are
+on the page **Year** of `vodlore admin`:
+
+- **Moments.** Press a month. The desk proposes five minutes, from unusual chapters at their
+  loudest. **Play here** shows the minute; give it a name of your own and press **Keep**, or
+  **No** for the next one. Twenty good ones for a year are plenty. A minute in which somebody
+  says "don't clip this" is never proposed. Streams without chapters have no proposals: choose
+  there by hand, on the page **Streams**.
+- **Words of the year.** Press those that belong on the page; a second press takes one off.
+  None is on by itself, because names of people are often among them.
+
+Beside them stands what is missing: titles that name a country nobody confirmed, streams
+without a country or without words, and how new the newest stream is. After the last press go
+to **Waiting** and press "Put them on the site".
+
+The words lie in `data/diary/trips.toml`, where you can write them by hand too:
+
+```toml
+[[words]]
+year = 2024
+words = ["lighthouse", "ferry"]
+```
+
+**The show.** Press **Show it**. The right arrow, the space bar, a click or a swipe leads to the
+next card, the left arrow or a click on the left third back, Escape ends it. It waits on every
+card until you go on, and plays nothing until you press **Play here**. In OBS add a browser
+source of 1920 x 1080 with the address `year.html?y=2024&show=1`; "Interact" sends it your keys.
+
+Countries, moments and words of the last 14 days wait there as everywhere (`place_delay_days`),
+so the map of a year is complete two weeks after its last stream. Until the year is over the
+page says until which day it is counted.
+
+## The Stats page
+
+Every export counts the archive anew: hours per year and month, words, the longest streams,
+the busiest weeks, trips and countries. Nothing needs to be set up; a part with nothing to
+show is left out. Parts of one stream ("Part 1", "Part 2" on the same day) count as one
+stream. A press on a bar or a record opens its streams.
+
+## Backups
+
+Back up: `archive.db` (**the database is permanent — a from-scratch rebuild renumbers
+every video and breaks every published link**), `vodlore.toml`, `data/subs/` (hand-edited
+subtitles are irreplaceable), `data/overrides.toml`, `data/fixes/` and `data/chapters/`
+(your corrections), `data/private.toml`, `data/collections/`, `data/geo/` (your route
+files), `data/translated/` and `data/heard/` (hours of work for the graphics card, and
+your edits), `data/diary/`, `data/own/` (your clips; a deleted stream's can not be made
+again), and later `site/extra/`.
+
+Safe to skip (re-fetchable or regenerated): `data/info/`, `data/clips/`,
+`data/chat/`, `site/data/`, `data/tiles/` (cut again with `vodlore tiles`; a newer
+build gives a newer map).
+
+## Moving an archive
+
+An archive is one folder and nothing in it remembers where it lives: every path
+in the database is relative to the folder. To move it to another place, disk or
+machine, move the folder:
+
+```
+mv practice ~/archives/streamer
+cd ~/archives/streamer && vodlore check
+```
+
+Video ids, subtitles, the word index and the exported site all come along;
+nothing is fetched again and the next `export` rewrites nothing. This is also
+how a practice archive becomes the real one. Two things to mind: stop any cron
+`update` first, and if a video has a `local_path` pointing at a VOD file on
+another drive, that path is absolute and stays where it was.
+
+## Using git on the archive (recommended, manual)
+
+`init` writes a `.gitignore` covering the bulky regenerable parts, so
+`git init && git add -A && git commit` in the archive gives you history over
+your config, overrides, and hand-edited subtitles. vodlore itself **never runs
+git** — when and what to commit stays entirely your call.
+
+## Troubleshooting
+
+1. `vodlore check` first. It names broken files and missing tools.
+2. `… is not a vodlore archive` — you're in the wrong directory; `cd` into the
+   archive or use `-C DIR`.
+3. `halting: N consecutive rate-limits` — YouTube cooldown. Wait (hours are
+   normal), or add cookies. Nothing was lost.
+4. `held by running pid …` — another vodlore command (often cron) is running;
+   wait for it. If the pid is not vodlore, delete `.vodlore.lock`.
+5. `warning: ... 3 video(s) not in the archive` — a file of yours names videos the archive
+   does not have. `vodlore check` says for each what is likely: an older upload of a stream
+   that was uploaded again (delete its lines; if places name the old id, put the new one
+   there), an unlisted or private video, or a typo. Everything else goes on working.
+6. A video's data looks wrong — fix it in `data/overrides.toml`, don't edit the
+   database.
+
+## When a page says that a part did not load
+
+One line under the header names the file and why. "no connection" is the visitor's network
+or your web server being away. "not there" after an upload means the copy was not
+complete: copy `site/` again, all of it. "broken or cut off" is a file that arrived half.
+"this page needs a web server" is what a page says that was opened from a folder; use
+`vodlore serve`.
+
+The pages can be used by keyboard alone and with a screen reader: the first Tab offers "Skip
+to the content", the arrow keys move in the calendar.
+
+## The licence, and a made-up archive to try things on
+
+vodlore is under the GNU Affero General Public License, version 3 or later: anybody may use,
+change and sell it; who passes it on, or runs a changed version for others over a network,
+offers its source under the same licence. **The website it writes is yours without any
+condition**: no source, no notice, no name of the tool (`LICENSE-EXCEPTION`). Only the map
+programs, the font and the icons need their notices. Every export writes them to
+`vendor/LICENSES.txt`, and the map page links to it; leave that file where it is.
+
+`make demo` in a checkout builds the archive of a streamer who does not exist into
+`demo/`, in about ten seconds, and then says how to look at it. Nothing in it is anybody's
+life, so it is the place to try a setting, and what to show to somebody who has not
+decided yet.
+
+## What lands next
+
+- **What happened on a day** — pressing a day on a trip's page shows its chapters.

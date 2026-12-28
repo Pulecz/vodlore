@@ -1,0 +1,325 @@
+"""The files of the helpers on the admin's desk (T-075, D-131): each change with what stands there
+now beside what is suggested, accepted or refused by one press.
+
+An opened file is kept in `data/suggestions/`, as it came. What was answered stands in the
+desk's log like every other change, so "Undo" takes an answer back and the change is asked
+again. Nothing is accepted that the site would hide: a minute that is held back or taken out, a
+place inside a hidden zone.
+"""
+
+import difflib, hashlib, json
+from pathlib import Path
+
+from . import counters, edits, fixes, geo, moments, nights, recap, suggestions
+from .door import Refused
+from .report import EFF_DATE, EFF_TITLE
+
+HIDDEN_PLACE = "This place lies where something is hidden, so it can not go on the site. Better not tell {} why: the reason gives it away."
+HIDDEN_MINUTE = "This minute is kept off the site, so the change can not go on it. Better not tell {} why: the reason gives it away."
+TAGS = {"subtitle": "Subtitle", "moment": "Moment", "place": "Place", "count": "Count", "challenge": "Challenge"}
+
+NEAR = 60                    # seconds: two helpers who count the same thing do not press at the same one
+
+
+class No(Exception):
+    """Why a change can only be refused."""
+
+
+class Inbox:
+    def __init__(self, desk):
+        self.desk = desk
+        self.folder = Path(desk.root) / suggestions.DIR
+        self.maps = {}                       # slug -> (what it was read from, what _map says)
+
+    # --- files ---------------------------------------------------------------------------
+
+    def open(self, asked):
+        """Take a file that the operator chose. A file that is not as it should be is not kept."""
+        name, text = asked.get("name"), asked.get("text")
+        if not isinstance(name, str) or not isinstance(text, str):
+            raise Refused(400, "no file")
+        name = "".join(c for c in name if c.isprintable())[:80] or "a file without a name"
+        try:
+            found = suggestions.parse(text)
+        except suggestions.Broken as e:
+            raise Refused(422, f"{name} was not opened: {e}. Nothing was changed.")
+        path = self.folder / f"{hashlib.sha1(text.encode()).hexdigest()[:16]}.json"
+        edits._put({path: json.dumps({"name": name, "text": text}, ensure_ascii=False) + "\n"})
+        answered = self.desk.edits.answered()
+        left = sum(suggestions.key(c) not in answered for c in found["changes"])
+        return self.list() | {"said": "" if left else f"Every change in {name} was answered before."}
+
+    def _files(self):
+        """[(file name, what is in it)] of the files that were opened, the newest first."""
+        out = []
+        paths = sorted(self.folder.glob("*.json"), key=lambda p: (-p.stat().st_mtime_ns, p.name)) if self.folder.is_dir() else ()
+        for p in paths:
+            try:
+                box = json.loads(p.read_text(encoding="utf-8"))
+                out.append((box["name"], suggestions.parse(box["text"]) | {"id": p.stem}))
+            except (OSError, ValueError, KeyError, TypeError, suggestions.Broken):
+                continue                            # somebody wrote into it; it was checked when it came
+        return out
+
+    def list(self):
+        """{"files": [{from, name, of, done, changes}]} of every file with something to answer."""
+        answered, out, asked, answers, told = self.desk.edits.answered(), [], set(), [], self.desk.edits.left()
+        for name, found in self._files():
+            keys = {suggestions.key(c): c for c in found["changes"]}
+            left = {k: c for k, c in keys.items() if k not in answered and k not in asked}
+            asked |= left.keys()                    # the same change in two files is one question
+            who = found["from"] or "somebody"
+            if left:
+                out.append({"from": who, "name": name, "of": len(keys), "done": len(keys) - len(left),
+                            "changes": [self._shown(k, c, who) for k, c in list(left.items())[:20]]})
+            elif f"told:{found['id']}" not in told and (text := self._answer(found["from"], keys)):
+                answers.append({"id": found["id"], "from": who, "name": name, "text": text})
+        return {"files": out, "answers": answers}
+
+    def _answer(self, who, keys):
+        """What the operator can send back when every change of a file has its answer (T-089). It
+        names what was taken. What was not is a number and nothing else: also "not this one"
+        would tell where somebody slept (D-131)."""
+        log = {i["answer"]: i for i in self.desk.edits.log() if i.get("answer") and not i["undone"]}
+        if not keys.keys() <= log.keys():
+            return None                                     # answered so long ago that the log forgot it
+        taken = [c for k, c in keys.items() if log[k]["files"]]
+        lines = [f"Hello{' ' * bool(who)}{who}, thank you for your {'suggestion' if len(keys) == 1 else f'{len(keys)} suggestions'}."]
+        if taken:
+            lines += ["Taken, and on the site with the next update:", *(f"- {_told(c)}" for c in taken)]
+        if left := len(keys) - len(taken):
+            lines.append(f"Not taken: {left}. That is no judgement of your work, and there is not always a reason we can give.")
+        return "\n".join(lines)
+
+    def _change(self, asked):
+        want = asked.get("key")
+        for _, found in self._files():
+            for c in found["changes"]:
+                if suggestions.key(c) == want:
+                    return c, found["from"] or "somebody"
+        raise Refused(404, "no such suggestion")
+
+    # --- one change ------------------------------------------------------------------------
+
+    def _shown(self, key, c, who):
+        row = {"key": key, "tag": TAGS[c["kind"]], "where": "", "video": c.get("video"), "t": c.get("t"), "note": c["note"], "why": None}
+        try:
+            row |= getattr(self, f"_{c['kind']}")(c)
+        except No as e:
+            row |= {"before": e.args[1], "after": e.args[2], "where": e.args[3], "why": e.args[0].format(who)}
+        row.pop("write", None)
+        return row
+
+    def accept(self, asked):
+        c, who = self._change(asked)
+        key = suggestions.key(c)
+        if key in self.desk.edits.answered():
+            raise Refused(409, "This change was answered already.")
+        try:
+            write = getattr(self, f"_{c['kind']}")(c)["write"]
+        except No as e:
+            raise Refused(409, e.args[0].format(who))
+        write({"by": f", from {who}", "answer": key})
+        return self.list()
+
+    def refuse(self, asked):
+        c, who = self._change(asked)
+        what = c.get("now") or c.get("title") or c.get("name") or c.get("counter") or f"nobody said \"{c['was']}\""
+        self.desk.edits.make(f"Refused: {TAGS[c['kind']].lower()} \"{_short(what)}\", from {who}", [], answer=suggestions.key(c))
+        return self.list()
+
+    # Each of these gives {before, after, where, write}, or raises No(why, before, after, where).
+
+    def _subtitle(self, c):
+        plain = [[c["was"], False]], [[c["now"], False]]
+        where = self._stream(c, *plain)
+        yid = c["video"]
+        try:
+            _, words, text, _ = self.desk._stream(yid)
+            have = fixes.entries(text)
+        except (Refused, fixes.Broken) as e:
+            raise No(f"{e}", *plain, where)
+        pieces = fixes.split(words)
+        found = fixes.shown(pieces, sorted(have), c["t"], c["was"])
+        if not found:
+            raise No("These words do not stand there any more: the captions or their corrections changed since.", *plain, where)
+        a, b, lead, tail = found
+        spans, _ = fixes.find(pieces, sorted(have))
+        drop = [have[f] for f, (i, j) in spans.items() if i < b and a < j]
+        new = fixes.of_line(pieces, a, b, " ".join([*lead, c["now"], *tail]))
+
+        def write(how):
+            self.desk.write_fixes(yid, drop, new, **how)
+        return {"before": _marked(c["was"], c["now"]), "after": _marked(c["now"], c["was"]) if c["now"] else [["nobody said this", True]],
+                "where": where, "write": write}
+
+    def _moment(self, c):
+        old = None
+        try:
+            for b in edits.KINDS["moment"].entries(edits._text(self.desk.root / moments.FILE) or ""):
+                if b.get("video") == c["video"] and moments.seconds(b.get("t")) == c["t"]:
+                    old = b
+        except (*edits.BROKEN, Refused) as e:
+            raise No(f"{moments.FILE} can not be read: {e}. Correct it by hand first.", [["", False]], [[c["title"], True]], "")
+
+        def told(title, seconds, tags):
+            return [[title, True], [", ".join(["", *([f"{seconds} seconds"] if seconds else []),
+                                               *([f"tag{'s' * (len(tags) > 1)}: {', '.join(tags)}"] if tags else [])]), False]]
+        after = told(c["title"], c["seconds"], c["tags"])
+        before = [["nothing here", False]] if old is None else [[s, False] for s, _ in told(old["title"], old.get("clip"), old.get("tags", []))]
+        where = self._stream(c, before, after)
+        new = {"video": c["video"], "t": fixes.clock(c["t"]), "title": c["title"]} | ({"tags": c["tags"]} if c["tags"] else {})
+        if old and old.get("start"):
+            new["start"] = True
+        if self.desk.cfg().clips_on_page:          # without own clips on the site nobody asked for one
+            new["clip"] = c["seconds"]
+        elif old and "clip" in old:
+            new["clip"] = old["clip"]
+
+        def write(how):
+            self.desk.edits.make(f"Moment: \"{_short(c['title'])}\"{how['by']}", [("moment", str(moments.FILE), [old] if old else [], [new])],
+                                 index=True, answer=how["answer"])
+        return {"before": before, "after": after, "where": where, "write": write}
+
+    def _place(self, c):
+        far = nights.gap_km(c["at"][::-1], (c["lng"], c["lat"]))
+        moved = f"moved {_far(far)} {_compass(c['at'], (c['lat'], c['lng']))}" if far >= 0.005 else ""
+        before = [[c["of"], False]]
+        after = [[c["name"], c["name"] != c["of"]], *([[f", {moved}", False]] if moved else [])]
+        if not (found := self._map(c["trip"])):
+            raise No("There is no such trip any more.", before, after, "")
+        title, zones, places = found
+        ref = places.get((c["of"], *c["at"]))
+        there = ref is not None
+        spot = (c["lng"], c["lat"])
+        # what the site shows already gives nothing away where it stands; everything else must
+        # lie outside every zone, and no name may say that somebody slept there
+        if zones.holds(spot) and (moved or not there) or nights.is_bed(c["name"], near=zones.holds(spot)):
+            raise No(HIDDEN_PLACE, before, after, title)
+        if not there:
+            raise No("This place is not on the site any more.", before, after, title)
+
+        def write(how):
+            self.desk.place({"trip": c["trip"], "ref": ref, "do": "save", "name": c["name"], "lat": c["lat"], "lng": c["lng"]}, **how)
+        return {"before": before, "after": after, "where": title, "write": write}
+
+    def _count(self, c):
+        plain = [["", False]], [["counts once more", True]]
+        where = self._stream(c, *plain)
+        try:
+            found, counts = counters.parse(edits._text(self.desk.root / counters.FILE) or "")
+        except counters.Broken as e:
+            raise No(f"{counters.FILE} can not be read: {e}. Correct it by hand first.", *plain, where)
+        one = next((x for x in found if x["id"] == c["counter"] and not x["every"]), None)
+        if one is None:
+            raise No("There is no such counter any more.", *plain, where)
+        n = sum(yes for (cid, *_), yes in counts.items() if cid == one["id"])
+        sides = [[f"{one['name']}: {n:,}", False]], [[f"{one['name']}: {n + 1:,}", True]]
+        if any(yes and cid == one["id"] and yid == c["video"] and abs(t - c["t"]) < NEAR for (cid, yid, t), yes in counts.items()):
+            raise No("This was counted already, within a minute of it.", *sides, where)
+        try:
+            self.desk.counting._may_count(one, c["video"], c["t"])
+        except Refused as e:
+            raise No(str(e), *sides, where)
+
+        def write(how):
+            self.desk.counting.count({"id": one["id"], "video": c["video"], "t": c["t"], "yes": True}, **how)
+        return {"before": sides[0], "after": sides[1], "where": where, "write": write}
+
+    def _challenge(self, c):
+        bar = f", {c['have']:g} of {c['of']:g} {c['unit']}".rstrip() if c["of"] else ""
+        after = [[c["title"], True], [f", {'not finished' if c['status'] == 'open' else c['status']}{bar}", False]]
+        before = [["nothing here", False]]
+        with self.desk.db() as conn:
+            row = conn.execute("SELECT COALESCE(title, slug) FROM collections WHERE slug=?", (c["trip"],)).fetchone()
+        if not row:
+            raise No("There is no such trip any more.", before, after, "")
+        where = self._stream(c, before, after) if c["video"] else row[0]
+        try:
+            have = recap.parse(edits._text(self.desk.root / recap.FILE) or "")[0]
+        except recap.Broken as e:
+            raise No(f"{recap.FILE} can not be read: {e}. Correct it by hand first.", before, after, where)
+        if any(h[0] == c["trip"] and h[1] == c["title"] for h in have):
+            raise No("There is a challenge of this name already. Change it on the page Counters.", [[c["title"], False]], after, where)
+        asked = {k: c[k] for k in ("trip", "title", "status", "have", "of", "unit")}
+        if c["video"]:
+            asked["link"] = f"https://youtu.be/{c['video']}?t={c['t']}"
+        try:
+            self.desk.counting.checked(asked)
+        except Refused as e:
+            raise No(str(e), before, after, where)
+
+        def write(how):
+            self.desk.counting.challenge(asked, **how)
+        return {"before": before, "after": after, "where": where, "write": write}
+
+    def _map(self, slug):
+        """(title, the hidden zones, {(name, lat, lng): how the desk names it}) of the places that
+        the site shows of a trip; None without such a trip. A big trip takes a second to read, so
+        it is kept until the database or a file behind it changes."""
+        root, on = self.desk.root, nights.on(self.desk.cfg())
+        behind = ["archive.db", "archive.db-wal", nights.FILE, f"{geo.DIR}/{slug}/{geo.HAND_PLACES}"]
+        stamp = on, [p.stat().st_mtime_ns if (p := root / name).exists() else 0 for name in behind]
+        if self.maps.get(slug, (None,))[0] == stamp:
+            return self.maps[slug][1]
+        with self.desk.db() as conn:
+            row = conn.execute("SELECT id, COALESCE(title, slug) FROM collections WHERE slug=? AND kind='trip'", (slug,)).fetchone()
+            if not row:
+                return None
+            zones = nights.Zones(conn, nights=on)
+            seen = geo.build(conn, None, on, only=row[0]).get(row[0], {"markers": []})["markers"]
+        refs = {(p["name"], p["lat"], p["lng"]): p["ref"] for p in self.desk.trip(slug)["places"]}
+        places = {k: refs[k] for m in seen if (k := (m["name"], m["lat"], m["lng"])) in refs}
+        self.maps[slug] = stamp, (row[1], zones, places)
+        return self.maps[slug][1]
+
+    def _stream(self, c, before, after):
+        """Where a change belongs, as people say it; No for a minute that no visitor sees."""
+        with self.desk.db() as conn:
+            row = conn.execute(f"SELECT id, {EFF_TITLE}, {EFF_DATE}, duration, off_site, cuts, held FROM videos WHERE youtube_id=?", (c["video"],)).fetchone()
+            if not row:
+                raise No("This stream is not in the archive.", before, after, "")
+            vid, title, date, length, off, cuts, held = row
+            trip = conn.execute("SELECT COALESCE(c.title, c.slug), m.day FROM video_collections m JOIN collections c ON c.id=m.collection_id "
+                                "WHERE m.video_id=? AND c.kind='trip' ORDER BY c.id", (vid,)).fetchone()
+        where = f"{trip[0]}, day {trip[1]}" if trip and trip[1] is not None else trip[0] if trip else title or date or c["video"]
+        spans = [*json.loads(cuts or "[]"), *(json.loads(held)["spans"] if held else [])]
+        if off or any(a <= c["t"] < b for a, b in spans):
+            raise No(HIDDEN_MINUTE, before, after, where)
+        if length and c["t"] > length:
+            raise No("The stream is not that long.", before, after, where)
+        return where
+
+
+def _marked(text, other):
+    """[[words, whether they are not in the other text]]"""
+    a, b = text.split(), other.split()
+    out = []
+    for op, i, i2, _, _ in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if i < i2:
+            out.append([" ".join(a[i:i2]), op != "equal"])
+    return out
+
+
+def _told(c):
+    if c["kind"] == "subtitle":
+        return f"\"{c['was']}\" is now \"{c['now']}\"" if c["now"] else f"\"{c['was']}\" is gone, nobody said it"
+    if c["kind"] == "count":
+        return f"one more for \"{c['counter'].replace('-', ' ')}\""
+    return f"the {c['kind']} \"{c['name' if c['kind'] == 'place' else 'title']}\""
+
+
+def _far(km):
+    return f"{round(km * 1000, -1) or 10:.0f} m" if km < 1 else f"{km:.1f} km" if km < 100 else f"{km:,.0f} km"
+
+
+def _compass(a, b):
+    """'to the south' for two (lat, lng) that are near each other."""
+    x, y = b[1] - a[1], b[0] - a[0]
+    side = ("north" if y > 0 else "south") if abs(y) >= abs(x) else ("east" if x > 0 else "west")
+    return f"to the {side}"
+
+
+def _short(text, most=60):
+    return text if len(text) <= most else text[:most - 3].rstrip() + "..."
+

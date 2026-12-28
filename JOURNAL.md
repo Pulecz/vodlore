@@ -1,0 +1,11 @@
+# vodlore (public) - journal
+
+What was done here and why, one entry for each change that is more than a typo. The program
+is written in a private repo beside a real archive; its journal talks about a real person
+and stays there. This one starts with the public copy.
+
+## Index (newest first)
+| # | Date | Title | Commits | Decisions |
+|---|---|---|---|---|
+| 0000 | 2026-12-25 | The first public copy | root | D-105, D-136 |
+

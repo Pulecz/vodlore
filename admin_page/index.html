@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin's desk</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="admin.css">
+<script src="door.js" defer></script>
+<script src="player.js" defer></script>
+<script src="streams.js" defer></script>
+<script src="sound.js" defer></script>
+<script src="subtitles.js" defer></script>
+<script src="draw.js" defer></script>
+<script src="counters.js" defer></script>
+<script src="year.js" defer></script>
+<script src="desk.js" defer></script>
+</head>
+<body class="desk" data-command="admin">
+<a class="to-content" href="#content">Skip to the content</a>
+<header>
+  <h1 id="title">&hellip;</h1>
+  <span class="tag">admin's desk</span>
+  <nav aria-label="pages">
+    <a href="#waiting">Waiting <b id="count"></b></a>
+    <a href="#streams">Streams</a>
+    <a href="#subtitles">Subtitles</a>
+    <a href="#map">Map</a>
+    <a href="#counters">Counters</a>
+    <a href="#year">Year</a>
+  </nav>
+  <span class="muted small push">open only on this computer</span>
+  <a id="see" class="small" target="_blank" hidden>See the site</a>
+  <button id="close" type="button">Close the desk</button>
+</header>
+<noscript><p>This page needs JavaScript. Everything it writes can also be written by hand, see the manual.</p></noscript>
+<main id="content" tabindex="-1">
+  <p id="said" role="status" hidden></p>
+  <div id="page-waiting" hidden></div>
+  <div id="page-streams" hidden></div>
+  <div id="page-subtitles" hidden></div>
+  <div id="page-map" hidden></div>
+  <div id="page-counters" hidden></div>
+  <div id="page-year" hidden></div>
+</main>
+</body>
+</html>

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Archive</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="theme.css">
+<script src="common.js"></script>
+<script src="say.js"></script>
+<script src="wordlib.js" defer></script>
+<script src="trips.js" defer></script>
+<script src="home.js" defer></script>
+</head>
+<body>
+<a class="to-content" href="#home">Skip to the content</a>
+<header>
+  <h1 id="site-title">…</h1>
+  <nav aria-label="pages"><a href="index.html" aria-current="page">Streams</a> <a href="words.html">Words</a> <a id="nav-map" href="map.html" hidden>Map</a> <a href="stats.html">Stats</a> <a id="nav-trips" href="trip.html" hidden>Trips</a> <a id="nav-moments" href="moments.html" hidden>Moments</a></nav>
+  <button id="theme-toggle" type="button" aria-label="theme">
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
+  </button>
+</header>
+<noscript><p class="panel">This page needs JavaScript. All of it comes from this site itself.</p></noscript>
+<div class="page" id="home">
+  <main>
+    <p id="new-here" class="panel" hidden>New here? <a href="moments.html">Start with these moments</a></p>
+    <section id="this-day" class="panel" aria-label="on this day" hidden><h2>On this day</h2></section>
+    <section id="heatmap" class="panel" aria-label="stream calendar">
+      <div class="hm-head"><span class="caption">Stream calendar</span>
+        <span class="hint">one square = one week, stronger colour = more hours live<span id="trip-hint" hidden>, <b class="key-week">&nbsp;</b> = a trip week</span></span></div>
+    </section>
+    <section id="facets" class="filters" aria-label="filters">
+      <label>Year <select id="f-year"><option value="">all years</option></select></label>
+      <label>Collection <select id="f-col"><option value="">all collections</option></select></label>
+      <label id="f-place-box" hidden>Country <select id="f-place"><option value="">all countries</option></select></label>
+      <label>Language <select id="f-lang"><option value="">all languages</option></select></label>
+      <label class="grow"><input id="f-title" type="search" aria-label="filter titles and chapters" placeholder="filter titles and chapters"></label>
+      <div id="jump"><a class="pill" href="#heatmap">Calendar</a><a id="to-trips" class="pill" href="#trips" hidden>Trips</a>
+        <button id="f-show" class="pill" type="button" aria-expanded="false" aria-controls="facets">Filters</button></div>
+      <div id="found"><span id="f-count" role="status"></span>
+        <a id="to-year" hidden></a>
+        <button id="f-clear" type="button" hidden>Clear filters</button></div>
+    </section>
+    <ol id="videos" class="rows" aria-label="videos"></ol>
+    <p id="none" class="panel" hidden></p>
+    <div id="more"></div>
+    <p id="feed" class="hint" hidden><a href="feed.xml">New streams as a feed, for a feed reader</a></p>
+  </main>
+  <aside id="trips" class="panel" aria-label="trips" hidden></aside>
+</div>
+<footer id="site-footer" hidden></footer>
+</body>
+</html>
