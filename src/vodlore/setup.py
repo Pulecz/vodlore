@@ -43,7 +43,7 @@ CHANNEL = re.compile(r"(https?://(?:www\.|m\.)?youtube\.com/(?:@[^/?#\s]+|(?:cha
 SETTINGS = {
     "channel": {"urls": (("channel", "urls"), []), "title_date": (("channel", "title_date"), True)},
     "private": {"place_delay_days": (("site", "place_delay_days"), 14),
-                "hide_nights": (("site", "hide_nights"), True), "hold_minutes": (("site", "hold_minutes"), True),
+                "hide_nights": (("site", "hide_nights"), True), "hold_minutes": (("site", "hold_minutes"), True), "hold_days": (("site", "hold_days"), 14),
                 "keep_removed": (("site", "keep_removed"), False)},
     "looks": {"title": (("site", "title"), ""), "footer": (("site", "footer"), "")},
     "visitors": {"play_here": (("features", "play_here"), True), "random": (("features", "random"), True),
@@ -278,9 +278,10 @@ def checked(step, given):
             if not isinstance(value, list) or len(value) > 50:
                 raise Refused(422, "One link per line.", name)
             out[name] = list(dict.fromkeys(_link(v) for v in value if v != ""))
-        elif step == "private" and name == "place_delay_days":
-            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 3650:
-                raise Refused(422, "A whole number of days, from 0 to 3650.", name)
+        elif step == "private" and name in ("place_delay_days", "hold_days"):
+            least = int(name == "hold_days")
+            if isinstance(value, bool) or not isinstance(value, int) or not least <= value <= 3650:
+                raise Refused(422, f"A whole number of days, from {least} to 3650.", name)
             out[name] = value
         elif (step, name) in (("private", "blocked_words"), ("visitors", "never_random")):
             out[name] = _words(value, name)
@@ -452,7 +453,7 @@ def _proven(name, path, old, new, changes):
         raise Refused(409, f"{path.name} is written in a way this page can not change safely. Nothing was changed; "
                            f"edit the file by hand.")
     tmp = path.with_name(f".{path.name}.setup-{os.getpid()}")
-    mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
         with open(fd, "wb") as f:
@@ -489,6 +490,9 @@ class Settings:
     def __init__(self, root, command="vodlore"):
         self.root, self.command = Path(root), command
         self.before = {}                  # file: its bytes before this run wrote it, None = there was none
+        self.wrote = {}                   # file: the bytes this run wrote last
+        self.keys = {}                    # file: {what this run changed in it: the value it wrote}
+        self.shared = set()               # files that somebody else, the desk for example, wrote in between
         self.changed = set()
 
     def state(self):
@@ -523,12 +527,31 @@ class Settings:
             raise Refused(409, "A file changed on the disk since this page read it. The page shows it as it is now: "
                                "look again, then save.")
 
+    def _own(self, path, old):
+        """The file without what this run changed in it. The desk may have cut a minute out since, and that stays."""
+        name = next(n for n, p in _files(self.root).items() if p.resolve() == path)
+        now, was = _bytes(path).decode("utf-8"), tomllib.loads((old or b"").decode("utf-8"))
+        raw = tomllib.loads(now)
+        if [k for k, v in self.keys[path].items() if _at(raw, k, DROP) != v]:
+            raise Refused(409, f"{path.name} was changed by something else since, in the same lines. Nothing was taken back; "
+                               f"correct it by hand.")
+        changes = {k: _at(was, k, DROP) for k in self.keys[path]}
+        if ("translate", "into") in changes:
+            changes["translate", "into"] = [{"lang": e.get("lang"), "trips": e.get("collections") or None} for e in _at(was, ("translate", "into"), [])]
+        return _proven(name, path, now, edited(now, changes), changes)
+
     def undo(self, rev):
-        """Both files as they were before this run, byte for byte."""
+        """Both files as they were before this run, byte for byte; one that somebody else wrote into
+        meanwhile only without what this run changed."""
         self._same(rev)
-        ready = []
+        ready, whole = [], {}
         try:
             for path, old in self.before.items():
+                if path in self.shared or _bytes(path) != self.wrote[path]:
+                    ready.append((self._own(path, old), path))
+                else:
+                    whole[path] = old
+            for path, old in whole.items():
                 if old is not None:
                     tmp = path.with_name(path.name + ".part")
                     shutil.copy2(path, tmp)          # its mode
@@ -536,7 +559,7 @@ class Settings:
                     ready.append((tmp, path))
             for tmp, path in ready:
                 os.replace(tmp, path)
-            for path, old in self.before.items():
+            for path, old in whole.items():
                 if old is None:
                     path.unlink(missing_ok=True)     # setup made it
         except OSError as e:
@@ -544,8 +567,8 @@ class Settings:
         finally:
             for tmp, _ in ready:
                 tmp.unlink(missing_ok=True)
-        self.before.clear()
-        self.changed.clear()
+        for kept in (self.before, self.wrote, self.keys, self.shared, self.changed):
+            kept.clear()
 
     def save(self, step, given, rev, sure=False):
         self._same(rev)
@@ -574,12 +597,16 @@ class Settings:
                 text = edited(old or (FIRST if name == "overrides" else ""), changes)
                 if text != old:
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    ready.append((_proven(name, path, old, text, changes), path, name))
-            if any(name == "config" and path not in self.before for _, path, name in ready):
+                    ready.append((_proven(name, path, old, text, changes), path, name, text, changes))
+            if any(name == "config" and path not in self.before for _, path, name, *_ in ready):
                 shutil.copy2(_files(self.root)["config"], self.root / BACKUP)
-            for tmp, path, _ in ready:
+            for tmp, path, _, text, changes in ready:
                 self.before.setdefault(path, path.read_bytes() if path.exists() else None)
+                if path in self.wrote and _bytes(path) != self.wrote[path]:
+                    self.shared.add(path)
                 os.replace(tmp, path)
+                self.wrote[path], raw = text.encode("utf-8"), tomllib.loads(text)
+                self.keys.setdefault(path, {}).update({k: _at(raw, k, DROP) for k in changes})
         except OSError as e:
             raise Refused(409, f"The answers were not saved: {e.strerror}.")
         finally:

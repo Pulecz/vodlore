@@ -32,7 +32,8 @@ SHARE, LEAST = 0.3, 5        # of a clip's runs that agree on one shift, and how
 
 
 def read(root):
-    """{clip id: {"title", "views", "at", "seconds", "video", "t"}}; `video` is None without a place."""
+    """{clip id: {"title", "views", "at", "seconds", "video", "t"}}; `video` is None without a place. `deaf`: how
+    often it could not be heard."""
     try:
         return json.loads((Path(root) / LIST).read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -102,15 +103,26 @@ def _ask(channel, since, ytdlp):
             for e in rows if e.get("timestamp") and re.fullmatch(r"[\w-]{1,100}", str(e.get("id"))) and CLIP_RE.fullmatch(str(e.get("url")))]
 
 
+CLIP_BYTES, CLIP_TIME = 200_000_000, 600        # of one clip, which is a minute long; seconds
+IN_A_ROW = 3                 # clips without an answer from vid2text that end a run; so often one clip is tried
+
+
+class Unheard(Exception):
+    """The clip is here and has no words; the message says why."""
+
+
 def _words(clip, home, lang, ytdlp, vid2text):
     """Load one clip, hear it, delete it; its words stay as `<id>.srt`. False when Twitch refused."""
     with tempfile.TemporaryDirectory(prefix=".clip-", dir=home) as d:
-        code, _, _ = run_ytdlp(["--ignore-config", "--no-playlist", "--no-progress", "-f", "worst", "--max-filesize", "200M",
-                                "-o", str(Path(d) / "clip.%(ext)s"), clip["url"]], ytdlp)
+        code, _, _ = run_ytdlp(["--ignore-config", "--no-playlist", "--no-progress", "-f", "worst", "--max-filesize", str(CLIP_BYTES),
+                                "-o", str(Path(d) / "clip.%(ext)s"), clip["url"]], ytdlp, timeout=CLIP_TIME)
         files = [f for f in Path(d).glob("clip.*") if f.suffix not in (".part", ".ytdl")]
-        if code or len(files) != 1:
+        if code or len(files) != 1 or files[0].stat().st_size > CLIP_BYTES:         # yt-dlp knows the size only when it is told one
             return False
-        srt, _, _ = listen.hear(files[0], lang, vid2text)
+        try:
+            srt, _, _ = listen.hear(files[0], lang, vid2text)
+        except SystemExit as e:
+            raise Unheard(str(e).splitlines()[0])
         os.replace(srt, home / f"{clip['id']}.srt")
     return True
 
@@ -121,7 +133,9 @@ def run(conn, cfg, root, channel, limit=20, since="all", lang=None, dry=False, y
     if not CHANNEL_RE.fullmatch(channel):
         raise SystemExit(f"twitch: {channel!r} is not the name of a channel; it is the last part of twitch.tv/NAME")
     known = read(root)
-    new = [c for c in _ask(channel, since, ytdlp) if c["id"] not in known]
+    deaf = {cid: c["deaf"] for cid, c in known.items() if "deaf" in c}
+    new = [c for c in _ask(channel, since, ytdlp) if c["id"] not in known or deaf.get(c["id"], IN_A_ROW) < IN_A_ROW]
+    new.sort(key=lambda c: deaf.get(c["id"], 0))            # what could not be heard stands behind, or it would end every run
     print(f"twitch: {len(new)} new clip(s) among the {LOOKED_AT} most watched; {len(new[:limit])} in this run")
     done = {"heard": 0, "found": 0, "why": ""}
     if dry:
@@ -133,18 +147,29 @@ def run(conn, cfg, root, channel, limit=20, since="all", lang=None, dry=False, y
         home.mkdir(parents=True, exist_ok=True)
         for old in home.glob(".clip-*"):       # of a run that was killed; the lock says nobody uses it
             shutil.rmtree(old)
-    refused = 0
+    refused = unheard = 0
     for c in new[:limit]:
-        if not _words(c, home, lang, ytdlp, vid2text):
+        try:
+            came = _words(c, home, lang, ytdlp, vid2text)
+        except Unheard as e:
+            unheard += 1
+            known[c["id"]] = _row(c) | {"deaf": deaf.get(c["id"], 0) + 1}
+            _write(root, known)
+            console.print(f"  {c['id']}  [red]not heard[/]  {escape(str(e))}", soft_wrap=True)
+            if unheard == IN_A_ROW:
+                done["why"] = f"{IN_A_ROW} clips in a row could not be heard: {e}"
+                break
+            continue
+        if not came:
             refused += 1
             console.print(f"  {c['id']}  [red]refused[/]", soft_wrap=True)
             if refused >= cfg.halt_after_consecutive_rate_limits:
                 done["why"] = f"Twitch refused {refused} clips in a row; try again later"
                 break
             continue
-        refused = 0
+        refused = unheard = 0
         done["heard"] += 1
-        known[c["id"]] = {k: c[k] for k in ("title", "views", "at", "seconds")} | {"video": None, "t": None}
+        known[c["id"]] = _row(c)
         _write(root, known)
     for cid, c in known.items():
         if c["video"] or not (home / f"{cid}.srt").is_file():
@@ -159,6 +184,10 @@ def run(conn, cfg, root, channel, limit=20, since="all", lang=None, dry=False, y
     if done["found"]:
         print("`vodlore admin` proposes them under \"Moments to choose from\"; nothing is on the site by itself.")
     return done
+
+
+def _row(clip):
+    return {k: clip[k] for k in ("title", "views", "at", "seconds")} | {"video": None, "t": None}
 
 
 def _write(root, known):

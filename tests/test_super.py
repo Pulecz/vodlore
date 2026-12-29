@@ -115,6 +115,43 @@ def test_order_ids_and_file_conflict(arch, tmp_path):
         cmd_super(conn, cfg, root, ns(order_ids=B, order_file=str(f), demo=True))
 
 
+def cut(conn, yid, *spans, held=None, off=0):
+    import json
+    conn.execute("UPDATE videos SET cuts=?, held=?, off_site=? WHERE youtube_id=?",
+                 (json.dumps(list(spans)) if spans else None, held and json.dumps({"rev": "x", "spans": held}), off, yid))
+    conn.commit()
+
+
+def test_what_is_taken_out_is_in_no_video(arch, capsys):
+    root, cfg, conn = arch
+
+    def ends():
+        return [round(b, 1) for r in supercut._matches(conn, root, ns(query="hello", post=3.0)) if r[0] == A for _, b, _ in r[-1]]
+    first = ends()[0]                                        # a word, 0.4 s, and the three seconds after it
+    s = int(first) - 1
+    cut(conn, A, [s, s + 60])
+    assert ends() == [s] and s < first, "the room after the word ends where the cut begins"
+    cut(conn, A, held=[[s, s + 60]])
+    assert ends() == [s], "a minute that waits is no different"
+    cut(conn, A, off=1)
+    capsys.readouterr()
+    assert not ends() and "1 video(s) with matches are not on the site" in capsys.readouterr().err
+
+
+def test_two_words_that_a_cut_brought_together_are_no_phrase(arch):
+    from vodlore import tokens
+    root, _, conn = arch
+    words = [(1, "eat"), (2, "green"), (300, "apples"), (400, "green"), (401, "apples")]
+    conn.execute("UPDATE tokens SET blob=? WHERE video_id=1", (tokens.encode(words),))
+    conn.execute("UPDATE videos SET subs_sha1=NULL")
+    cut(conn, A, [10, 290])
+    conn.execute("INSERT OR IGNORE INTO words (word, slug) VALUES (\"green\", \"green-x\"), (\"apples\", \"apples-x\")")
+    conn.execute("INSERT INTO postings SELECT id, 1, 2 FROM words WHERE word IN (\"green\", \"apples\")")
+    conn.commit()
+    (row,) = supercut._matches(conn, root, ns(query="green apples"))
+    assert [(a, round(b, 1)) for a, b, _ in row[-1]] == [(399.5, 401.9)]
+
+
 def test_no_out_without_demo_exits(arch):
     root, cfg, conn = arch
     with pytest.raises(SystemExit, match="-o OUT"):

@@ -351,6 +351,9 @@ def check(root, cfg=None):
             else:
                 ok("cookies", f"{p.name} (Netscape)")
 
+    for sentence in archive.git_tells(root):
+        warn("git", sentence)
+
     for tool, needed_for in (("yt-dlp", "discover/fetch + clip fetch"),
                              ("ffmpeg", "supercut")):
         path = shutil.which(tool)
@@ -360,13 +363,9 @@ def check(root, cfg=None):
             v = subprocess.run([tool, "--version"], capture_output=True, text=True)
             ok(tool, v.stdout.split("\n")[0][:60] or path)
 
-    lock = root / archive.LOCK_NAME
-    if lock.exists():
-        pid = archive.Lock(root)._holder_pid()
-        if pid is not None and archive._pid_alive(pid):
-            warn("lock", f"held by running pid {pid} (a vodlore command is active)")
-        else:
-            warn("lock", f"stale (pid {pid} gone) - next mutating command clears it")
+    lock = archive.Lock(root)
+    if lock.path.exists() and lock.busy():
+        warn("lock", f"held by running pid {lock.holder()} (a vodlore command is active)")
 
     print("check: all good" if fails == 0 else f"check: {fails} problem(s)")
     return fails

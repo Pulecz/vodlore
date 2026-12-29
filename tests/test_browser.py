@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import A, B, C, german_archive, give_pictures, make_clip, raster_pmtiles, seed_archive, write_srt
+from tests.helpers import A, B, C, german_archive, give_pictures, make_clip, raster_pmtiles, seed_archive, tick_all, write_srt
 from tests.test_geo import TRIP_GPX, write
 from vodlore import clips, export, geo, indexer, moments, places, recap, report, satellite, setup, subs, tiles, tokens
 
@@ -181,6 +181,11 @@ def _bench_kit():
     return next((str(m) for d in (main, root) if (m := d.parent / "bench_kit/tools/marker.py").is_file()), None)
 
 
+def _is_mine(path):
+    """Beside a checkout lies whatever somebody put there, and this file is run."""
+    return all(s.st_uid in (os.getuid(), 0) and not s.st_mode & 0o022 for s in (os.stat(path), os.stat(os.path.dirname(os.path.abspath(path)))))
+
+
 def _check_bench_marker():
     """No browser starts while a bench run or plan holds the machine (D-054).
     The marker exits 0 when free, 3 for a timed run, 4 busy, 5 a bench plan;
@@ -189,6 +194,8 @@ def _check_bench_marker():
     path = os.environ.get(MARKER_ENV) or _bench_kit()
     if path is None:
         return                       # no bench_kit beside this repo: nothing is timed on this machine
+    if os.path.isfile(path) and not _is_mine(path):
+        pytest.fail(f"bench marker {path} belongs to somebody else, or others can write it: it is not run")
     if not os.path.isfile(path):
         pytest.fail(f"bench marker not found at {path}; set {MARKER_ENV} to the marker script")
     r = subprocess.run([sys.executable, "-I", path], capture_output=True, text=True, timeout=60)
@@ -212,7 +219,7 @@ def browser():
     proxy = {"server": f"http://127.0.0.1:{dead.getsockname()[1]}", "bypass": LOOPBACK_BYPASS}
     try:
         with sync_playwright() as p:
-            b = p.chromium.launch(executable_path=SYSTEM_CHROMIUM, proxy=proxy)
+            b = p.chromium.launch(executable_path=SYSTEM_CHROMIUM, chromium_sandbox=True, proxy=proxy)
             yield b
             b.close()
     finally:
@@ -224,6 +231,7 @@ def page(browser):
     """A page that records every request, failure, console error and page error."""
     pg = browser.new_page()
     pg.add_init_script(LEAP_DAY)
+    pg.add_init_script(LEFT_OUT)
     pg.set_default_timeout(TIMEOUT_MS)
     log = {"requests": [], "failed": [], "console": [], "errors": []}
     pg.on("request", lambda r: log["requests"].append(r.url))
@@ -235,6 +243,23 @@ def page(browser):
     pg.log = log
     yield pg
     pg.close()
+    assert not [m for m in log["console"] if "a part left out" in m]
+
+
+# `append(null)` writes the word "null" and says nothing. It stood on a page twice (journal 0065
+# and 0115) while every test asked only for what should be there. So the page itself tells, at any
+# moment of any test: a piece of text that names nothing.
+LEFT_OUT = r"""new MutationObserver((all) => {
+  const NAMES = ["aria-label", "title", "alt", "placeholder"];
+  const look = (n) => {
+    const said = n.nodeType === 3 ? [n.parentElement?.closest("script, style, textarea") ? "" : n.data] : n.nodeType === 1 ? NAMES.map((a) => n.getAttribute(a) || "") : [];
+    for (const s of said) if (/\b(null|undefined|NaN)|\[object /.test(s)) console.error(`a part left out is written as a word: ${s.slice(0, 200)}`);
+  };
+  for (const m of all) for (const n of m.type === "childList" ? m.addedNodes : [m.target]) {
+    look(n);
+    if (m.type === "childList") for (let w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT); w.nextNode();) look(w.currentNode);
+  }
+}).observe(document, { childList: true, subtree: true, characterData: true, attributeFilter: ["aria-label", "title", "alt", "placeholder"] });"""
 
 
 # The home page names the streams of today's day in other years. No test stream was ever on the
@@ -274,6 +299,8 @@ def assert_clean(page, allow_404_under=None):
     hosts = {urlparse(u.removeprefix("blob:")).hostname for u in page.log["requests"]}
     assert hosts and hosts <= {"127.0.0.1", "localhost"}, f"third-party request(s): {hosts}"
     assert page.log["errors"] == [], page.log["errors"]
+    twice = page.evaluate("[...document.querySelectorAll('[id]')].map((e) => e.id).filter((id, i, all) => all.indexOf(id) !== i)")
+    assert twice == [], f"two elements with one id: {twice}"
     bad = [e for e in page.log["console"] + page.log["failed"] if not tolerated(e)]
     assert bad == [], bad
 
@@ -492,7 +519,9 @@ def test_a_tablet_shows_the_streams_first(page, told_site):
     goto(page, told_site, "index.html")
     page.locator("#videos > li").first.wait_for()
     top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
-    assert top("#videos > li") < 640 and top("#videos") < top("#trips") < top("#heatmap")
+    first = page.locator("#videos > li").first.bounding_box()
+    assert first["y"] + first["height"] < 790, "the first stream is whole on the first screen, below the way to the goal"
+    assert top("#videos") < top("#trips") < top("#heatmap")
     assert page.locator("#videos > li").count() == 6, "or the trips are far away"
     map_, trip = page.locator("#trips .minimap").bounding_box(), page.locator("#trips .trip").first.bounding_box()
     assert trip["x"] > map_["x"] + map_["width"] and abs(trip["y"] - map_["y"]) < 4 and map_["height"] < 300
@@ -1151,6 +1180,7 @@ def visited(root, conn):
     for code, yid, kind in (("JP", A, "stream"), ("QA", A, "transit"), ("DE", B, "stream"),
                             ("KR", C, "stream")):
         places.add(conn, root, code, [yid], kind=kind)
+    tick_all(conn, root)
 
 
 @pytest.fixture(scope="module")
@@ -1216,6 +1246,32 @@ def test_countries_light_up_in_the_order_of_their_dates(page, world_site):
     assert_clean(page)
 
 
+def test_the_own_count_stands_above_what_was_found(page, tmp_path):
+    """T-122: the streamer counts 5 where the archive knows 2, and the goal is 100."""
+    root, cfg, conn = seed_archive(tmp_path / "arch")
+    places.add(conn, root, "KR", [C])                     # 2023
+    places.add(conn, root, "JP", [B])                     # 2024
+    (root / "data/diary/goal.toml").write_text(f'[[goal]]\ncountries = 100\n[[own]]\ncountries = 5\nvideo = "{B}"\nt = "0:00:03"\n', encoding="utf-8")
+    export.export(conn, cfg, root)
+    page.emulate_media(reduced_motion="reduce")
+    page.set_viewport_size(SMALL)
+    with _served(root, conn, cfg) as site:
+        goto(page, site, "map.html")
+        map_ready(page)
+        assert page.inner_text("#days .big-count") == "5\nof 100 countries, the goal"
+        said = page.get_by_role("link", name="the streamer's own count, 2024-03-05")
+        assert said.get_attribute("href") == f"https://youtu.be/{B}?t=3"
+        text = page.inner_text("#days")
+        assert "2 of them are found in the streams so far" in text and "2 of the 193 UN members" in text
+        assert page.inner_text("#year-said") == "2 countries found by the end of 2024"
+        page.locator("#year").fill("0")
+        assert page.inner_text("#days .big-count") == "1\nof 100 countries, the goal" and not said.is_visible(), "said later than 2023"
+        page.evaluate("localStorage.setItem('language', 'ko')")
+        goto(page, site, "map.html")
+        page.get_by_text("\uc2a4\ud2b8\ub9ac\uba38\uac00 \uc9c1\uc811 \uc13c \uc218").wait_for()
+        assert_clean(page)
+
+
 def test_countries_say_from_which_year_they_are_known(page, tmp_path):
     root, cfg, conn = seed_archive(tmp_path / "arch")
     places.add(conn, root, "JP", [B])                     # 2024; C is a year older
@@ -1242,15 +1298,36 @@ def test_countries_beside_trips_and_a_press_opens_the_streams(page, world_trip_s
     assert pixel(page, *on_screen(page, 128.0, 36.4)) == (20, 140, 60), "visited: the picture itself"
     red, green, _ = pixel(page, *on_screen(page, 104, 36))
     assert green < 90 and red < 20, "still to go: darkened"
-    page.mouse.click(*on_screen(page, 104, 36))
-    page.locator(".place").wait_for()
-    assert page.locator(".place").inner_text().split("\n") == ["China", "still to go"]
+    tip = page.locator(".map-tip")
+    page.mouse.move(*on_screen(page, 104, 36))
+    tip.wait_for()
+    assert tip.inner_text().split("\n") == ["China", "still to go"]
+    page.mouse.move(*on_screen(page, 128.0, 36.4))
+    page.wait_for_function("document.querySelector('.map-tip b').textContent === 'South Korea'")
+    assert tip.inner_text().split("\n")[1:3] == ["1 stream", "1 hour"] and page.locator(".place").count() == 0
+    page.mouse.move(*on_screen(page, 145, 25))
+    tip.wait_for(state="hidden")
+    page.locator("#turn").click()
+    lng = "document.getElementById('map').map.getCenter().lng"
+    page.wait_for_function(f"(from) => {lng} !== from", arg=page.evaluate(lng))
+    page.mouse.move(*on_screen(page, 100, 36))
+    tip.wait_for()
+    held = page.evaluate(lng)
+    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    assert page.evaluate(lng) == held and tip.is_visible(), "it waits while somebody reads"
+    page.mouse.move(2, 2)
+    page.wait_for_function(f"(from) => {lng} !== from", arg=held)
+    page.locator("#turn").click()
     page.mouse.click(*on_screen(page, 128.0, 36.4))
-    page.locator(".place", has_text="South Korea").wait_for()
-    page.get_by_role("link", name="Show its streams").click()
+    page.wait_for_url("**/country.html?c=KR")
+    page.get_by_role("link", name="Show all 1").click()
     page.wait_for_url("**/index.html?p=KR")
     page.wait_for_function("document.querySelectorAll('.rows > li').length === 1")
     assert page.locator("#f-place option:checked").inner_text() == "South Korea"
+    page.get_by_role("link", name="All about South Korea").click()
+    page.wait_for_url("**/country.html?c=KR")
+    page.go_back()
+    page.locator("#f-place").wait_for()
     page.get_by_role("button", name="Clear filters").click()
     page.wait_for_function("document.querySelectorAll('.rows > li').length === 3")
     assert "p=" not in page.url
@@ -1448,6 +1525,7 @@ def told_site(tmp_path_factory):
     recap.apply(conn, root)
     places.add(conn, root, "JP", [B])
     places.add(conn, root, "KR", ["loop0000001"])
+    tick_all(conn, root)
     moments.add(conn, root, [("https://youtu.be/loop0000003?t=9", "Last wave"), ("https://youtu.be/loop0000001?t=99", "First wave"),
                              (f"https://youtu.be/{B}?t=3", "Elsewhere")])
     indexer.index(conn, cfg, root)
@@ -2154,7 +2232,7 @@ def test_setup_walks_the_six_steps(page, wizard):
         assert line in new
     assert setup.answers(root) == {
         "channel": {"urls": ["https://www.youtube.com/@one/streams", "https://www.youtube.com/@three/streams"], "title_date": True},
-        "private": {"place_delay_days": 30, "hide_nights": False, "hold_minutes": True, "keep_removed": True,
+        "private": {"place_delay_days": 30, "hide_nights": False, "hold_minutes": True, "hold_days": 14, "keep_removed": True,
                     "blocked_words": ["Jane Doe", "Elm Street", "Harbour"]},
         "looks": {"title": "My <b>Trail</b>", "footer": "", "accent": "#e0a030"},
         "visitors": {"play_here": False, "random": True, "never_random": [*setup.takeout.NEVER_RANDOM, "storm"],

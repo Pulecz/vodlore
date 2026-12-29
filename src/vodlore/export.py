@@ -19,15 +19,15 @@ Key mechanics:
 - Routes, days and places younger than `[site] place_delay_days` are withheld (D-107).
 """
 
-import errno, gzip, hashlib, json, os, re, shutil, time
+import errno, gzip, hashlib, json, os, re, shutil, time, zlib
 from collections import defaultdict
 from pathlib import Path
 
-from . import db, geo as geo_mod, theme, tiles as tiles_mod, tokens as tokens_mod
+from . import archive, db, geo as geo_mod, theme, tiles as tiles_mod, tokens as tokens_mod
 from . import achievements as achievements_mod, clips as clips_mod, counters as counters_mod, landing, listen
-from . import feed, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
-from . import stats as stats_mod, takeout
-from . import translated, trips as trips_mod, year as year_mod
+from . import country as country_mod, feed, frames, goal as goal_mod, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
+from . import overrides, sights, stats as stats_mod, takeout, team, ui
+from . import translated, trips as trips_mod, world, year as year_mod
 from .search import Around, read_stopwords, slugify
 from .subs import track_lang
 from .tokenizer import REV, keys
@@ -36,8 +36,6 @@ from .ui import console, progress, warn
 COLD_MAX = 2000          # occurrences; above = hot (v.json + year pages)
 PAGE_OCC = 10_000        # max occurrences per hot year page
 SHARD_SPLIT = 1 << 20    # gz bytes; larger 1-char shards split into 2-char
-# [site] keys not for the page
-SITE_PRIVATE = {"address", "colors", "hide_nights", "hold_minutes", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview"}
 STATE_BATCH = 500        # export_state rows per commit (a commit is an fsync)
 EFF_DATE = "COALESCE(date_override, stream_date)"
 EFF_TITLE = "COALESCE(title_override, title)"
@@ -101,6 +99,14 @@ def data_dir_resolver(name):
     raise SystemExit(f"packaged {name!r} not found - broken install?")
 
 
+def _holds(path, data):
+    """Whether a .gz unpacks to these bytes."""
+    try:
+        return gzip.decompress(path.read_bytes()) == data
+    except (OSError, EOFError, zlib.error):
+        return False
+
+
 class Writer:
     """sha-gated emit + export_state bookkeeping + optional .gz siblings + dry-run.
 
@@ -135,11 +141,15 @@ class Writer:
             wrote = db.write_if_changed(path, data)
         self.wrote += wrote
         gz_rel = rel + ".gz"
-        if self.gz and (wrote or not (self.site / gz_rel).exists()):
-            with open(self.site / gz_rel, "wb") as raw:
+        # The sum of the .gz is asked for itself: a run that was killed between the two files left the old one.
+        if self.gz and (wrote or self.state.get(gz_rel) != sha or not (self.site / gz_rel).exists()
+                        or self.verify and not _holds(self.site / gz_rel, data)):
+            part = self.site / (gz_rel + ".part")
+            with open(part, "wb") as raw:
                 # mtime=0: deterministic bytes, or every export re-rsyncs the world
                 with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as z:
                     z.write(data)
+            os.replace(part, self.site / gz_rel)
         now = int(time.time())
         for p in ([rel, gz_rel] if self.gz else [rel]):
             if self.state.get(p) != sha:
@@ -173,6 +183,7 @@ class Writer:
             if e.errno != errno.EXDEV:
                 raise
             shutil.copyfile(src, tmp)
+        archive.show(tmp)                     # by a link it is one file with the one in data/, whose folder stays shut
         os.replace(tmp, path)
         self.wrote += 1
         self.state[rel] = ident
@@ -210,14 +221,21 @@ def _placed(path, st):
 
 
 def export(conn, cfg, root, full=False, gz=None, dry=False, today=None):
+    """Write the site; -> the paths that went. It alone is for others to read."""
+    with archive.public():
+        return _written(conn, cfg, root, full, gz, dry, today)
+
+
+def _written(conn, cfg, root, full, gz, dry, today):
     root, began = Path(root), time.time()
     db.apply_visibility(conn, cfg)
     nights.refresh(conn, root)               # an archive from before has no zones yet; a broken private.toml stops here (D-123)
+    overrides.check(root)                    # and so does a mistake in the file with the takeouts (D-170)
     if waiting := takeout.pending(conn):
         raise SystemExit(f"export: {len(waiting)} video(s) still show what overrides.toml takes "
                          f"out - run `vodlore index` first (nothing written)")
     limit = geo_mod.place_limit(cfg, today)
-    hold = takeout.Held(cfg, geo_mod.fresh(conn, limit))
+    hold = takeout.Held(cfg, geo_mod.fresh(conn, geo_mod.hold_limit(cfg, today)))
     if look := hold.due(conn)[0]:
         raise SystemExit(f"export: {len(look)} new video(s) still show what is said about hotels "
                          f"- run `vodlore index` first (nothing written)")
@@ -231,10 +249,40 @@ def export(conn, cfg, root, full=False, gz=None, dry=False, today=None):
     finally:
         w.flush()  # a crashed run still records the files it wrote
     if not dry:
+        for old in outdated(conn, root):
+            console.print(f"export: site/{old} showed the site as it was before, removed (scripts/team_page.py makes a new one)", soft_wrap=True)
         db.ran(conn, "export", began)
     for sentence in geo_mod.loud(cfg):
         warn(sentence)
     return stale
+
+
+TEAM = "site/extra/team"                      # the page for the people around a streamer, scripts/team_page.py
+TEAM_SUM = "made-from.txt"                    # beside its pictures: the sum of the data they show
+TEAM_PICTURE = re.compile(r"(words|trip|map)-[a-z]{2}\.png")
+
+
+def data_sum(conn):
+    """One sum of all that the site says, as the last export wrote it."""
+    h = hashlib.sha256()
+    for row in conn.execute("SELECT path, sha1 FROM export_state WHERE path LIKE 'data/%' AND path NOT LIKE '%.gz' ORDER BY path"):
+        h.update(repr(row).encode())
+    return h.hexdigest()
+
+
+def outdated(conn, root):
+    """Remove the pictures of the team page that show another state of the site: whatever was taken
+    out since stays readable in them. -> their paths, for the server has to lose them too."""
+    folder = Path(root) / TEAM
+    old = sorted(p for p in folder.glob("*.png") if TEAM_PICTURE.fullmatch(p.name)) if folder.is_dir() else []
+    try:
+        if old and (folder / TEAM_SUM).read_text(encoding="utf-8").strip() == data_sum(conn):
+            return []
+    except OSError:
+        pass                                  # made before there was a sum
+    for p in old:
+        p.unlink()
+    return [str(p.relative_to(Path(root) / "site")) for p in old]
 
 
 def stopwords(cfg, root):
@@ -244,11 +292,13 @@ def stopwords(cfg, root):
 
 def _export(conn, cfg, root, w, full, dry, limit, hold):
     trips = geo_mod.build(conn, limit, nights.on(cfg))  # rebuilt every run: a few sha-gated files per trip
-    tiles = tiles_mod.coverage(root, trips)  # fails before anything is written
+    tiles = tiles_mod.coverage(root, trips, conn)  # fails before anything is written
     colours = site_colours(cfg)  # so does a bad [site.colors]
     preview.picture(cfg.site)
     feed.address(cfg.site)
     preview.made_by(cfg.site)
+    if cfg.features.get("send") is True and not (root / team.DIR / "key.toml").exists():
+        ui.warn("vodlore.toml: [features] send is on, and `vodlore receive setup` was never run: the pages offer to send something, and nothing is there that takes it")
     for title, href in preview.links(cfg.site):
         if not href.startswith("https://") and not (root / "site" / re.split("[?#]", href)[0]).exists():
             print(f"export: the menu leads to {href} ({title}), which is not in site/ yet")
@@ -263,7 +313,10 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
     for vid, path in large.items():
         w.link(f"data/pictures/large/{vid}.jpg", path)
 
-    diary = _diary(conn, limit, cfg, root)
+    own = _own_pictures(conn, limit, cfg, root)
+    for (vid, t), path in own.items():
+        w.link(f"data/pictures/at/{vid}_{t}.jpg", path)
+    diary = _diary(conn, limit, cfg, root, own)
     for m in diary.get("data/moments.json", ()):      # files before the list that names them
         for end in (".jpg", ".mp4") if "clip" in m else ():
             w.link(f"data/clips/{m['clip']}{end}", root / clips_mod.DIR / f"{m['clip']}{end}")
@@ -272,7 +325,10 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
     for name, obj in diary.items():
         w.emit(name, dumps(obj))
     if "data/places.json" in diary:
-        w.emit("data/countries.geojson", dumps(places_mod.outlines()))
+        w.emit("data/countries.geojson", dumps(places_mod.outlines({r[0] for r in diary["data/places.json"]["countries"]})))
+        w.emit(world.NAME, dumps(world.small()))
+        for code, page in country_mod.build(conn, root, diary["data/places.json"], trips, never, geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), own).items():
+            w.emit(f"{country_mod.FOLDER}/{code}.json", dumps(page))
 
     totals, spread = _nonhidden_totals(conn)
     # a word that entered or left the stopword list gains or loses its files
@@ -288,7 +344,7 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
     into = translated.emit(conn, w, stopset, _emit_shards)
     # meta.json carries the stopword list and goes LAST: a crash before this line
     # leaves the old list on disk, so the next run still sees which words flipped
-    site = {k: v for k, v in cfg.site.items() if k not in SITE_PRIVATE}
+    site = {k: v for k, v in cfg.site.items() if k in archive.SITE_SHOWN}
     meta = {"site": site, "features": cfg.features, "stopwords": sorted(stopset),
             "ctx_pad": cfg.ctx_pad, "tokenizer_rev": REV, "page_occ": PAGE_OCC}
     if tiles["world"]:
@@ -370,10 +426,11 @@ def _copy_shell(w, conn, site):
     # one in ten without a day: the archive is young, and the oldest day known is not its first
     n, since = conn.execute(f"SELECT COUNT(*), CASE WHEN COUNT({EFF_DATE}) * 10 >= COUNT(*) * 9 THEN "
                             f"substr(MIN({EFF_DATE}), 1, 4) END FROM videos WHERE off_site=0").fetchone()
+    (seen,) = conn.execute("SELECT EXISTS (SELECT 1 FROM visits p JOIN videos v ON v.id=p.video_id WHERE v.off_site=0)").fetchone()
     for f in sorted(shell.iterdir()):
         if f.suffix == ".html":
             page = preview.head(f.name, f.read_text(encoding="utf-8"), site, n, since)
-            w.emit(f.name, preview.menu(f.name, page, preview.links(site)))
+            w.emit(f.name, preview.first(f.name, preview.menu(f.name, page, preview.links(site)), site, seen))
         elif f.suffix in (".js", ".css"):
             w.emit(f.name, f.read_bytes())
     for f in sorted((shell / "lang").glob("*.json")):          # the words of the other languages (D-140)
@@ -385,18 +442,28 @@ def _copy_shell(w, conn, site):
             w.emit(f.relative_to(shell).as_posix(), f.read_bytes())
 
 
-def _diary(conn, limit, cfg, root):
+def _own_pictures(conn, limit, cfg, root):
+    """{(video, second): file} of the places, towns and chosen moments with a picture of that second."""
+    return frames.ready(conn, root, frames.spots(conn, takeout.never_random(cfg), geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), sights.moved(root))) if cfg else {}
+
+
+def _diary(conn, limit, cfg, root, own=None):
     """What the diary files put on the site: {file name: object}. Built the same way by the
     export and by `diary_pending`; a place waits like a route does (D-107)."""
     out = {}
-    waiting = geo_mod.fresh(conn, limit)
+    waiting, quiet = geo_mod.fresh(conn, limit), takeout.hotel_words(cfg)
     clips = clips_mod.ready(conn, cfg, root, waiting) if cfg else {}
-    for name, found in (("data/places.json", places_mod.build(conn, waiting)),
-                        ("data/moments.json", moments_mod.build(conn, waiting, clips)),
+    own = _own_pictures(conn, limit, cfg, root) if own is None else own
+    if visited := places_mod.build(conn, waiting):
+        visited |= goal_mod.build(conn, root, waiting, visited["countries"]) | {"pages": country_mod.rev(conn, root, waiting, quiet, own)}
+        if wanted := country_mod.wanted(conn, root, visited["countries"], waiting, quiet):
+            visited["next"] = wanted
+    for name, found in (("data/places.json", visited),
+                        ("data/moments.json", moments_mod.build(conn, waiting, clips, quiet, own)),
                         ("data/achievements.json", achievements_mod.build(conn, root, waiting)),
-                        ("data/recap.json", recap_mod.build(conn, waiting)),
+                        ("data/recap.json", recap_mod.build(conn, waiting, quiet)),
                         ("data/counters.json", counters_mod.build(conn, waiting)),
-                        (year_mod.NAME, year_mod.build(conn, waiting))):
+                        (year_mod.NAME, year_mod.build(conn, waiting, quiet))):
         if found:
             out[name] = found
     return out
@@ -679,7 +746,7 @@ def _scope_matcher(conn, dirty_words, dirty_vids):
             return True                      # site shell files: always regenerated
         base = path[:-3] if path.endswith(".gz") else path
         if base in tok or base.startswith(("data/geo/", "data/tiles/", "data/clips/", "data/pictures/", "data/tr/",
-                                                 "data/chapters/")):  # every run
+                                                 "data/chapters/", f"{country_mod.FOLDER}/")):  # every run
             return True
         if base.startswith(prefix):
             if base.startswith("data/words/index-") or base == "data/words/top.json":
@@ -689,7 +756,7 @@ def _scope_matcher(conn, dirty_words, dirty_vids):
             return slug in dirty_slugs or slug not in all_slugs
         return base in ("data/meta.json", "data/videos.json", "data/timeline.json",
                         "data/titles.json", "data/collections.json", "data/trips.json",
-                        "data/places.json", "data/countries.geojson", "data/stats.json",
+                        "data/places.json", "data/countries.geojson", world.NAME, "data/stats.json",
                         "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME,
                         "data/ngrams.json")  # no longer written (D-085): goes away
     return in_scope

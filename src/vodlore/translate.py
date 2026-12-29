@@ -75,7 +75,7 @@ def parse_reply(text, n):
         if not ln.strip():
             continue
         num, sep, out = ln.strip().partition("\t")
-        if not sep or not num.strip().isdigit() or "\t" in out:
+        if not sep or not num.strip().isdecimal() or "\t" in out:
             return None
         order.append(int(num))
         out = " ".join(out.split())
@@ -94,13 +94,16 @@ class Model:
         """The raw answer, or None when the cap cut it or ollama stopped it because it
         repeated itself. ModelError when the server failed."""
         names = [NAMES.get(x, f"the language with the code {x}") for x in (src, dst)]
+        return self.chat(SYSTEM.format(src=names[0], dst=names[1]),
+                         "\n".join(f"{i}\t{t}" for i, t in enumerate(texts, 1)), 4096)
+
+    def chat(self, system, text, most, form=None):
+        """One question. `most` tokens at most come back; `form`, a JSON schema, forces the
+        answer into it. None and ModelError as above."""
         body = json.dumps({
             "model": self.name, "stream": False, "think": False,
-            "options": {"temperature": 0, "num_predict": 4096},
-            "messages": [
-                {"role": "system", "content": SYSTEM.format(src=names[0], dst=names[1])},
-                {"role": "user", "content": "\n".join(f"{i}\t{t}" for i, t in
-                                                       enumerate(texts, 1))}]}).encode("utf-8")
+            "options": {"temperature": 0, "num_predict": most}, **({"format": form} if form else {}),
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}]}).encode("utf-8")
         req = urllib.request.Request(self.url, body, {"Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=300) as resp:

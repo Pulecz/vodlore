@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from vodlore import archive, collections, counters, db, export, geo, indexer, moments, places, recap  # noqa: E402
+from vodlore import archive, checks, collections, counters, db, export, geo, indexer, moments, places, recap  # noqa: E402
 from vodlore import pictures as small  # noqa: E402
 
 NAME = "The Slow Road"
@@ -283,6 +283,7 @@ def build(root, today, lines=420, weeks=104):
     indexer.index(conn, cfg, root, now=noon.timestamp())
     with contextlib.redirect_stdout(io.StringIO()):          # every line of it says how to undo it
         diary(m, conn)
+    checked(m, conn)
     pictures(m, set(small.wanted_large(conn, root)))
     export.export(conn, cfg, root, today=today)
     conn.close()
@@ -319,6 +320,15 @@ def diary(m, conn):
         *(f"[[count]]\ncounter = \"goats-petted\"\nvideo = \"{video}\"\nt = \"{moments.clock(t)}\"\n" for video, t in petted)]))
     counters.apply(conn, root)
     return None
+
+
+def checked(m, conn):
+    """Somebody looked at the countries of every stream, so the site may say which were new."""
+    now = checks.POINTS["countries"][1](conn)
+    rows = conn.execute("SELECT id, youtube_id, stream_date, title FROM videos").fetchall()
+    ticks = {y: ("2026-01-02", "Sam", now.get(vid, "")) for vid, y, _, _ in rows}
+    m.write(str(checks.path_of("", "countries")), checks.changed("", "countries", ticks, {y: (d, t) for _, y, d, t in rows}))
+    checks.apply(conn, m.root)
 
 
 def main():

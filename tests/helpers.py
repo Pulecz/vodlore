@@ -215,3 +215,13 @@ requires_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
     reason="ffmpeg/ffprobe not on PATH",
 )
+
+
+def tick_all(conn, root, point="countries", but=()):
+    """Somebody checked this point of every stream, but not of `but` (youtube ids)."""
+    from vodlore import checks
+    now, path = checks.POINTS[point][1](conn), checks.path_of(root, point)
+    ticks = {yid: ("2026-01-02", "Ana", now.get(vid, "")) for vid, yid in conn.execute("SELECT id, youtube_id FROM videos") if yid not in but}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(checks.changed("", point, ticks, {}), encoding="utf-8")
+    checks.apply(conn, root)

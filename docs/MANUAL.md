@@ -104,9 +104,12 @@ last page lists them all with a link to change one.
 
 Opens the admin's desk in your browser: one page for everything that waits for you, and
 for doing by hand what automation got wrong. It answers this computer only, like `vodlore
-setup`, and takes the same `--port` and `--no-browser`. Nothing you change there is on the
-site before you press "Put them on the site", which runs `vodlore index` and `vodlore
-export`.
+setup`, and takes the same `--port` and `--no-browser`.
+
+A change goes through three places. Each press is saved in the archive at once. "Put them on
+the site" on **Waiting** writes the pages in `site/` on this computer anew; it runs `vodlore
+index` and `vodlore export`, so you need neither by hand. If the site is on a server, copy
+`site/` there afterwards: only then do visitors see it.
 
 - **Streams**: see "Sorting streams on the desk".
 - **Waiting** lists new streams in no trip, corrections that do not fit any more, minutes
@@ -114,12 +117,14 @@ export`.
   without captions. Beside it stands what is protected and what you did today. Every
   change has its "Undo", and "Undo all of it" gives back the files of this morning, byte
   for byte.
+- **Where**: see "Saying where a stay was". **Places**: see "The page of a country". **Ideas**: see
+  "Ideas" and "Wishes".
 - **Subtitles**: see "Correcting subtitles".
 - **Map**: see "The map, drawn by hand".
 - **Counters**: see "Counters", and challenges in "What a trip's page tells".
 - **Year**: see "The page of a year".
 
-What you did is remembered in `data/desk.json`, the last 300 changes. It also holds the
+What you did is remembered in `data/desk.json`, the last 300 changes and 300 stays. It also holds the
 private places you changed: keep it to yourself, like `data/private.toml`.
 
 ### `vodlore discover`
@@ -128,6 +133,11 @@ Scans the channel (fast, one request per page of the listing) and creates one
 row per video — ids and titles only. Also notices videos that vanished from the
 channel and marks them removed (the row and its search entries stay; links are
 marked dead; nothing is ever re-hosted).
+
+When YouTube answers with an empty list, or more than a tenth of your archive is missing in
+it, nothing is marked, and a warning says how many are missing. That is nearly always a bad
+answer; the next run repairs it. Did you really delete so many?
+`vodlore discover --many-removed` marks them, and the next export takes them off the site.
 
 ### `vodlore fetch`
 
@@ -376,7 +386,16 @@ longest of every month, trip and year, and one for each new country. A new momen
 gets its large picture with the next `vodlore pictures` or `vodlore update`; until then the
 small one stands there.
 
-`picture = false` in the overrides file keeps both pictures of one stream off the site.
+**A picture of the exact moment.** Each place that a chapter names ("Exploring the Old Pier
+Market"), each confirmed town and each chosen moment gets a small frame of its own, into
+`data/pictures/at/`. It comes from the sheets that YouTube keeps for its seek bar, so no video
+is touched. For a thousand places that is about ten minutes and 15 MB, once. About two of
+three show the place itself; the others show a face or the way there. To take one off the
+site, empty its file (`<youtube id>_<second>.jpg`); the page then shows the picture of the
+stream. Streams before 2024 mostly have no good frames. Only streams whose country is known
+are asked for, so confirming countries on the desk brings more of them.
+
+`picture = false` in the overrides file keeps every picture of one stream off the site.
 
 ### `vodlore super`
 
@@ -422,7 +441,7 @@ vodlore super "bear spray" --collection mytrip -o bears.mp4
 ### `vodlore check`
 
 The doctor. Validates `vodlore.toml`, `data/overrides.toml`, database integrity,
-data directories, external tools (yt-dlp, ffmpeg), and stale locks. `ok` lines
+data directories, external tools (yt-dlp, ffmpeg), and whether another command runs. `ok` lines
 are fine, `WARN` is informational, `FAIL` names the file and the fix. Exit code
 is the number of failures — cron-friendly. It also names every video your collections
 list and the archive does not have, with the likely reason.
@@ -522,8 +541,10 @@ is not good yet, in English and Korean, with pictures of your own site:
 uv run python -I scripts/team_page.py /path/to/archive --name NAME --contact "NAME on Discord"
 ```
 
-It writes `site/extra/team/`, which an export leaves alone; send them the address
-`/extra/team/index.html`. Its numbers come from the site, so run it again after a large change.
+It exports the site first and writes `site/extra/team/`; send them the address
+`/extra/team/index.html`. Its pictures show the site of that day, with every word and place on
+it. So an export that changes anything **removes these pictures** and names them: remove them on
+the server too, and run the script again when you want new ones. The text stays.
 It refuses when a protection is off that the page promises. Read it before you send it: the
 sentences speak for you.
 
@@ -532,6 +553,8 @@ sentences speak for you.
 Local preview of `site/` at `http://localhost:8000` (`--port` to change).
 Only this computer can open it. `vodlore serve --lan` lets phones and other computers
 in your network open it too, at this computer's address, for as long as it runs.
+Without `--lan` it answers only to `localhost` and `127.0.0.1`; another name for this
+computer gets "not a name of this server".
 The pages fetch data over HTTP and never work from a `file://` open.
 
 ## The site's pages
@@ -689,6 +712,17 @@ every page, in English or Korean like the page. Use it when the streamer did not
 site: people see that it is not official, and somebody who is in a stream knows whom to ask.
 Leave it out for a site of the streamer's own.
 
+**Another page first.** The site opens with its streams. With
+
+```toml
+[site]
+first_page = "globe"
+```
+
+whoever opens the address of the site gets the globe with the countries. The tab **Streams** and
+every link that was shared before work as they did. Without a country in the archive the setting
+does nothing.
+
 **A link of your own in the menu.** Put your files into `site/extra/`, which an export leaves
 alone, and name them at the end of `vodlore.toml`:
 
@@ -698,7 +732,8 @@ title = "My guide"
 href = "extra/guide/index.html"    # a path inside the site, or an https:// address
 ```
 
-It stands behind the tabs of every page after the next export. Write one such block for each
+It stands on the right of every page, before the buttons, after the next export; on a phone below
+the tabs. Write one such block for each
 link; take the block out, and the link is gone.
 
 The pages are dark, or light when the viewer's system asks for it; the round button in the
@@ -961,6 +996,11 @@ margin all round; its outline is saved beside the tiles as
 `<slug>.region.geojson`. A failed cut leaves the previous file as it was. Re-cut
 after adding places far from the route, or after a new route file.
 
+The corridor leaves out what the site hides: private places, and the ends of a day. **When you
+name a private place after the cut**, the outline of the old corridor could show where it is.
+The export then leaves the file out and says so: cut it again, and delete the old one on your
+server, because an upload does not do that.
+
 **The export checks the tiles before it writes anything.** Every marked place of a
 trip must lie inside the trip's corridor, and the corridor must reach street zoom;
 otherwise the export stops:
@@ -1107,6 +1147,8 @@ out of everything the site shows, also out of titles, chapters and place names:
 blocked_words = ["Jane Doe"]
 ```
 
+"Jane Doe" also takes out "Jane Doe's", and the name in quotes. Another spelling is another word.
+
 Rules, all deliberate:
 
 - The file is the single source of truth and is re-read by every
@@ -1114,7 +1156,8 @@ Rules, all deliberate:
   on the next run (exception: `local_path` is never un-set).
 - A broken file (typo, bad date) is **skipped loudly as a whole** — the message
   names the entry, the problem, and a did-you-mean; the archive keeps the
-  previous good state. You cannot damage the archive by editing it.
+  previous good state. You cannot damage the archive by editing it. **Only the export stops**
+  until it is corrected, because the file says what the site must not show.
 - An entry for a not-yet-known video warns and simply waits; it applies once
   the video is discovered.
 
@@ -1129,15 +1172,18 @@ Rules, all deliberate:
   words, places, all of it. Your copy stays, and it returns if the stream does. To keep such
   streams on the site with a dead link: `keep_removed = true` under `[site]`.
 - **Where somebody is now:** routes, days and places appear 14 days after their stream.
-  `place_delay_days = 30` under `[site]` waits longer, `0` shows them at once. A day waits
+  `place_delay_days = 30` under `[site]` waits longer, `0` shows them at once; hotels wait
+  all the same (see below). A day waits
   until 14 days after the **last** night at the place where it ended: five days in one hotel
   appear together, after the streamer has left.
 - **Where somebody slept, and home:** see "Nights and private places".
-- **What a new stream says about hotels:** as long as the places of a stream wait, so does
-  the minute before and after "hotel", "check in", "Airbnb", "lobby", "my room" and the
-  like, and twice as many random minutes, because a hole would point at itself. That is
-  about a sixth of a new stream. Neither the site nor `vodlore search` finds those words
-  before that; then `vodlore update` brings them back by itself. More words, for another
+- **What a new stream says about hotels:** for 14 days after the last night the minute
+  before and after "hotel", "check in", "Airbnb", "lobby", "my room" and the like waits, and
+  twice as many random minutes, because a hole would point at itself. That is about a sixth
+  of a new stream. A moment or a challenge inside such a minute waits, too. Neither the site
+  nor `vodlore search` finds those words before that; then `vodlore update` brings them back
+  by itself. `hold_days = 30` waits longer; it is never shorter than `place_delay_days`, and
+  it also holds when places show at once. More words, for another
   language: `hold_words = ["gasthof", "zimmer"]` under `[site]`. `hold_minutes = false`
   turns it off, and "hotel" in the search box then finds tonight's hotel: **leave it on.**
 
@@ -1175,14 +1221,169 @@ An id that begins with a dash needs two dashes before it: `places add JP -- -dQw
 Add `--dry-run` to see the counts first. Everything lands in `data/diary/places.toml`, one
 line per stream with its date and title. Delete a line to undo it. The list has the 237
 countries and territories that have a country code of their own; a flag outside it is
-reported. A place appears on the site 14 days after its stream, like a route.
+reported. A place appears on the site when routes do (`place_delay_days`).
 
 After the next `vodlore export` the map page has a switch **Trips** / **Countries**. Visited
 countries are bright with an edge, a layover has a dashed edge, the rest is dark. The list
 beside the globe counts them by continent and names those still to go. The slider and **Play
-the years** show how it grew. A press on a country opens a card with a link to its streams,
-and the Streams page has a **Country** filter. The globe turns by itself here until somebody
+the years** show how it grew. Under the mouse a country says how many streams and hours it has
+and when the first and the last one were; a press opens its page. On a phone a tap opens a card
+with the same and the links. The Streams page has a **Country** filter. The globe turns by itself here until somebody
 touches it, but not for a visitor whose computer asks for less motion.
+
+### Which country was first
+
+"First" is a statement about every stream before it. So the site says "for the first time",
+the number of a country and the stream that completed an achievement only up to the oldest
+stream whose countries nobody has checked. Until then the globe lists the countries "In order
+of the oldest stream found so far" and says how many videos have a country.
+
+What somebody checked stands in `data/checks/countries.toml`, one line per stream: the day,
+who, and which countries it had then. `""` is an answer, too: it was in none.
+
+```toml
+"dQw4w9WgXcQ" = ["2026-12-29", "Ana", "JP"]  # 2024-03-01 Fish market
+```
+
+When the stream gets another country later, the line does not count any more until somebody
+looks again. A flag in the title that `places confirm` took over is no check. Delete a line
+to undo it.
+
+`vodlore places stays` shows where the streamer seems to have been, from when to when, from
+titles, routes and what was said, and how many streams of a stay say so themselves. It writes
+nothing. At home people talk about the last trip, so the words alone are a bad witness. A
+model on your own computer reads better (`[translate] model`, see `vodlore translate`):
+
+```sh
+vodlore places read                # 3 to 6 seconds a stream; Ctrl-C stops, the same command goes on
+vodlore places read --year 2019    # only this year; --limit N stops after N streams
+vodlore places stays --year 2019
+```
+
+What the model answers is a proposal. It is on no page and in no file of the site.
+
+### Saying where a stay was
+
+**A whole year at once.** `vodlore admin`, then "Where", then a year beside "Quicker". The
+sheet has one row for each stay of that year in which nothing speaks for another country: its
+days, a picture, some titles, its towns. Take the tick away where a row is wrong, or write
+another country; towns without a tick are guesses. **These are right** confirms every row
+that has a tick. Below the list, "Take it back" undoes a single one. What is not clear stands
+at the end of the page and is answered one by one:
+
+`vodlore admin`, then "Where". It opens with the oldest stay that nobody checked: its days,
+pictures, and what was said about it. Write your name once; every answer carries it.
+
+- **One stream**, on top, finds a stream by words of its title, its date, its id or its
+  YouTube link. A press opens its stay with only this stream picked; "Take all of them" goes
+  back to the whole stay.
+- **Right** (key R) confirms the country for all streams of the stay.
+- **Another country**: press one of the names (keys 1 to 3), or write one and press Enter.
+  Then the button says "It was: ...". "Add it as a second one" is for a day at a border,
+  "only an airport" for a layover.
+- **Cut here**, in the list of its streams, keeps only what was before that stream. Confirm
+  that part; the rest is asked next. **Only this one** is for a single stream.
+- **Towns** stand below the country, in the order of the visits, each with the title or the
+  chapter that names it. Those with a tick are taken along by "Right". One that says "weak"
+  is right every second time, so listen first. To add one, write its name, choose the stream,
+  and press "Add the town". Quarters and villages below 1,000 people are not in the list.
+- **I do not know** (key D) leaves it for later. It stays in the list below.
+- **Undo** (key U) takes the last answer back.
+
+Below the stay stands **How many countries**. Write the goal there, and the streamer's own
+count with the YouTube link of the second in which it is said. The globe then shows both:
+"40 of 50 countries, the goal", and how many of them are found. Under it are countries that
+something names and that lie in no stay, an hour in a small country for example. Listen, then
+press "Was there" or "Was not there". The first page of the site begins with the same number and
+a small map. "Where next?" beside the globe lists the countries that are left and that somebody
+wants to see; the ideas and wishes you keep on the page **Ideas** put a country there.
+
+**Not going there**, in the same box, is for a country that is out of the question. It leaves
+"still to go", it has no page, takes no ideas, and its lines leave "Ideas". The site does not say that there is
+such a list. A country with a stream stays on the site. "Take it off" brings it back.
+
+A stay whose country was confirmed before there were towns is asked once more, at the end;
+"Go to the first one" at the top leads there. What you said about towns stands in
+`data/diary/towns.toml`, one block for each town. A line you delete there is gone.
+
+The program never changes a stream that you checked. "Put them on the site", on the page
+"Waiting", brings the answers there.
+
+### The page of a country
+
+Press a country on the globe, then "All about ...". Or open "Find a country" beside the globe
+and type its name. The page has the towns, the places, the best moments, trips, challenges and
+streams of that country, and a map that can be zoomed. A country without a stream has a page too.
+
+You do nothing for it. It grows with what you say elsewhere:
+
+- **Towns** come from "Where", when you confirm them with a stay.
+- **Places** come from the names of the chapters: "Exploring the Old Pier Market". Their pictures
+  come with `vodlore pictures`, which `vodlore update` runs.
+- **"The best of it"** shows your chosen moments first, then chapters with an unusual name.
+- **"Next time in ..."** shows the wishes you kept on the page "Ideas".
+- **"Ideas for the next time"**, or "What to do there" where nobody was yet: see "Ideas".
+
+A place is sorted by the last word of its name, so some land in the wrong list. `vodlore admin`,
+then "Places", then the country: choose another list beside the place, or **Not a place**, and it
+is gone from the page. This holds for every stream that names it, and has its "Undo". It stands
+in `data/diary/sights.toml`, one block for each name.
+
+### Ideas
+
+A place, a dish, a thing to try, on the page of its country. `vodlore admin`, then "Ideas".
+Paste a message from Discord into the first field: the sender, the country and the links are
+taken out of it. Give it a name, shorten the text to one or two sentences, and press
+**Keep it**. What you keep has your yes, so it is on the site after "Put them on the site".
+
+- **Leave out when somebody will be there.** There is no field for a day, and nothing takes
+  a day out of the text for you.
+- **The name in the letters of the country** becomes a button on the page. It shows the name
+  as large as the screen allows, for a driver.
+- **It was done**: paste the YouTube link of the second in which it happens (Share, then
+  "Start at"). The page then says when, and plays it. "Open again" takes that back.
+- **Change** and **Take it away** stand beside each one, and every answer has its "Undo".
+- A country on "Not going there" takes no ideas.
+
+The ideas stand in `data/diary/ideas.toml`, one block for each. A mistake typed there is said
+by the next export, and until it is repaired the site shows no ideas.
+
+### Wishes
+
+What the streamer said they want to do one day: "next time I come to", "I want to visit".
+`vodlore index` looks for such sentences, for the first time in all streams, which takes about
+a minute. `vodlore admin`, then "Ideas", shows below the ideas which countries they name, first those
+that are not on the globe so far. Choose one, press "Play here", and listen. Then either
+
+- write in the field what it is, in one sentence, and press **Yes, a wish**. Correct the
+  country beside it when it is another one; or
+- press **No**. The line is not asked again.
+
+About every third line is a joke, somebody else, or a plan for the same day. What you kept
+stands in `data/diary/wishes.toml`, one block for each wish, and can be corrected there.
+
+### What is checked of each stream
+
+A stream can be right about its country and wrong about its trip. So there are seven points,
+each with its own answer: countries; towns; date, day and trip; challenges; moments and chapters;
+subtitles; private places.
+
+`vodlore admin` shows on its first page, under "What is checked", how many streams of each
+year are done. Choose a point there, then press the link below the table: it opens the next
+stream that nobody checked for it. On the page of the stream, press **All right**, or
+**There is none** when it has no challenge, no moment or no private place. "The next stream
+for: ..." goes on. **Not checked** takes the answer away, and so does "Undo". Countries and
+towns are answered on the page "Where".
+
+Every answer stands in `data/checks/`, one file per point and one line per stream: the day,
+who, and what was true then.
+
+```toml
+"dQw4w9WgXcQ" = ["2026-12-29", "Ana", "done Eat ten dumplings"]  # 2024-03-01 Fish market
+```
+
+When that changes, the point says "changed since Ana looked: look again". A new caption file
+asks again for the subtitles, a word that you corrected does not. Delete a line to undo it.
 
 ## Chosen moments
 
@@ -1220,6 +1421,25 @@ vodlore moments add        # paste the lines, then press Ctrl-D
 Paste them there and not into the command itself: a stranger's text on a command line could
 do harm. `random = false` and `suggest = false` under `[features]` remove the two buttons.
 
+### What happened in a stream
+
+The model on your computer (`[translate] model`, see `vodlore translate`) can read what was
+said and list what happened. On the page of a stream in `vodlore admin` press **Read this
+stream**: a minute or two, in which the graphics card is busy. Then every line has its time:
+
+- the time plays it, five seconds before;
+- **Moment** keeps it as a chosen moment, **Challenge** as a challenge of the stream's trip.
+  Change the name first if you like: it will be on the site;
+- **No** hides it for good.
+
+About one line in seven is wrong, and jokes are taken for challenges. Nothing of the list is
+on the site before you keep it. In the terminal, for the evening:
+
+```sh
+vodlore read --limit 20            # the 20 newest that were not read; Ctrl-C stops, it goes on from there
+vodlore read --year 2024 --limit 20
+```
+
 ### Moments to choose from
 
 On the page "Waiting" of `vodlore admin`, **Look for some** reads the streams in which it
@@ -1242,7 +1462,8 @@ your own name for it: what a viewer called it stands beside the field, and it is
 nothing for a site. Play it before you keep it.
 
 `--range 30d` looks at the last month only (`24hr`, `7d`, `30d`, `all`), `--limit` loads more or
-fewer. A clip is never loaded twice.
+fewer. A clip is loaded once. One that `vid2text` can not hear is tried three times, behind
+the others; when three in a row fail, the run stops and says why.
 
 ### Helpers
 
@@ -1272,11 +1493,78 @@ enough; the reason would tell them where to look.
 When every change of a file is answered, the page has a text for the helper to copy: what
 was taken, by name, and how many were not. It never says which ones or why.
 
+### The team and what people send
+
+Visitors can send an idea for a country, their changes, "I want to see this" and a report, once
+they logged in with Discord. Everything waits until somebody of your team says yes. This needs a
+small program on the server where your site is. Until you set it up, nothing of it is on the site.
+
+**Once, to set it up.** You need a server with Python 3.12 or newer, systemd and nginx, and the
+site has to have an address that begins with `https://`.
+
+1. Open <https://discord.com/developers/applications>, press **New Application**, and give it
+   the name of your site: people read it when they log in. You need no bot.
+2. In the menu on the left press **OAuth2**. Under "Redirects" add the address of your site with
+   `send/back` at its end, for example `https://example.org/streams/send/back`, and save. Copy the
+   **Client ID**. Press **Reset Secret** and keep the secret for step 5; it is shown once.
+3. In Discord itself: Settings, Advanced, switch on "Developer Mode". Then press the right mouse
+   button on the server whose members may send, and **Copy Server ID**. You can be a normal member
+   there.
+4. On your computer, with the address of your site:
+
+   ```
+   vodlore receive setup --site https://example.org/streams/
+   ```
+
+   It writes four files into `data/sending/for-the-server/`. Write the two numbers of steps 2 and 3
+   into `receive.toml` there, as `client` and `server`, in quotes.
+5. On the server, as root: make the folder `/etc/vodlore-receive`, and copy `receive.pyz` and
+   `receive.toml` into it so that everybody may read them (`install -m 644`). Write the secret
+   into `/etc/vodlore-receive/discord-secret`, a file that only root may read (`chmod 600`). Copy
+   `receive.service` to `/etc/systemd/system/vodlore-receive.service`, and put the lines of
+   `nginx.conf` where its comments say. Then `systemctl daemon-reload`,
+   `systemctl enable --now vodlore-receive`, `nginx -t`, and reload nginx.
+   `journalctl -u vodlore-receive` says `receive: ready on 127.0.0.1:8437`.
+6. On your computer put `send = true` under `[features]` in `vodlore.toml`, then run
+   `vodlore receive sync`, `vodlore export`, and upload the site.
+
+**Your team.** Everybody who is to say yes or no opens the page `team.html` of your site and logs
+in. It shows them a number, which they send to you. `vodlore admin`, then "Ideas", then "The team":
+write the name and the number, **Put on the list**, and press **Ask the server**. From then on
+`team.html` shows them the list. **Take off the list** works the same way; it counts once the server
+was asked.
+
+**What the team does** on `team.html`:
+
+- **Yes**: an idea is on the page of its country at once. **Change the text** first when somebody
+  wrote down when a person will be there, or a word that must not be on the site: the server does
+  not know your list of such words. A yes to changes brings them to your desk, page "Waiting", where
+  you see each of them beside what stands there now.
+- **No**: it is gone, and nobody is told. Yes and no have an "Undo" as long as the page is open,
+  for at most a day.
+- **Reported**: "Keep it" or "Take it away". Until then the idea stays on the page.
+- **Ignore this person**: everything of theirs goes and nothing more comes. They are not told.
+
+**On your computer** `vodlore update`, "Put them on the site" and `vodlore receive sync` fetch what
+got a yes. Ideas come into the list on the page "Ideas", each with its "Undo".
+
+- **The server does not answer**: `update` warns and goes on. The site shows what the last export
+  wrote, without the buttons. What people sent stays on the server.
+- **A new version of vodlore**: run `receive setup` again with the same address, and copy
+  `receive.pyz` to the server when `update` or the page says that something can not be read. The key
+  and your numbers stay as they are. Then `systemctl restart vodlore-receive`.
+- **The key is gone or known to somebody**: move `data/sending/key.toml` away, run `receive setup`,
+  and copy the new `receive.toml` to the server.
+- **What the server knows about people** is in one file, `/var/lib/vodlore-receive/receive.db`: the
+  texts, the names at Discord, and since when somebody is there. Who sent something is forgotten 90
+  days after the yes, and what nobody answered after 180 days.
+- `data/sending/` holds the key and the numbers of your team. Keep it out of git and off the server.
+
 ### Achievements
 
 With confirmed countries the Stats page also lists achievements: 10, 25, 50 and 100
 countries, every continent, every country of a continent, every UN member. Each one links to
-the stream that completed it. Add your own in `data/diary/achievements.toml`:
+the stream that completed it, when that is certain ("Which country was first"). Add your own in `data/diary/achievements.toml`:
 
 ```toml
 [[achievement]]
@@ -1428,7 +1716,7 @@ stream. A press on a bar or a record opens its streams.
 Back up: `archive.db` (**the database is permanent — a from-scratch rebuild renumbers
 every video and breaks every published link**), `vodlore.toml`, `data/subs/` (hand-edited
 subtitles are irreplaceable), `data/overrides.toml`, `data/fixes/` and `data/chapters/`
-(your corrections), `data/private.toml`, `data/collections/`, `data/geo/` (your route
+(your corrections), `data/checks/`, `data/private.toml`, `data/collections/`, `data/geo/` (your route
 files), `data/translated/` and `data/heard/` (hours of work for the graphics card, and
 your edits), `data/diary/`, `data/own/` (your clips; a deleted stream's can not be made
 again), and later `site/extra/`.
@@ -1461,6 +1749,16 @@ another drive, that path is absolute and stays where it was.
 your config, overrides, and hand-edited subtitles. vodlore itself **never runs
 git** — when and what to commit stays entirely your call.
 
+Three of its lines keep exact private places out of every commit: `data/private.toml`,
+`data/desk.json` and `data/suggestions/`. An archive from before December 2026 does not have
+them; `vodlore update` and `vodlore check` say so, and also when git holds one of them already.
+What was committed once stays in the older commits, so such a repository must not leave your
+computer.
+
+**Who can read the archive.** You alone: the database and `data/` hold every place that the
+site hides. Only `site/` is made so that a web server can read it. If somebody else on the same
+computer works with you on it, give their group the rights again.
+
 ## Troubleshooting
 
 1. `vodlore check` first. It names broken files and missing tools.
@@ -1469,7 +1767,7 @@ git** — when and what to commit stays entirely your call.
 3. `halting: N consecutive rate-limits` — YouTube cooldown. Wait (hours are
    normal), or add cookies. Nothing was lost.
 4. `held by running pid …` — another vodlore command (often cron) is running;
-   wait for it. If the pid is not vodlore, delete `.vodlore.lock`.
+   wait for it. The file `.vodlore.lock` stays when nobody holds it; leave it there.
 5. `warning: ... 3 video(s) not in the archive` — a file of yours names videos the archive
    does not have. `vodlore check` says for each what is likely: an older upload of a stream
    that was uploaded again (delete its lines; if places name the old id, put the new one
@@ -1487,6 +1785,18 @@ complete: copy `site/` again, all of it. "broken or cut off" is a file that arri
 
 The pages can be used by keyboard alone and with a screen reader: the first Tab offers "Skip
 to the content", the arrow keys move in the calendar.
+
+## When many people come at once
+
+A page asks for at most six data files at a time. If your web server cannot serve everybody,
+let it answer **429** with a `Retry-After` of a few seconds for what lies below `data/`, and
+for nothing else. The page then waits, says in one line that the visitor is in a
+queue, and goes on by itself. Never refuse the pages, scripts, styles and pictures: without
+them nothing can say why.
+
+To close the site for a while, answer **503** with a `Retry-After`. The page says "Closed for
+the moment. Please come back later." and asks for nothing more.
+
 
 ## The licence, and a made-up archive to try things on
 

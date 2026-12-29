@@ -6,7 +6,7 @@ repeat-collapse, srt > json3 > vtt precedence. Do not "clean up" without re-read
 the footgun list - page/CLI count parity and slug determinism depend on this file.
 """
 
-import html, json, re, sys
+import functools, html, json, os, re, stat, sys
 from pathlib import Path
 
 WORD_RE = re.compile(r"[0-9a-z']+")
@@ -23,6 +23,33 @@ VTT_TAG = re.compile(r"</?c[^>]*>")  # <c>, <c.colorE5E5E5>, </c>
 SRT_TS = re.compile(r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->"
                     r"(?:\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3}))?")  # SRT cue timing line
 YT_ID = re.compile(r"\[([A-Za-z0-9_-]{11})\](?=\.[^.]+(?:\.[^.]+)?$|$)")  # ...[id].en.vtt
+
+
+MAX_BYTES = 64 * 1024 * 1024         # of one caption file; a stream of a whole day has 10 MB
+LATEST = 10 ** 6                     # seconds; no stream is so long
+
+
+class BadSubs(ValueError):
+    """A caption file that nobody can read, and why."""
+
+
+def readable(read):
+    """For a function whose first argument is the path of a caption file: whatever is wrong with the
+    file is a BadSubs, so that one file ends no run over all of them. A missing one stays an OSError."""
+    @functools.wraps(read)
+    def safe(path, *args, **more):
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            raise BadSubs("is no file")
+        if st.st_size > MAX_BYTES:
+            raise BadSubs(f"is larger than {MAX_BYTES >> 20} MB")
+        try:
+            return read(path, *args, **more)
+        except BadSubs:
+            raise
+        except (ValueError, TypeError, AttributeError, LookupError, ArithmeticError, RecursionError) as e:
+            raise BadSubs(f"is broken ({type(e).__name__})") from e
+    return safe
 
 
 def parse_json3(path, censor=CENSOR_TOKEN):
@@ -116,6 +143,7 @@ def parse_srt(path, censor=CENSOR_TOKEN):
     return [(start, text) for start, _, text in srt_cues(path, censor)]
 
 
+@readable
 def srt_cues(path, censor=CENSOR_TOKEN):
     """[(start, end, text), ...] of an SRT in order; a cue without an end gets its start."""
     words = []
@@ -159,6 +187,7 @@ def collapse_repeats(words, gap):
     return out
 
 
+@readable
 def parse_sub(path, collapse_gap=0.5, censor=CENSOR_TOKEN):
     """Dispatch on extension -> [(start_seconds, raw_token), ...]; collapse ASR repeats."""
     s = str(path)
@@ -168,6 +197,8 @@ def parse_sub(path, collapse_gap=0.5, censor=CENSOR_TOKEN):
         words = parse_vtt(path, censor)
     else:
         words = parse_json3(path, censor)
+    if not all(-LATEST < t < LATEST for t, _ in words):
+        raise BadSubs("holds a time that no stream has")
     return collapse_repeats(words, collapse_gap)
 
 

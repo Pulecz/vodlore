@@ -24,12 +24,13 @@ import math
 import re
 from pathlib import Path
 
-from . import diary, geo, trips, ui
+from . import checks, diary, geo, trips, ui
 from .diary import Broken
 from .report import EFF_DATE, EFF_TITLE
 from .tokenizer import fold
 
 FILE = diary.DIR / "places.toml"
+FIRST = "# Countries visited. Delete a line to undo it."
 KNOWN = {"visit": {"country", "videos", "kind"}, "reject": {"country", "videos"}}
 KINDS = ("stream", "transit")
 FLAG_RE = re.compile("[\U0001F1E6-\U0001F1FF]{2}")
@@ -79,8 +80,8 @@ def world():
     return {code: best[code][1:] for code in sorted(best)}
 
 
-def outlines():
-    """The shapes as GeoJSON for the globe: `c` the code, `n` the name. The outlines have no
+def outlines(codes=None):
+    """The shapes as GeoJSON for the globe: `c` the code, empty for one that is not in `codes`, `n` the name. The outlines have no
     holes; a country that lies inside another (Lesotho) is cut out of it here, or its colour
     would be painted over."""
     features = []
@@ -90,7 +91,7 @@ def outlines():
                   for q in others]
         polygons = [[r] + [q for q in inside if all(_in_ring(x, y, r) for x, y in q)]
                     for r in rings]
-        features.append({"type": "Feature", "id": i, "properties": {"c": code or "", "n": name},
+        features.append({"type": "Feature", "id": i, "properties": {"c": code if code and (codes is None or code in codes) else "", "n": name},
                          "geometry": {"type": "MultiPolygon", "coordinates": polygons}})
     return {"type": "FeatureCollection", "features": features}
 
@@ -115,16 +116,18 @@ def _gap2(x, y, ring):
 
 def country_at(lon, lat):
     """The code of the country at a point, the nearest one within NEAR_DEG, or None."""
-    near, best, inside = None, NEAR_DEG ** 2, []
-    for code, _, _, rings, (w, s, e, n) in _shapes():
-        if not code or not (w - 1 <= lon <= e + 1 and s - NEAR_DEG <= lat <= n + NEAR_DEG):
-            continue
-        if any(_in_ring(lon, lat, r) for r in rings):
-            inside.append(((e - w) * (n - s), code))
+    about = [(code, rings, box) for code, _, _, rings, box in _shapes()
+             if code and box[0] - 1 <= lon <= box[2] + 1 and box[1] - NEAR_DEG <= lat <= box[3] + NEAR_DEG]
+    inside = [((e - w) * (n - s), code) for code, rings, (w, s, e, n) in about
+              if w <= lon <= e and s <= lat <= n and any(_in_ring(lon, lat, r) for r in rings)]
+    if inside:
+        return min(inside)[1]                      # a country inside another is the smaller
+    near, best = None, NEAR_DEG ** 2               # the way to every edge is measured only off the land: it is slow
+    for code, rings, _ in about:
         d = min(_gap2(lon, lat, r) for r in rings)
         if d < best:
             near, best = code, d
-    return min(inside)[1] if inside else near      # a country inside another is the smaller
+    return near
 
 
 # --- the file ------------------------------------------------------------------------
@@ -143,8 +146,17 @@ def _check_code(code):
 
 def read(root):
     """({youtube id: {code: kind}}, {(youtube id, code)} rejected) of places.toml."""
+    return _read(diary.blocks(Path(root) / FILE, KNOWN))
+
+
+def parse(text):
+    """read() of a text."""
+    return _read(diary.sections(text, KNOWN))
+
+
+def _read(blocks):
     visits, rejected = {}, set()
-    for section, i, b in diary.blocks(Path(root) / FILE, KNOWN):
+    for section, i, b in blocks:
         where = f"{section} {i}"
         try:
             code = _check_code(b.get("country"))
@@ -193,15 +205,15 @@ def _append(root, section, by_code, titles, note, kind="stream"):
     beside it, so the file can be read and corrected by eye."""
     out = []
     for code, yids in sorted(by_code.items()):
-        out += ["", f"[[{section}]]  # {world()[code][0]}; {datetime.date.today()}, {note}",
-                f'country = "{code}"']
-        if kind != "stream":
-            out.append(f'kind = "{kind}"')
-        out.append("videos = [")
-        for y in yids:
-            out.append(f'  "{y}",  # {diary.comment(*titles.get(y, (None, "")))}')
-        out.append("]")
-    diary.append(Path(root) / FILE, "# Countries visited. Delete a line to undo it.", out)
+        out += block(section, code, [(y, diary.comment(*titles.get(y, (None, "")))) for y in yids], note, kind)
+    diary.append(Path(root) / FILE, FIRST, out)
+
+
+def block(section, code, videos, note, kind="stream"):
+    """The lines of one block; `videos` [(youtube id, the comment beside it)]."""
+    return ["", f"[[{section}]]  # {world()[code][0]}; {datetime.date.today()}, {note}", f'country = "{code}"',
+            *([f'kind = "{kind}"'] if section == "visit" and kind != "stream" else []),
+            "videos = [", *(f'  "{y}",' + (said and f"  # {said}") for y, said in videos), "]"]
 
 
 # --- what the titles say -------------------------------------------------------------
@@ -234,11 +246,11 @@ def named(title):
 
 
 def candidates(conn, root):
-    """Every video whose title names a country and that nothing is decided about for it:
-    [{id, yid, date, title, code, how}], how = "flag" (the only flag), "flags" (one of
+    """Every video whose title names a country and that nothing is decided about for it, without
+    the streams that somebody checked: [{id, yid, date, title, code, how}], how = "flag" (the only flag), "flags" (one of
     several) or "name"; "alone" marks a single flag far from any other of its country."""
     visits, rejected = read(root)
-    out, near = [], {}
+    out, near, checked = [], {}, checks.holding(conn, "countries")
     for vid, yid, date, title in conn.execute(
             f"SELECT id, youtube_id, {EFF_DATE}, {EFF_TITLE} FROM videos ORDER BY id"):
         seen = flags(title)
@@ -246,7 +258,7 @@ def candidates(conn, root):
             if len(seen) == 1 and date:
                 near.setdefault(code, []).append(datetime.date.fromisoformat(date).toordinal())
         for code in seen or named(title):
-            if code in visits.get(yid, {}) or (yid, code) in rejected:
+            if vid in checked or code in visits.get(yid, {}) or (yid, code) in rejected:
                 continue
             how = "name" if not seen else "flag" if len(seen) == 1 else "flags"
             out.append({"id": vid, "yid": yid, "date": date, "title": title, "code": code, "how": how})
@@ -443,7 +455,9 @@ def confirm_trips(conn, root, slug=None, dry=False):
 def build(conn, waiting=()):
     """The object behind data/places.json, None without a visit that may show: every country
     of the list as [code, name, continent, is a UN member, [video ids], [layover ids]].
-    `waiting` are videos too young for their place to be told (D-107)."""
+    `waiting` are videos too young for their place to be told (D-107). `sure`: checks.sure_until,
+    so a first visit is one only before that day (D-159). `told`: how many streams have a country,
+    and of how many. `towns`: [code, name, latitude, longitude, [video ids]] of what a person said (D-164)."""
     seen = {}
     for vid, code, kind in conn.execute(
             "SELECT p.video_id, p.country, p.kind FROM visits p JOIN videos v ON v.id=p.video_id "
@@ -452,6 +466,15 @@ def build(conn, waiting=()):
             seen.setdefault(code, {"stream": [], "transit": []})[kind].append(vid)
     if not seen:
         return None
-    return {"countries": [[code, name, continent, int(code in UN),
+    (streams,) = conn.execute("SELECT count(*) FROM videos WHERE off_site=0").fetchone()
+    told = {vid for kinds in seen.values() for vids in kinds.values() for vid in vids}
+    towns = {}
+    for vid, *town in conn.execute("SELECT t.video_id, t.country, t.name, t.lat, t.lon FROM towns t JOIN videos v ON v.id=t.video_id "
+                                   "WHERE v.off_site=0 ORDER BY t.country, t.name, t.lat, t.video_id"):
+        if vid not in waiting:
+            towns.setdefault(tuple(town), []).append(vid)
+    return ({"towns": [[*town, vids] for town, vids in towns.items()]} if towns else {}) | {
+            "countries": [[code, name, continent, int(code in UN),
                            *(seen.get(code, {}).get(k, []) for k in KINDS)]
-                          for code, (name, continent) in world().items()]}
+                          for code, (name, continent) in world().items()],
+            "sure": checks.sure_until(conn), "told": [len(told), streams], "of": [len(world()), len(UN)]}

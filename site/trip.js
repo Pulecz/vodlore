@@ -186,14 +186,16 @@ const TILES_ON_PHONE = 2;    // the others stand at the end there
     return out;
   }
 
-  // "South Korea, number 31 in this archive"; "Austria, Hungary and 2 more, one of them new"
+  // "Austria, number 31 in this archive"; "Austria, Hungary and 2 more, one of them new". The number
+  // is 0 for a country seen before and -1 when nobody knows whether it was new.
   function countries(list) {
     const names = list.map(([code, name]) => countryName(code, name));
     if (list.length === 1) {
+      if (list[0][2] < 0) return names[0];
       return list[0][2] ? say("{country}, number {n} in this archive", { country: names[0], n: list[0][2] })
         : say("{country}, not for the first time", { country: names[0] });
     }
-    const fresh = list.filter((c) => c[2]).length;
+    const fresh = list.filter((c) => c[2] > 0).length;
     const some = names.length > 3 ? say("{names} and {n} more", { names: names.slice(0, 2).join(", "), n: names.length - 2 }) : names.join(", ");
     return some + (fresh ? `, ${say(fresh === list.length ? "all of them new" : fresh === 1 ? "one of them new" : "{n} of them new", { n: fresh })}` : "");
   }

@@ -61,7 +61,7 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
   const { trips } = await loadTrips(collections, videos);
   const route = mountRoute(byId("route"), { trips, videos, said });
   let latest = 0;       // a newer search makes the running one stop drawing
-  if (features.suggest_changes === true) loadChanges().then(() => mountSuggestions(byId("suggestions")));
+  if (features.suggest_changes === true) loadLater("suggest.js").then(() => mountSuggestions(byId("suggestions")));
   await run();
 
   // ---------------------------------------------------------------------------

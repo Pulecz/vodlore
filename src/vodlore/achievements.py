@@ -4,7 +4,7 @@ that is reached names the stream that completed it."""
 
 from pathlib import Path
 
-from . import diary, places, ui
+from . import checks, diary, places, ui
 from .diary import Broken
 from .report import EFF_DATE
 
@@ -59,10 +59,12 @@ def rules(root):
 
 def build(conn, root, waiting=()):
     """The list behind data/achievements.json, None without a visit that may show: [{name,
-    have, of, v}, ...], `v` the stream that completed it, reached ones first and in order. A
-    stream without a date counts after all others: nobody knows when it was."""
-    visits = [(code, vid) for vid, code in conn.execute(
-        f"SELECT p.video_id, p.country FROM visits p JOIN videos v ON v.id=p.video_id "
+    have, of, v}, ...], `v` the stream that completed it, reached ones first and in order. Without
+    `v` nobody knows which it was: a stream before it is not checked (D-159). A stream without a
+    date counts after all others."""
+    until = checks.sure_until(conn)
+    visits = [(code, vid, date) for vid, code, date in conn.execute(
+        f"SELECT p.video_id, p.country, {EFF_DATE} FROM visits p JOIN videos v ON v.id=p.video_id "
         f"WHERE v.off_site=0 AND p.kind='stream' "
         f"ORDER BY COALESCE({EFF_DATE}, '9999'), p.video_id, p.country") if vid not in waiting]
     if not visits:
@@ -70,14 +72,14 @@ def build(conn, root, waiting=()):
     reached, ahead = [], []
     for name, members, count in rules(root):
         seen, by = set(), None
-        for at, (code, vid) in enumerate(visits):
+        for at, (code, vid, date) in enumerate(visits):
             if code in members and members[code] not in seen:
                 seen.add(members[code])
                 if len(seen) == count:
-                    by = (at, vid)
+                    by = (at, {"v": vid} if checks.sure(date, until) else {})
         entry = {"name": name, "have": min(len(seen), count), "of": count}
         if by:
-            reached.append((by[0], {**entry, "v": by[1]}))
+            reached.append((by[0], {**entry, **by[1]}))
         else:
             ahead.append(entry)
     ahead.sort(key=lambda e: -e["have"] / e["of"])

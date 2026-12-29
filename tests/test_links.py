@@ -31,9 +31,9 @@ def test_every_page_has_them_in_order_and_none_without_the_setting(seeded, capsy
     cfg.site = cfg.site | {"links": [GUIDE, AWAY]}
     export.export(conn, cfg, root)
     assert "the menu leads to extra/guide/index.html" in capsys.readouterr().out
-    added = (' <a href="extra/guide/index.html">Making &lt;b&gt;games&lt;/b&gt; &amp; more</a>'
-             ' <a href="https://shop.example/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">Shop</a></nav>')
-    assert {n: t.replace(added, "</nav>") for n, t in pages(root).items()} == before and all(added in t for t in pages(root).values())
+    added = ('  <nav id="elsewhere" aria-label="elsewhere"><a href="extra/guide/index.html">Making &lt;b&gt;games&lt;/b&gt; &amp; more</a>'
+             ' <a href="https://shop.example/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">Shop</a></nav>\n')
+    assert {n: t.replace(added, "") for n, t in pages(root).items()} == before and all(added in t for t in pages(root).values())
     assert (root / "site/data/meta.json").read_bytes() == meta, "they stand in the pages and nowhere else"
     (root / "site/extra/guide").mkdir(parents=True)
     (root / "site/extra/guide/index.html").write_text("<p>guide</p>", encoding="utf-8")
@@ -81,7 +81,7 @@ def test_the_block_may_stand_at_the_end_of_the_file(tmp_path):
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize("width", [390, 700, 1280])
+@pytest.mark.parametrize("width", [390, 700, 900, 1280])
 def test_the_menu_has_room_for_it(page, seeded, width):  # noqa: F811
     root, cfg, conn = seeded
     cfg.site = cfg.site | {"links": [{"title": "Baking bread", "href": "extra/guide/index.html"}]}
@@ -92,11 +92,13 @@ def test_the_menu_has_room_for_it(page, seeded, width):  # noqa: F811
     with _served(root, conn, cfg) as site:
         for name in ("index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html"):
             goto(page, site, name)
-            link = page.get_by_role("navigation").first.get_by_role("link", name="Baking bread")
+            link = page.get_by_role("navigation", name="elsewhere").get_by_role("link", name="Baking bread")
             link.wait_for()
             assert page.evaluate("document.documentElement.scrollWidth") <= width, name
             box = link.bounding_box()
             assert box["x"] >= 0 and box["x"] + box["width"] <= width and box["height"] < 40, name
+            top = page.locator("#theme-toggle").bounding_box()
+            assert abs(top["y"] + top["height"] / 2 - page.locator("#language").bounding_box()["y"] - 14) < 6 and top["x"] + top["width"] > width - 40, "the round button is the last of the first line"
         assert_clean(page)
         link.click()
         page.get_by_role("heading", name="The guide").wait_for()

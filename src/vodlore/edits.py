@@ -9,16 +9,16 @@ went, and leaves everything else in the file as it is.
 A text is written only when it can be read back and holds exactly what was asked.
 """
 
-import contextlib, hashlib, json, os, re, time, tomllib
+import contextlib, difflib, fcntl, hashlib, json, os, re, time, tomllib
 from datetime import datetime
 from pathlib import Path
 
-from . import chapters, collections, counters, diary, fixes, geo, moments, nights, overrides, recap, setup
+from . import chapters, checks, collections, counters, diary, fixes, geo, goal, ideas, moments, nights, overrides, places, recap, setup, sights, team, towns, wishes
 from .door import Refused
 
 LOG = "data/desk.json"
-KEEP = 300                       # changes the log remembers
-LONG = 20_000                    # letters: a longer file is not copied into the log with each change
+KEEP = 300                       # changes the log remembers, of each group: hundreds of stays push nothing else out
+LONG = 20_000                    # letters: of a longer file the log keeps only the lines that changed
 UNSAFE = "{} is written in a way this page can not change safely. Nothing was changed; edit the file by hand."
 
 
@@ -145,6 +145,98 @@ class Members(Blocks):
         return before + "\n".join([*lines, *rest])
 
 
+class Visits:
+    """data/diary/places.toml: an entry is one country of one stream, {video, country, kind}; the kind
+    "reject" is a country that the title names and nobody was in. "#" is the comment beside it."""
+
+    first, check, sections = places.FIRST, staticmethod(places.parse), ("visit", "reject")
+    head = re.compile(r"^[ \t]*\[\[[ \t]*(visit|reject)[ \t]*\]\]", re.M)
+
+    def _blocks(self, text):
+        """[(where it begins, its section, the block)] in the order of the file."""
+        raw = tomllib.loads(text)
+        left = {k: iter(raw.get(k, [])) for k in self.sections}
+        return [(m.start(), m[1], next(left[m[1]])) for m in self.head.finditer(text)]
+
+    @staticmethod
+    def _entries(section, block):
+        kind = block.get("kind", "stream") if section == "visit" else "reject"
+        return [{"video": yid, "country": block["country"], "kind": kind} for yid in block["videos"]]
+
+    def entries(self, text):
+        return [e for _, section, block in self._blocks(text) for e in self._entries(section, block)]
+
+    def takes(self, text, entries):
+        gone = {_key(e) for e in entries}
+        for at, section, block in reversed(self._blocks(text)):      # the last one first, so the others stay where they are
+            have = self._entries(section, block)
+            out = [e["video"] for e in have if _key(e) in gone]
+            if not out:
+                continue
+            before, lines, rest = Blocks.block(text, at)
+            if len(out) == len(have):
+                text = (before[:-1] if before.endswith("\n\n") else before) + "\n".join(rest)
+                continue
+            body = "\n".join(lines)
+            for yid in out:
+                body, n = re.subn(rf'^[ \t]*"{yid}"[ \t]*,?[ \t]*(#[^\n]*)?\n', "", body, flags=re.M)
+                if not n:                                 # several in one line
+                    body = re.sub(rf',[ \t]*"{yid}"(?=[ \t]*\])|"{yid}"[ \t]*,?[ \t]*', "", body)
+            text = before + "\n".join([body, *rest])
+        return text
+
+    def adds(self, text, entries):
+        """One block for each country, as `vodlore places` writes them."""
+        text, groups = text or self.first + "\n", {}
+        for e in entries:
+            groups.setdefault((e["kind"], e["country"]), []).append(e)
+        out = [] if text.endswith("\n") else [""]
+        for (kind, code), es in sorted(groups.items()):
+            out += places.block("reject" if kind == "reject" else "visit", code, [(e["video"], e.get("#", "")) for e in es], "on the desk", kind)
+        return text + "\n".join(out) + "\n"
+
+
+class Towns(Visits):
+    """data/diary/towns.toml: an entry is one town of one stream, {video, name, country, at}."""
+
+    first, check, sections = towns.FIRST, staticmethod(towns.parse), ("town",)
+    head = re.compile(r"^[ \t]*\[\[[ \t]*(town)[ \t]*\]\]", re.M)
+
+    @staticmethod
+    def _entries(_, block):
+        return [{"video": yid, "name": block["name"], "country": block["country"], "at": list(map(float, block["at"]))} for yid in block["videos"]]
+
+    def adds(self, text, entries):
+        text, groups = text or self.first + "\n", {}
+        for e in entries:
+            groups.setdefault((e["country"], e["name"], *e["at"]), []).append(e)
+        out = [] if text.endswith("\n") else [""]
+        for (code, name, *at), es in sorted(groups.items()):
+            out += towns.block(name, code, at, [(e["video"], e.get("#", "")) for e in es], "on the desk")
+        return text + "\n".join(out) + "\n"
+
+
+class Ticks:
+    """data/checks/<point>.toml: an entry is one stream that somebody looked at, {video, day, by, was}."""
+
+    def __init__(self, point):
+        self.point, self.first = point, checks.first(point)
+
+    @staticmethod
+    def check(text):
+        checks.parse(text)
+
+    @staticmethod
+    def entries(text):
+        return [{"video": yid, "day": day, "by": by, "was": was} for yid, (day, by, was) in checks.parse(text).items()]
+
+    def takes(self, text, entries):
+        return checks.changed(text, self.point, {}, {}, {e["video"] for e in entries})
+
+    def adds(self, text, entries):
+        return checks.changed(text, self.point, {e["video"]: (e["day"], e["by"], e["was"]) for e in entries}, {e["video"]: e.get("#", "") for e in entries})
+
+
 class Lines:
     """The days drawn by hand, a GeoJSON file that only this page writes."""
 
@@ -234,7 +326,11 @@ KINDS = {
     "chapter": Blocks("chapter", "# Chapters corrected by hand: \"Chapters\" in the manual.", chapters.parse),
     "counter": Placed("counter", counters.FIRST, counters.parse), "count": Blocks("count", counters.FIRST, counters.parse),
     "challenge": Placed("challenge", recap.FIRST, recap.parse), "words": Placed("words", recap.FIRST, recap.parse),
-    "line": Lines(), "cut": Cuts(), "member": Members(), **{k: Field(k) for k in ("title", "date", "hidden")},
+    "goal": Blocks("goal", goal.FIRST, goal.parse), "own": Blocks("own", goal.FIRST, goal.parse), "never": Blocks("never", goal.FIRST, goal.parse),
+    "sight": Blocks("sight", sights.FIRST, sights.parse),
+    "idea": Placed("idea", ideas.FIRST, ideas.parse),
+    "person": Blocks("person", team.FIRST, team.parse_team),
+    "wish": Blocks("wish", wishes.FIRST, wishes.parse), "visit": Visits(), "town": Towns(), **{f"tick {p}": Ticks(p) for p in checks.POINTS}, "line": Lines(), "cut": Cuts(), "member": Members(), **{k: Field(k) for k in ("title", "date", "hidden")},
 }
 BROKEN = (collections._Broken, diary.Broken, geo.GeoError, nights.PrivateError, overrides._Broken, ValueError, KeyError, TypeError)
 
@@ -275,9 +371,12 @@ def _changed(kind, name, old, drop, add):
         else:
             for e in drop:
                 text = k.take(text, e)
-        for e in add:
-            text = k.add(text, e)
-            want.append(plain(e))
+        if hasattr(k, "adds"):
+            text = k.adds(text, add) if add else text
+        else:
+            for e in add:
+                text = k.add(text, e)
+        want += [plain(e) for e in add]
         k.check(text)
         have = json.loads(json.dumps(k.entries(text)))
     except BROKEN as e:
@@ -287,6 +386,24 @@ def _changed(kind, name, old, drop, add):
     if not have and text.strip() == k.first.strip():     # only the line that this page once put on top
         return None
     return text or None
+
+
+def _patch(old, new):
+    """[[from, to, lines]]: what makes `old` out of `new` again, the last place first."""
+    a, b = new.splitlines(keepends=True), old.splitlines(keepends=True)
+    return [[i, j, b[k:n]] for tag, i, j, k, n in reversed(difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()) if tag != "equal"]
+
+
+def _before(f, now):
+    """The text of a file before the change `f` of the log, while `now` is what the change made of it; else None."""
+    if f["before"] is False or _sha(now) != f["after"]:
+        return None
+    if not isinstance(f["before"], list):
+        return f["before"] or ""
+    lines = (now or "").splitlines(keepends=True)
+    for i, j, old in f["before"]:
+        lines[i:j] = old
+    return "".join(lines)
 
 
 def _key(entry):
@@ -302,7 +419,7 @@ def _put(files):
                 continue
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_name(f".{path.name}.desk-{os.getpid()}")
-            mode = path.stat().st_mode & 0o777 if path.exists() else 0o600 if path.name in ("desk.json", "private.toml") else 0o644
+            mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
             ready.append((tmp, path))
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
             with open(fd, "wb") as f:
@@ -335,7 +452,22 @@ class Edits:
         """The questions the operator put aside, for example "video:second" of takeout.asks."""
         return self._read()["left"]
 
+    @contextlib.contextmanager
+    def _alone(self):
+        """The desk and a command can both write; one after the other, or the log loses a change."""
+        (self.root / LOG).parent.mkdir(parents=True, exist_ok=True)
+        at = os.open((self.root / LOG).parent, os.O_RDONLY)
+        try:
+            fcntl.flock(at, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(at)
+
     def leave(self, key, aside=True):
+        with self._alone():
+            self._leave(key, aside)
+
+    def _leave(self, key, aside):
         have = self._read()
         self._keep({}, have["changes"], [*(k for k in have["left"] if k != key), *([key] if aside else [])])
 
@@ -350,8 +482,13 @@ class Edits:
     def _keep(self, files, log, left=None):
         have = self._read()
         # an answer to a suggestion outlives the change it was, or it would be asked again
-        settled = [*have["settled"], *(i["answer"] for i in log[:-KEEP] if i.get("answer") and not i["undone"])]
-        said = {"changes": log[-KEEP:], "left": have["left"] if left is None else left, "settled": settled}
+        stay, count = [], {}
+        for i in reversed(log):
+            group = count[i.get("group")] = count.get(i.get("group"), 0) + 1
+            stay += [i] if group <= KEEP else []
+        kept = {i["id"] for i in stay}
+        settled = [*have["settled"], *(i["answer"] for i in log if i["id"] not in kept and i.get("answer") and not i["undone"])]
+        said = {"changes": stay[::-1], "left": have["left"] if left is None else left, "settled": settled}
         _put({**files, self.root / LOG: json.dumps(said, ensure_ascii=False, indent=0) + "\n"})
 
     def answered(self):
@@ -359,33 +496,44 @@ class Edits:
         have = self._read()
         return {*have["settled"], *(i["answer"] for i in have["changes"] if i.get("answer") and not i["undone"])}
 
-    def make(self, what, changes, index=False, answer=None):
+    def make(self, what, changes, index=False, answer=None, group=None):
         """Write `changes` = [(kind, path below the archive, [entries that go], [that come])] as
         one change that is called `what`. `index`: the site shows it only after an index.
         `answer`: the suggestion it answers; one that is refused changes no file."""
+        with self._alone():
+            return self._make(what, changes, index, answer, group)
+
+    def _make(self, what, changes, index, answer, group):
         files, told = {}, []
         for kind, name, drop, add in changes:
             path = self.root / name
             old = files[path] if path in files else _text(path)
             files[path] = _changed(kind, name, old, drop, add)
-            # `before` False: too long to keep. Then taking back works entry by entry.
-            told.append({"kind": kind, "path": str(name), "before": False if old and len(old) > LONG else old, "after": _sha(files[path]), "drop": drop, "add": add})
+            before = _patch(old, files[path] or "") if old and len(old) > LONG else old
+            told.append({"kind": kind, "path": str(name), "before": before, "after": _sha(files[path]), "drop": drop, "add": add})
         log = self.log()
         item = {"id": 1 + max((i["id"] for i in log), default=0), "at": time.time(), "undone": None, "what": what,
-                "index": index, "files": told} | ({"answer": answer} if answer else {})
+                "index": index, "files": told} | ({"answer": answer} if answer else {}) | ({"group": group} if group else {})
         self._keep(files, [*log, item])
         return item
 
     def undo(self, ids):
         """Take these changes back, the newest first: all of them or none."""
+        with self._alone():
+            self._undo(ids)
+
+    def _undo(self, ids):
         log = self.log()
         files = {}
         for item in sorted((i for i in log if i["id"] in ids and not i["undone"]), key=lambda i: -i["id"]):
             for f in reversed(item["files"]):               # one change may write a file twice
                 path = self.root / f["path"]
                 now = files[path] if path in files else _text(path)
-                if f["before"] is not False and _sha(now) == f["after"]:
-                    files[path] = f["before"]
+                if f["before"] is None and _sha(now) == f["after"]:
+                    files[path] = None                      # there was no such file
+                    continue
+                if (old := _before(f, now)) is not None:
+                    files[path] = old
                     continue
                 try:
                     files[path] = _changed(f["kind"], f["path"], now, f["add"], f["drop"])

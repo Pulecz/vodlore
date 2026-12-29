@@ -1,0 +1,290 @@
+"""What a visitor and the team see of the program on the server (site/send.js, site/team.js, the desk's part; T-118):
+a real browser, the site and the program behind one address, and a made-up Discord."""
+
+import json
+import threading
+
+import pytest
+
+from tests.front import KEY, Front
+from tests.made_up_discord import PEOPLE
+from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
+from tests.test_way import arch, told  # noqa: F401  (fixture)
+from vodlore import admin, archive, ideas, sending, team
+
+pytestmark = pytest.mark.browser
+CAVES = "https://example.org/caves"
+
+
+@pytest.fixture
+def front(arch, tmp_path):  # noqa: F811
+    """The site of an archive with one idea of its own, online with the program beside it."""
+    root, cfg, conn = arch
+    cfg.features |= {"send": True, "suggest_changes": True}
+    toml = root / archive.CONFIG_NAME
+    toml.write_text(toml.read_text(encoding="utf-8").replace("\n[features]", "\n[features]\nsend = true\nsuggest_changes = true\n#", 1), encoding="utf-8")
+    (root / ideas.FILE).write_text("[[idea]]\ncountry = \"GE\"\nname = \"Cable car\"\nwhat = \"Over the canyon.\"\n", encoding="utf-8")
+    told(arch)
+    f = Front(root / "site", tmp_path / "server")
+    (root / team.DIR).mkdir(parents=True, exist_ok=True)
+    (root / sending.KEYS).write_text(f"site = \"{f.site}\"\nkey = \"{KEY}\"\n", encoding="utf-8")
+    (root / team.TEAM).write_text(f"[[person]]\nname = \"Ana\"\nnumber = \"{PEOPLE['Ana']['id']}\"\n", encoding="utf-8")
+    sending.sync(conn, root)
+    yield f
+    f.close()
+
+
+@pytest.fixture
+def people(browser, front):  # noqa: F811
+    """people("Ben") is a browser of their own, in which Discord knows them."""
+    open_ = []
+
+    def one(name, **how):
+        c = browser.new_context(extra_http_headers={"X-Who": name}, **how)
+        c.set_default_timeout(8000)
+        pg = c.new_page()
+        pg.log = {"requests": [], "failed": [], "console": [], "errors": []}
+        pg.on("request", lambda r: pg.log["requests"].append(r.url))
+        pg.on("response", lambda r: r.status >= 400 and pg.log["failed"].append(f"{r.status} {r.url}"))
+        pg.on("console", lambda m: m.type == "error" and pg.log["console"].append(m.text))
+        pg.on("pageerror", lambda e: pg.log["errors"].append(str(e)))
+        open_.append(c)
+        return pg
+    yield one
+    for c in open_:
+        c.close()
+
+
+def idea_names(pg):
+    return pg.locator("#ideas h3").all_inner_texts()
+
+
+def country(pg, front, code="GE"):
+    pg.goto(f"{front.site}country.html?c={code}")
+    pg.locator(".sending").get_by_role("button", name="I have an idea").wait_for()
+    return pg
+
+
+def test_from_a_thought_to_the_page_of_everybody(people, front, arch):  # noqa: F811
+    ben, bob, ana = people("Ben"), people("Bob"), people("Ana")
+    country(ben, front)
+    assert "learns your name and your number there" in ben.locator(".sending").inner_text()
+    ben.click("#have-idea")
+    form = ben.locator(".sending form")
+    form.wait_for()                                          # back from Discord, and it goes on where the press was
+    assert ben.url == front.site + "country.html?c=GE" and "You are Ben." in ben.locator(".who-line").inner_text()
+    form.get_by_role("button", name="Send it to the team").click()
+    assert form.get_by_role("status").inner_text() == "An idea needs a name."
+    form.get_by_label("What is it called?").fill("Cave town")
+    form.get_by_label("Links, one in a line").fill("http://example.org")
+    form.get_by_role("button", name="Send it to the team").click()
+    assert "each begins with https://" in form.get_by_role("status").inner_text()
+    form.get_by_label("Links, one in a line").fill(CAVES)
+    form.get_by_label("Why is it fun").fill("600 rooms in a cliff, on Friday.")
+    form.get_by_role("button", name="Send it to the team").click()
+    ben.locator(".waits li", has_text="Cave town").wait_for()
+    assert "as soon as the team says yes" in ben.locator(".sending > [role=status]").inner_text() and idea_names(ben) == ["Cable car"]
+    assert_clean(ben)
+    country(bob, front)
+    assert "Cave town" not in bob.content(), "nobody else sees it"
+
+    ana.goto(front.site + "team.html")
+    ana.get_by_role("button", name="Log in with Discord").click()
+    row = ana.locator(".team-rows li")
+    row.wait_for()
+    assert "Ben" in row.inner_text() and "on the server since 1 Jun 2024" in row.inner_text() and "Friday" in row.inner_text()
+    row.get_by_role("button", name="Change the text").click()
+    row.get_by_label("Why is it fun").fill("600 rooms in a cliff.")
+    row.get_by_role("button", name="Yes", exact=True).click()
+    ana.locator(".answered", has_text="Yes to Cave town.").wait_for()
+    assert country(bob, front) and idea_names(bob) == ["Cable car", "Cave town"] and "Friday" not in bob.content() and "an idea of Ben" in bob.locator("#ideas").inner_text()
+    ana.get_by_role("button", name="Undo").click()
+    row.get_by_role("button", name="Yes", exact=True).wait_for()
+    assert country(bob, front) and idea_names(bob) == ["Cable car"], "it waits again"
+    row.get_by_role("button", name="No", exact=True).click()
+    ana.locator(".answered", has_text="No to Cave town.").wait_for()
+    assert_clean(ana)
+    ana.reload()
+    ana.get_by_text("Nothing waits.").wait_for()
+    assert country(ben, front).locator(".waits").count() == 0, "a no is not explained"
+
+
+def test_i_want_to_see_this(people, front, arch):  # noqa: F811
+    root, _, conn = arch
+    ben, bob = people("Ben"), people("Bob")
+    country(ben, front)
+    want = ben.get_by_role("button", name="I want to see this: Cable car")
+    want.click()
+    ben.locator(".want[aria-pressed=true]").wait_for()      # the press that led to Discord counts
+    assert want.inner_text().split() == [*"I want to see this".split(), "1"]
+    ben.reload()
+    ben.locator(".want[aria-pressed=true]").wait_for()
+    country(bob, front).locator(".want").click()
+    bob.locator(".want[aria-pressed=true]", has_text="2").wait_for()
+    bob.locator(".want").click()
+    bob.locator(".want[aria-pressed=false]", has_text="1").wait_for()
+    assert_clean(bob)
+    sending.sync(conn, root)
+    told(arch)
+    front.down()
+    for pg in (ben, bob):
+        pg.goto(front.site + "country.html?c=GE")
+        pg.get_by_text("Sending an idea does not work at the moment.").wait_for()
+        assert idea_names(pg) == ["Cable car"] and "1 person wants to see this" in pg.locator("#ideas").inner_text(), "the last copy"
+        assert pg.locator(".want").count() == 0 and pg.locator("#failure").count() == 0 and not pg.log["errors"]
+
+
+def test_a_report_and_what_the_team_does_with_it(people, front, arch):  # noqa: F811
+    root, _, conn = arch
+    ben, ana = people("Ben"), people("Ana")
+    country(ben, front).get_by_role("button", name="Report: Cable car").click()
+    ben.locator(".who-line").wait_for()
+    ben.get_by_role("button", name="Report: Cable car").click()
+    ben.get_by_label("What is wrong with it?").fill("It is closed")
+    ben.get_by_role("button", name="Tell the team").click()
+    ben.get_by_text("The team was told. Thank you.").wait_for()
+    ana.goto(front.site + "team.html")
+    ana.get_by_role("button", name="Log in with Discord").click()
+    row = ana.locator(".team-rows li")
+    row.wait_for()
+    assert "Cable car" in row.inner_text() and "It is closed" in row.inner_text() and "1 report" in row.inner_text()
+    row.get_by_role("button", name="Take it away").click()
+    ana.locator(".answered").wait_for()
+    assert idea_names(country(ben, front)) == []
+    ana.get_by_role("button", name="Undo").click()
+    row.get_by_role("button", name="Take it away").click()
+    ana.locator(".answered").wait_for()
+    assert sending.sync(conn, root)["gone"] == 1 and ideas.read(root) == []
+    assert_clean(ana)
+
+
+def test_somebody_is_ignored(people, front, arch):  # noqa: F811
+    ben, ana = people("Ben"), people("Ana")
+    country(ben, front).click("#have-idea")
+    ben.get_by_label("What is it called?").fill("<img src=x onerror=alert(1)>")
+    ben.get_by_role("button", name="Send it to the team").click()
+    ben.locator(".waits li").wait_for()
+    ana.goto(front.site + "team.html")
+    ana.get_by_role("button", name="Log in with Discord").click()
+    ana.get_by_text("<img src=x onerror=alert(1)>").wait_for()
+    ana.get_by_role("button", name="Ignore this person").click()
+    ana.get_by_role("button", name="Ignore them").click()
+    ana.get_by_role("button", name="Listen to them again").wait_for()
+    assert ana.get_by_text("Nothing waits.").is_visible() and country(ben, front).locator(".waits li").count() == 1, "they are not told"
+    ana.get_by_role("button", name="Listen to them again").click()
+    ana.get_by_role("button", name="Listen to them again").wait_for(state="detached")
+    assert_clean(ana), assert_clean(ben)
+
+
+def test_who_is_not_on_the_team_sees_their_number(people, front):
+    ben = people("Ben")
+    ben.goto(front.site + "team.html")
+    ben.get_by_role("button", name="Log in with Discord").click()
+    ben.locator(".own-number").wait_for()
+    assert ben.locator(".own-number").inner_text() == PEOPLE["Ben"]["id"] and ben.locator(".team-rows").count() == 0
+    ben.get_by_role("button", name="Log out").click()
+    ben.get_by_role("button", name="Log in with Discord").wait_for()
+    assert_clean(ben)
+
+
+def test_a_login_that_fails_says_why_once(people, front):
+    finn = people("not here")
+    country(finn, front).click("#have-idea")
+    finn.get_by_role("alert").wait_for()
+    assert "You are not on the Discord server of this site" in finn.get_by_role("alert").inner_text() and finn.url == front.site + "country.html?c=GE"
+    finn.locator("#have-idea").wait_for()
+    finn.reload()
+    finn.locator("#have-idea").wait_for()
+    assert finn.get_by_role("alert").count() == 0 and finn.locator(".sending form").count() == 0
+    front.discord.mood = "down"
+    finn.click("#have-idea")
+    finn.get_by_role("alert").wait_for()
+    assert "Discord does not answer now" in finn.get_by_role("alert").inner_text()
+
+
+def test_the_list_of_changes_is_sent_with_one_press(people, front, arch):  # noqa: F811
+    root, _, conn = arch
+    ben, ana = people("Ben"), people("Ana")
+    ben.goto(front.site + "words.html#suggestions")
+    box = ben.locator("#suggestions")
+    ben.get_by_text("Something was heard wrong?").wait_for()
+    ben.evaluate("""() => keep("changes", { from: "", list: [{ kind: "moment", video: "dQw4w9WgXcQ", t: 2467, title: "The goat steals the map", seconds: 25, tags: [], about: "x" }] })""")
+    box.get_by_role("button", name="Log in with Discord to send them").click()
+    box.get_by_role("button", name="Send them to the team").click()
+    box.get_by_text("Sent. The team sees each change before it counts.").wait_for()
+    assert box.locator(".change-rows li").count() == 0
+    assert_clean(ben)
+    ana.goto(front.site + "team.html")
+    ana.get_by_role("button", name="Log in with Discord").click()
+    ana.get_by_text("The goat steals the map").wait_for()
+    ana.get_by_role("button", name="Yes", exact=True).click()
+    ana.locator(".answered", has_text="the changes of Ben").wait_for()
+    assert sending.sync(conn, root)["changes"] == 1
+
+
+def test_on_a_phone_and_in_korean(people, front):
+    ben = people("Ben", viewport={"width": 360, "height": 740}, has_touch=True, is_mobile=True)
+    ben.add_init_script("localStorage.setItem('language', 'ko')")
+    ben.goto(front.site + "country.html?c=GE")
+    ben.locator("#have-idea").tap()
+    ben.locator(".sending form").wait_for()
+    said = ben.locator("#ideas").inner_text().replace("Cable car", "").replace("Over the canyon.", "").replace("Ben", "")
+    assert not [w for w in said.split() if w.isascii() and w.isalpha()], said
+    assert ben.evaluate("document.documentElement.scrollWidth") <= 360
+    ben.goto(front.site + "team.html")
+    ben.locator(".own-number").wait_for()
+    said = ben.locator("#team-page").inner_text().replace("Ben", "")
+    assert not [w for w in said.split() if w.isascii() and w.isalpha()] and ben.evaluate("document.documentElement.scrollWidth") <= 360
+
+
+def test_a_site_that_takes_nothing_asks_nobody(page, arch, tmp_path):  # noqa: F811
+    root = arch[0]
+    told(arch)
+    f = Front(root / "site", tmp_path / "server")
+    try:
+        for at in ("country.html?c=GE", "team.html"):
+            page.goto(f.site + at)
+            page.wait_for_load_state("networkidle")
+        assert page.get_by_text("This site takes nothing that somebody sends.").is_visible()
+        assert not [u for u in page.log["requests"] if "/send/" in u]
+        assert_clean(page)
+    finally:
+        f.close()
+
+
+def test_the_desk_knows_the_team_and_asks_the_server(page, people, front, arch):  # noqa: F811
+    root = arch[0]
+    ana = people("Ana")
+    country(ana, front).click("#have-idea")
+    ana.get_by_label("What is it called?").fill("Cave town")
+    ana.get_by_role("button", name="Send it to the team").click()
+    ana.get_by_text("It is on the page.").wait_for()
+    server = admin.Server(root)
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    try:
+        page.goto(server.address + "#wishes")
+        box = page.locator("#team-box")
+        box.get_by_label("Number at Discord").fill("Ben#1234")
+        box.get_by_label("Name", exact=True).fill("Ben")
+        page.click("#team-add")
+        page.locator("#said", has_text="15 to 20 digits").wait_for()
+        box.get_by_label("Number at Discord").fill(PEOPLE["Ben"]["id"])
+        page.click("#team-add")
+        box.locator("#team li", has_text="Ben").wait_for()
+        assert [p["name"] for p in team.team(root)] == ["Ana", "Ben"]
+        page.click("#team-ask")
+        page.locator("#said", has_text="Taken: 1 idea").wait_for()
+        page.locator("#ideas li", has_text="Cave town, Georgia").wait_for()
+        assert people("Ben").goto(front.site + "team.html") and front.receiver.read("SELECT COUNT(*) FROM team") == [(2,)]
+        box.get_by_role("button", name="Take off the list: Ben").click()
+        page.locator("#said", has_text="Ben is off the team").wait_for()
+        page.locator("#said").get_by_role("button", name="Undo").click()
+        box.locator("#team li", has_text="Ben").wait_for()
+        assert page.log["errors"] == [] and [f.split("/")[-1] for f in page.log["failed"]] == ["person"], "the number that is none"
+        front.down()
+        page.click("#team-ask")
+        page.locator("#said", has_text="the program does not run").wait_for()
+    finally:
+        server.shutdown(), server.server_close()
+    assert json.loads((root / team.STATE).read_text())["waiting"] == 0
+

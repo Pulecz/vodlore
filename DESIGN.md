@@ -65,8 +65,9 @@ incrementally; that claim rests on the measured numbers in section 3, not on res
   supercuts. No chat replay means moments stay hand-curated.
 - **Scale**: one archive per streamer, one machine. Three kinds of people use it (D-124):
   the fan who watches and finds, the admin who keeps the archive, and the helper whom the
-  admin lets correct things (section 24). Multi-channel archives, accounts and a server that
-  strangers can reach are non-goals.
+  admin lets correct things (section 24). Multi-channel archives are a non-goal. Accounts
+  and a server that strangers can reach were one until D-161: a small program that takes
+  suggestions, and nothing else (section 27).
 - **Beta status**: everything through the last designed milestone is a BETA. The first
   production cleanup of a real ~3000-video archive is EXPECTED to force design
   revisions; that feedback loop is the plan. Changes go through this file first.
@@ -352,7 +353,10 @@ and the bounded, deletable `data/clips/` supercut cache.
   relative preferred when possible.
 - **Backup matrix**: back up `archive.db`, `vodlore.toml`, `data/subs/` (hand-edited SRTs
   are irreplaceable), `data/collections/`, `data/geo/` (D-057), `data/overrides.toml`,
-  `data/fixes/`, `data/private.toml`, `data/diary/`, `site/extra/`. Rebuildable, skip:
+  `data/fixes/`, `data/private.toml`, `data/diary/`, `data/checks/`, `site/extra/`.
+  (One exception in it: the pictures of `scripts/team_page.py` show the site of one
+  day, so an export that changes the data removes them, `export.outdated`.)
+  Rebuildable, skip:
   `data/info/`, `data/chat/` (re-fetchable), `data/clips/` (cache), `data/tiles/`
   (re-cut), `site/data/` (re-export).
 - **Site assembly**: `export` writes `site/` INSIDE the archive dir - it copies
@@ -361,8 +365,9 @@ and the bounded, deletable `data/clips/` supercut cache.
   assets: recap SVGs/videos, custom css) untouched - the deletion pass manages
   only export_state-tracked paths. Deploy = rsync `site/`.
 - **Locking**: one `.vodlore.lock` per archive covers ALL mutating commands
-  (update/fetch/index/export/collection import); pid-based stale-lock detection;
-  read-only commands (search, status) run lock-free. Cron `update` + a manual
+  (update/fetch/index/export/collection import). The system holds it (`flock`) and lets go
+  when the program ends, however it ends, so no lock is ever stale; the file stays, empty.
+  Read-only commands (search, status) run lock-free. Cron `update` + a manual
   `index` cannot race.
 - **Upgrades**: schema migrations run automatically at DB open
   (`PRAGMA user_version`, stepwise). Unknown config keys warn, never fail.
@@ -457,7 +462,8 @@ safe to get wrong.
   flip back), `date`, `title`, `local_path`, `note`. Re-read every update run
   like collection tomls.
 - **Mistake recovery**: `init` writes a `.gitignore` (archive.db, data/info,
-  data/chat, data/clips, site/data) but **vodlore never runs git** - no
+  data/chat, data/clips, site/data, and what names a private place, D-171)
+  but **vodlore never runs git** - no
   automated init/add/commit (automated git + an amateur admin = complexity
   trap). Using git on the archive is recommended and documented in MANUAL.md;
   it stays entirely the admin's own action. TOML import is forgiving: a broken
@@ -600,7 +606,17 @@ files ~ seconds) and compares to the stored `subs_sha1` - mismatch sets
 folder and it just re-processes", under its own name or the fetched file's.
 Re-running `discover` upserts
 new videos (a backfilled 2020 stream included) and stamps `yt_removed_at` on ids that
-vanished from the channel.
+vanished from the channel. When a scan comes back empty, or more than a tenth of the
+archive (and more than five) is not in it, it stamps nothing and says so;
+`--many-removed` is the answer when it is true (D-177).
+
+**What others wrote is checked where it comes in.** An id is eleven signs, or it is no
+id: it becomes the name of files. A title is one line without control characters, a
+number is a real one within limits: a day up to 9999, a second below 1,000,000, and a
+date that exists. What a file of somebody else says beyond that refuses the file; what
+YouTube says beyond that counts as missing. `ui.plain_output` stands around every
+command: what it prints reaches the terminal without the signs that a terminal obeys.
+Map files are asked for a DOCTYPE by the parser and not by a look at the text.
 
 **Operational reality** (pacing model proven in another tool): YouTube
 throttles yt-dlp - the subtitle endpoint hardest. Rules that keep runs healthy:
@@ -857,7 +873,10 @@ All exported records use the int `videos.id`; the client joins through one cache
 `videos.json`. **Plain JSON is the primary artifact** - static hosts (Codeberg/GitHub
 Pages, any CDN) compress text responses on the fly, so a deploy is hosting-friendly
 as-is. Pre-gzipped `.gz` siblings (stdlib `gzip`) are an **opt-in export flag** for
-self-hosted nginx `gzip_static`; the dev server (serve.py) already gzips dynamically.
+self-hosted nginx `gzip_static`; the dev server (serve.py) already gzips dynamically. A
+`.gz` is written beside its place and moved there, and it has a sum of its own, so a run
+that was killed between the two files is repaired by the next. The dev server answers only
+to the names of this computer, except with `--lan`.
 Size figures below quote gz because that's what travels the wire either way.
 
 ```
@@ -893,6 +912,10 @@ site/data/
                                 #   <= 10 k occ/page (~250 KB gz, under the 1 MB-gz ceiling)
   pictures/<video_id>.jpg       # hard links to data/pictures/ (D-119); `pic: 1` in videos.json
   pictures/large/<video_id>.jpg # 1280 x 720, a few of them (D-150); `pic: 2`
+  pictures/at/<video_id>_<second>.jpg   # a frame of that place or chosen moment (D-172); `at: 1`
+  world.json                    # the outlines for the small map of the first page (D-175), 9 KB gz
+  country/<XX>.json             # what the page of a country shows (D-173): its outline, towns, places,
+                                #   unusual moments, wishes; one for each of the 237, 8 KB in the middle
   tokens/<video_id>.json        # per-video stream, fetched only where the moments of a
                                 #   sentence's rarest word can not decide (section 16)
   geo/<collection_slug>/routes.geojson  # FeatureCollection, one MultiLineString per day,
@@ -1008,6 +1031,15 @@ an entry. A hand-edited subtitle line has one time for all its words and goes as
 when it reaches into a cut. `vodlore takeout suggest` lists the minutes where somebody asks
 for it.
 
+A blocked word is compared without the apostrophes around it and without a possessive
+"s" (`takeout._forms`; another rule raises `takeout.RULE`, and the streams that hold a
+blocked word are read once more). `super` takes the cuts out of every stretch after it
+added room before and after the word, and passes by streams that are not on the site.
+What was made from a hidden word hides it too: the site's id of a counter is a sum with
+a random value (`counters.site_id`). A broken `overrides.toml` stops the export (D-170).
+A caption file that nobody can read stops nothing: its stream keeps the words it has,
+less what is taken out since.
+
 What this can not do: find a wish nobody spoke, or take a word out of YouTube's own page.
 
 ### Minutes of a new stream that wait (D-123, T-065) `[built 2026-12-25]`
@@ -1031,6 +1063,14 @@ real minutes, at most 15 %, and three times that with the random ones (16 %, at 
 for two weeks. The command line searches the same index, so it does not find them either.
 An export refuses to run while a stream that has to wait was indexed without it.
 `[site] hold_minutes = false` turns it off, and the export then says so.
+
+**A wait of its own (D-162)** `[built 2026-12-29]`. A country and a bed are not the same
+secret. Somebody who streams the whole day says where they are; which door they go through
+at night is another matter. So `[site] hold_days` (14) counts for these minutes alone, and
+`place_delay_days = 0` shows countries, places and moments at once while the minutes go on
+waiting. The longer of the two holds. What a person writes by hand waits as well: a moment,
+a challenge, a clip or a counted "yes" inside such a minute, and a title that names a hotel
+(`takeout.shut`). Before, the whole stream waited, so nothing had to look for that.
 
 **What it can not do:** YouTube shows its own transcript of the same video. The aim is that
 this site is never the easy way.
@@ -1063,29 +1103,29 @@ this site is never the easy way.
 
 ## 17. Site pages `[draft - v1 shell in M3]`
 
-- `index.html` - the first page (D-153). On top, for somebody who has never seen the
-  site: one sentence on what it is, how many streams and words, one field, three texts
-  to try, the year of the newest stream as a picture with "Show it" and "Open the year",
-  and three moments: those marked for a new viewer, then the newest, each of another
-  stream. *The field* searches titles and chapters (substring, accent-folded) while
-  somebody types, and what was said. A single word gets its number from one index file,
-  "boat was said 79 times in 12 videos", after a pause of a quarter of a second; Enter
-  or "Show every place" opens the Words page with the filters that are on. A sentence
-  gets no number here, because it would cost the files of its rarest word. While
-  something is asked for, what greets a visitor is gone, so the answer stands at the
-  top. An archive without words promises none and has the field for titles alone.
-  *Below:* the list, the newest first, with the filters year, trip, country and language
-  in one line (`y=`, `c=`, `p=`, `l=` in the URL). A row is a picture (D-119) with the
-  length on it, the title, the date, the trip and day as a link to that day, and a
-  button that opens the chapters. Beside it the Trips panel (T-027), which draws the
-  routes on a small SVG map and filters the list by a trip, today's day in other years,
-  and the stream calendar: one row a year, one square a week, 24 px high to press; a
-  click filters to that week (D-079), a trip's weeks are edged. *In one column,* up to
-  1073 px, six streams come before the trips and the calendar (on a tablet the map
-  beside their names, T-083). On a phone the first stream begins on the first screen and
-  the three moments stand below the list; "Start here", "Calendar" and "Trips" jump
-  there, "Filters" opens the rest, and a press down there scrolls back to the list
-  (T-063).
+- `index.html` - the first page (D-153). First the way to the goal (D-175, section 28).
+  Then, for somebody who has never seen the site: one sentence on what it is, how many
+  streams and words, one field, three texts to try, the year of the newest stream as a
+  picture with "Show it" and "Open the year", and three moments: those marked for a new
+  viewer, then the newest, each of another stream. *The field* searches titles and
+  chapters (substring, accent-folded) while somebody types, and what was said. A single
+  word gets its number from one index file, "boat was said 79 times in 12 videos", after
+  a pause of a quarter of a second; Enter or "Show every place" opens the Words page
+  with the filters that are on. A sentence gets no number here, because it would cost
+  the files of its rarest word. While something is asked for, what greets a visitor is
+  gone, so the answer stands at the top. An archive without words promises none and has
+  the field for titles alone. *Below:* the list, the newest first, with the filters
+  year, trip, country and language in one line (`y=`, `c=`, `p=`, `l=` in the URL). A
+  row is a picture (D-119) with the length on it, the title, the date, the trip and day
+  as a link to that day, and a button that opens the chapters. Beside it the Trips panel
+  (T-027), which draws the routes on a small SVG map and filters the list by a trip,
+  today's day in other years, and the stream calendar: one row a year, one square a
+  week, 24 px high to press; a click filters to that week (D-079), a trip's weeks are
+  edged. *In one column,* up to 1073 px, six streams come before the trips and the
+  calendar (on a tablet the map beside their names, T-083). On a phone the first stream
+  begins on the first screen and the three moments stand below the list; "Start here",
+  "Calendar" and "Trips" jump there, "Filters" opens the rest, and a press down there
+  scrolls back to the list (T-063).
 - `words.html` before a search - three examples to press (a word, a sentence, either of
   two), "Said most" and the confirmed words of each trip, all from the archive itself
   (D-122, T-063).
@@ -1146,7 +1186,8 @@ this site is never the easy way.
   (default-on, JS-gated - static HTML is shared).
 - White-label: site title/colors/branding entirely from operator config.
 - Links of the operator (`[[site.links]]`, D-147, T-100) `[built 2026-12-28]`: `title` and
-  `href`, written into the menu of every page at export, behind the last tab. `href` is a
+  `href`, written into a menu of their own on the right of every page, before the buttons
+  (D-175). `href` is a
   path inside the site (no leading `/`, no part that begins with a dot, no other scheme)
   or an `https://` address, which opens in a new tab; anything else stops the export and
   is a FAIL of `check`. A path that is not in `site/` yet is a note, because files under
@@ -1169,22 +1210,24 @@ false` removes the button. Escape closes the player and gives the keyboard back 
 button that opened it. On the map it stands beside the pane, never over the list. A button
 in the player makes it 720 pixels wide over the page, for this one moment (D-110, T-054).
 
-**The globe (D-080, D-096, D-097, T-037, T-039).** `map.html` gets two switches: *Trips* or
-*Countries*, and *Map* or *Satellite*. The satellite picture is NASA's Blue Marble in a tile
-file of our own, `data/tiles/satellite.pmtiles`, zoom 0 to 6, 45 MB, made once by `vodlore
-tiles --satellite` (needs `gdal` and `pmtiles`; downloads eight files, 420 MB, each against
-a pinned checksum). The trips' street maps take over at zoom 7. *Countries* opens far out
-with the satellite picture: visited countries bright with an edge, the rest darkened, places
-still to go listed by continent beside it. A press on a country opens a card with its count,
-its first and latest date and a link to its streams (the Streams page has a Country filter
-for it). The Map tab shows with a route or with a visit, and without any route the page has
-no *Trips* switch. The background is what the visitor chose last; before that *Trips* lies
-on the drawn map and *Countries* on the picture. The globe turns slowly until touched, stops
-by itself under 30 frames a second, and never turns for a visitor who asked for less motion
-(spike S4). In *Trips* it stands still until the turn button is pressed, because turning
-would carry the trips out of view. Over the picture the drawn map leaves only its borders
-and names. A year slider and a "play" button light countries up in the order of the first
-visit. The shapes are 0.4 MB on the wire and load only with this view.
+**The globe (D-080, D-096, D-097, T-037, T-039).** `map.html` gets two switches: *Trips*
+or *Countries*, and *Map* or *Satellite*. The satellite picture is NASA's Blue Marble in
+a tile file of our own, `data/tiles/satellite.pmtiles`, zoom 0 to 6, 45 MB, made once by
+`vodlore tiles --satellite` (needs `gdal` and `pmtiles`; downloads eight files, 420 MB,
+each against a pinned checksum). The trips' street maps take over at zoom 7. *Countries*
+opens far out with the satellite picture: visited countries bright with an edge, the
+rest darkened, places still to go listed by continent beside it. Under the mouse a
+tooltip says its count, hours, first and last date, or "still to go"; a press opens the
+page of the country (D-174). A finger opens a card with the same and the links (the
+Streams page has a Country filter). The Map tab shows with a route or with a visit, and
+without any route the page has no *Trips* switch. The background is what the visitor
+chose last; before that *Trips* lies on the drawn map and *Countries* on the picture.
+The globe turns slowly until touched, stops by itself under 30 frames a second, and
+never turns for a visitor who asked for less motion (spike S4). In *Trips* it stands
+still until the turn button is pressed, because turning would carry the trips out of
+view. Over the picture the drawn map leaves only its borders and names. A year slider
+and a "play" button light countries up in the order of the first visit. The shapes are
+0.4 MB on the wire and load only with this view.
 
 **Stats (T-040).** `stats.html` from `stats.json`: hours per year and per month, the longest
 streams and busiest weeks, words said, words per hour, kilometres per trip and their map,
@@ -1206,6 +1249,29 @@ again". A page without content says that it has none. A first Tab offers "Skip t
 content", every control has a visible ring, and `tests/test_every_page.py` runs axe-core
 (D-128) over every page and what opens on it, wide and narrow, dark and light, with no
 finding left.
+
+**When too many are there (T-111, D-158, 2026-12-28).** A web server that is full can only
+refuse; waiting and asking again is something only the page can do. So all data files, the
+map tiles and the language file included, go through one queue, `askData` in `common.js`:
+- At most six files are under way for a page, from the question to the last byte. The rest
+  waits in the order in which it was asked for. A question that nobody waits for any more
+  (a map tile that left the view) leaves the queue.
+- On a **429** the whole page pauses, not only the refused file, and then asks the oldest
+  question first. The pause is what `Retry-After` says for the first 6 seconds, then 2
+  seconds, after 15 seconds one: who has waited longer asks more often, so the order is
+  roughly first come, first served. Each pause is up to a fifth shorter or longer, so that
+  not all pages ask in the same moment.
+- Meanwhile one line stands under the header: many people are here, you are in the queue,
+  the page goes on by itself. It is no error: not red, no button. It goes when the last
+  refused file is there.
+- A **503 with `Retry-After`** is a site that was closed by hand. The page says so and asks
+  for nothing more. A 503 without it is a broken server and is named like every failure.
+- When the language file itself is refused, the page is shown in English with that line, and
+  changes when the file comes. An empty page would say nothing to anybody.
+The numbers fit a server that lets 600 files at a time through for 100 visitors
+(measured with a made-up crowd, 2026-12-28).
+Whatever the page shall wait for lies below `data/` and is asked for with `askData`; a
+server counts nothing else, because the map library loads its symbols past the queue.
 
 **What a row calls a stream (T-081, 2026-12-25). Its title without the recording day and
 without the part number, because the row says both beside it. `streamName` in `wordlib.js`
@@ -1517,11 +1583,12 @@ already happened. Live-interaction ideas (live bingo overlays, wheel widgets,
 chat games) are permanently out of scope; their *aftermath* is exactly what the
 diary records.
 
-**Source of truth = TOML files** in `data/diary/` (hand-edited - same
-files-canonical philosophy as subs); `update`/`index` imports them into DB tables;
-export emits one JSON file per kind (`moments.json`, `recap.json`, ...). Static site stays
-read-only; GDPR posture unchanged (no accounts, no tracking; what a helper sends is a file
-that the admin accepts, section 24, never something a visitor writes into the site).
+**Source of truth = TOML files** in `data/diary/` (hand-edited - same files-canonical
+philosophy as subs); `update`/`index` imports them into DB tables; export emits one JSON
+file per kind (`moments.json`, `recap.json`, ...). Static site stays read-only; GDPR
+posture unchanged (no accounts, no tracking; what a helper sends is a file that the
+admin accepts, section 24, never something a visitor writes into the site; section 27
+says what a login would keep).
 
 Draft schema:
 
@@ -1649,6 +1716,30 @@ of a stream change, which triggers on `tokens` notice by themselves.
 - Idea backlog (recorded, NOT committed): donation-credit leaderboard (most
   challenges funded / highest completion rate - consent questions first).
 
+### The goal and the own count (T-122, D-163) `[built 2026-12-29]`
+
+An archive knows the countries that somebody noted. The streamer knows how many it were, and
+often says so on stream: more than the archive has found. Some have a goal, too.
+`data/diary/goal.toml` holds both:
+
+```toml
+[[goal]]
+countries = 50
+
+[[own]]
+countries = 40
+video = "dQw4w9WgXcQ"
+t = "1:12:30"
+
+[[never]]                  # not going there (D-169, section 28)
+country = "AQ"
+```
+
+The globe shows the higher number large, "of 50 countries, the goal", below it the day of
+the own count as a link to its second, and how many of them are found. The years of the
+slider have the own count that was the newest then. The desk's page "Where" writes the file
+and says how many are still to be found. Without the file everything is as before.
+
 ### Places and achievements `[built 2026-12-23: T-038, T-039, T-044]`
 
 Research: `RESEARCH_travel_trackers.md` (2026-11-10). No tracker app is used or called,
@@ -1686,11 +1777,11 @@ names the data, not the tool, D-003); national parks and heritage sites (list an
 licence not yet searched; not before D-102's lists are on the site).
 
 **Achievement families.** Definitions are data: `achievements.toml` in the package holds
-D-102's first set, and `data/diary/achievements.toml` adds an archive's own (a name, a list
-of country codes or a set by name, and how many are needed). Export computes them from
-`visits` into `achievements.json`; the stats page lists the reached ones with a link to the
-stream that completed each, and the others with a bar. The whole list of ideas, of which the
-first two are built:
+D-102's first set, and `data/diary/achievements.toml` adds an archive's own (a name, a
+list of country codes or a set by name, and how many are needed). Export computes them
+from `visits` into `achievements.json`; the stats page lists the reached ones with a
+link to the stream that completed each, where that is proven (section 26), and the
+others with a bar. The whole list of ideas, of which the first two are built:
 
 - Country count tiers, such as 10, 25, 50, 100 (100 is the travel clubs' mark).
 - Completion of a set: x of y in a continent, a region or a named set (the Nordic
@@ -1922,6 +2013,10 @@ has one, so a route planned ahead never shows early; a trip without any dated st
 nothing. A place belongs to its nearest day. While a trip is incomplete its street tiles
 stay off the site too: the shape of the corridor would give the rest away. The days that may
 show are part of `geo_rev`, so `update` exports on the day the next one is due.
+A corridor is cut from what the site shows, so its outline tells nothing more. One that was
+cut before a private place was named, and has cells only because of it, is left out of the
+export with a warning until it is cut again. A line across 180 degrees is hidden like any
+other.
 
 **Nights and private places (D-123; T-058, T-064, T-066)** `[built 2026-12-25]`. On a
 route one day ends where the next begins: within 300 m on 64 of 70 nights of the practice
@@ -2094,7 +2189,7 @@ today's answers. `vodlore init` names it in its last lines and never starts it.
 | Step | Asks | Writes |
 |---|---|---|
 | 1 Channel | the links; whether a date in the title is the stream's day | `[channel] urls`, `title_date` |
-| 2 Private | days until places appear; whether a deleted stream leaves the site; words that never appear | `[site] place_delay_days`, `keep_removed`; `blocked_words` in `data/overrides.toml` |
+| 2 Private | days until places appear, and until hotel talk can be found; whether a deleted stream leaves the site; words that never appear | `[site] place_delay_days`, `hold_days`, `keep_removed`; `blocked_words` in `data/overrides.toml` |
 | 3 Looks | name, the line at the bottom, one colour, with a live preview | `[site] title`, `footer`, `[site.colors] accent` |
 | 4 Visitors | Play here, random moment and the words it never draws, suggest; own clips | `[features]`, `[site] never_random`, `[clips] on_page` |
 | 5 Trips and challenges | whether failed challenges are counted (D-109) | `[features] count_failed` |
@@ -2122,7 +2217,9 @@ there.
 key made for this one run, a request with another `Host` or `Origin` or without the key
 gets nothing, and it ends when setup is closed or after half an hour without a press. On a
 server without a screen the operator forwards the port (`ssh -L`), so `Host` may name this
-computer with any port; the manual shows the line.
+computer with any port; the manual shows the line. The key never stands on a command line:
+the browser is started with a small file of mode 0600 that leads to the address. The door
+takes its port of `::1` too and never answers there, or does not open at all (D-171).
 
 **One colour, two themes.** An accent that is too pale on white gets a darker tone for the
 light theme until text in it reads (4.5 to 1), one too dark on black a lighter one for the
@@ -2196,11 +2293,12 @@ and position. A moment goes where the place of its name goes. The files somebody
 keep their bytes, and leaving out the two files gives the old map.
 
 **Undo is exact.** Every change is kept with the entries that went and came and the text
-of its files from before (`data/desk.json`, readable by the operator alone, the last 300
-changes). While nobody wrote the file since, taking a change back restores that text byte
-for byte; after that it takes out only what the change had put in, and refuses when
-something newer stands on it. A text is written only when it can be read back and holds
-exactly the asked change; every line it does not concern keeps its bytes.
+of its files from before, of a long file only the lines that changed (`data/desk.json`,
+readable by the operator alone, the last 300 changes of each kind of page). While nobody
+wrote the file since, taking a change back restores that text byte for byte; after that
+it takes out only what the change had put in, and refuses when something newer stands on
+it. A text is written only when it can be read back and holds exactly the asked change;
+every line it does not concern keeps its bytes.
 
 **YouTube's player is steered without its script (D-130).** A page that writes files runs
 no code from outside, so the desk loads the bare player into a frame, after a press, and
@@ -2391,6 +2489,405 @@ disk. The card took 202 W on average while it worked and reached 56 degrees. A t
 hours of stream are so 14 hours of the computer, 12 of them the card, 22 GB and 1.3 kWh. How
 far it goes is the owner's to say (H-24).
 
+## 26. What somebody has checked (D-159) `[first part built 2026-12-29: T-112]`
+
+**Why.** Days after the release, readers said that "for the first time" is wrong for some
+countries. They were right, and it could not have been otherwise. A country that is noted
+proves itself. "First" is a statement about every stream before it, and most streams had no
+country at all, the oldest ones above all.
+
+**A tick.** `data/checks/<point>.toml` holds one line for each stream that a person
+looked at:
+
+```toml
+"dQw4w9WgXcQ" = ["2026-12-29", "Ana", "JP"]  # 2024-03-01 Fish market
+```
+
+The day, who, and what was true then: the countries, sorted, a layover with a star. "" is an
+answer, too: checked, and it was in no country. The tick holds as long as that text is still
+true. When the stream gets another country, the tick does not vouch for it and asks for
+another look. A country that a program took from a flag in the title is no tick: nobody
+looked. A broken file is named, and its last good state stays.
+
+**What the site may claim.** `checks.sure_until` is the day of the oldest stream on the site
+that nobody checked. Before that day everything is known; from it on nothing is said about
+"first". A stream without a date may be the oldest, so one that is not checked stops every
+claim. From this one place come:
+
+| page | proven | not proven |
+|---|---|---|
+| a year, its show, its picture | "for the first time", "been there before" | the countries and their number |
+| a trip | "number 31 in this archive", "one of them new" | the names |
+| the globe | "In order of the first visit" | "In order of the oldest stream found so far" |
+| achievements | the stream that completed it, with its day | the name and "10 of 10" |
+
+The globe and the Stats page say how many videos have a country, as long as some have none.
+In the files a number of -1 means "nobody knows yet", beside 0 for "been there before".
+
+### Stays (T-113, D-160) `[built 2026-12-29]`
+
+Nobody looks through thousands of streams. But a streamer is somewhere for days or months,
+so the archive is a few hundred stays, and a person says yes or no to a stay.
+
+`stays.propose` adds up what speaks for each country in each stream, and finds the one way
+through all streams that has the most for it. Every border costs something, so one odd day
+does not make a journey.
+
+| evidence | weight |
+|---|---|
+| a trip's route runs through it | 200 |
+| the local model is sure / finds it likely / guesses | 80 / 25 / 3 |
+| somebody noted it, and the title does not say so | 60 |
+| the title names it, by flag or by word; several share it | 45 |
+| chapters name it: 20 for each, at most 60, less when others are named beside it | up to 60 |
+| it is named more often than usual in this archive | up to 12 |
+| a border | -40 |
+| somebody checked the stream | fixed, whatever speaks against it |
+
+**Talk is the weakest evidence**, and it misleads: at home people talk about the last
+trip. By words alone a long time at home becomes a stay in the country of the last trip.
+Spike S9: the count of words was right for 27 of 59 streams, the local model for 52, and
+for 40 of the 41 where it was sure.
+
+**Chapters (T-122)** `[built 2026-12-29]`. People wrote their names, and in the practice
+archive they name a country in about 1,100 streams, 700 of them without one. The 59
+labelled streams: 55 right instead of 53. The harder test takes title and note away from
+the streams with a known country: 88 % found again instead of 65 %. But a day at home
+has "talking about Japan", too, so chapters turn the way and never make a stay clear;
+when they did, 30 streams in clear stays were wrong in that test, without it a handful.
+
+**Named, and in no stay.** An hour in a small country ends no stay. The page "Where" lists
+the countries that a title, a sure answer of the model or a chapter names and that nobody
+was in so far, the best told first: "was there, and in Italy", or "was not there".
+
+A stay is **clear** when at least one stream in eight names the country by itself (a
+title, a route, a sure model) and none names another. All others say how many are for
+and against.
+
+**The local model** (`vodlore places read`, `reading.py`) gets the title, the titles of
+up to ten days around, and at most 32 lines: the start, lines that name a place, the
+end. It answers with a country, how sure it is, and the number of the line that shows
+it. A line that does not exist makes the answer a guess. The answers wait in the table
+`read_where` (schema v19); no file of the site is made from them, because a line can
+name a hotel. A stream is asked again only when its question changed. The call is the
+one of section 20.
+
+### The page "Where" (T-114) `[built 2026-12-29]`
+One stay after the other, the oldest first, because "first" becomes certain from there.
+The page shows its days, pictures, up to five lines that name the country and, when it
+is not clear, three for the next one, each with "Play here". The answers: right; another
+country; a second one; only an airport; in no country; "I do not know", which leaves it
+for later. "Cut here" keeps what was before a stream, "Only this one" a single one; the
+rest is proposed anew. Single keys do the same and can be switched off. A search on top
+finds a stream by title, date, id or link and opens its stay with only that stream
+picked (T-140).
+
+An answer is one change with one "Undo": the countries in `places.toml`, and a tick with a
+name for each stream. In a stay of several streams, one that was noted with this country and
+another keeps both, and an airport stays; a stream asked alone gets exactly the answer.
+`places confirm` leaves checked streams alone.
+
+**The sheet of a year (T-132, D-168)** `[built 2026-12-29]`. All clear stays of one
+year, and those whose country is checked and whose towns are not, one row each: days, a
+picture, three titles, the towns. A person takes ticks away or writes another country,
+and one press answers the rest. All rows are checked before the first is written; each
+is a change of its own. The archive is read once for the whole sheet, 2 s for about 60
+stays. A stay that is not clear is never on it.
+
+### The checklist (T-115) `[built 2026-12-29]`
+
+Seven points for every stream, each with a tick of its own: countries; towns; date, day
+and trip; challenges; moments and chapters; subtitles; private places. One "checked" for
+a whole stream would not say what was looked at. A tick holds a name, a day and what was
+true when it was made:
+
+| Point | What the tick remembers |
+|---|---|
+| Countries | the countries, with the airports marked |
+| Towns | the towns with their country (section 28) |
+| Date, day and trip | the date, and the day and part in each trip |
+| Challenges | how each one went and its name |
+| Moments and chapters | how many, and a sum over their times and names |
+| Subtitles | the sum of the caption file; a corrected word is no new file |
+| Private places | the seconds that are taken out |
+
+When that is not true any more, the tick asks for another look. It is never moved along by a
+program. An empty text is an answer, too: "there is none".
+
+The ticks are in `data/checks/<point>.toml`, one line per stream. The desk shows the
+seven points on the page of a stream and, on its first page, how many of each year are
+checked for one point, with a link to the next one: for countries and towns the oldest,
+because the beginning proves the rest, for all others the newest. Countries and towns
+can only be ticked on "Where", where its evidence is. The button "Checked" of a heard
+stream (D-142) is the tick for subtitles; its old list, `data/heard/checked.json`, is
+still read.
+
+### What happened, read by the local model (T-116) `[built 2026-12-29]`
+
+Moments and challenges are found by watching, and nobody watches 15,000 hours. So the model
+of section 20 reads what was said, 55 minutes at a time, and answers with at most four
+things that happened and two challenges, each with the number of its line. The program gives
+each its second. About one line in seven is wrong (S9, and 16 lines read again with the
+final question), so a line is only a place to look at.
+
+The page of a stream shows the lines beside the player. "Play" jumps there, the name can be
+changed, "Moment" or "Challenge" keeps it with one press, "No" hides it for good, also when
+the stream is read again. A line near a kept moment is not shown; taking the moment back
+shows it again. The same thing told twice is one line with two times. Lines in minutes that
+are taken out or held back are not shown.
+
+It takes about 17 seconds for an hour of stream, days for a large archive. So it is
+asked for one stream on the desk, or with `vodlore read --limit N` for the newest N. A
+stream is kept when all of it is read. **No export reads these two tables**: a line can
+name a hotel. What a person makes of one goes the way of every moment.
+
+## 27. Sending with a login (D-161, D-178) `[built 2026-12-29: T-118; on no server yet]`
+
+A helper saves a file and hands it over (section 24). That is one step too many for most
+people, and the file does not say who made it. So a button sends, and a login with Discord
+says who sends. Spike S10 tried it against a made-up Discord; `receive.py` is written anew,
+and every attempt of the spike is a test.
+
+Searched on 2026-12-29 for something that does this already: feedback boards with a
+Discord login (Feedbase) and forums (Discourse with suggested edits). Both bring
+accounts, a database and pages of their own, and neither knows a second in a stream.
+
+**What it is not:** an account on this site, a comment, a chat. The site stays files that
+any web server can give out. When the program is down, the pages show what the last export
+wrote into them, and only the buttons are missing. `[features] send = true` switches it on;
+without it no page asks for the program.
+
+**Four kinds of people**, told apart by what Discord says at the login, without a bot:
+
+| Kind | Who | What happens with what they send |
+|---|---|---|
+| not on the server | Discord knows no membership | nothing is sent; changes stay in the browser, or are saved as a file |
+| new | on the server for less than 7 days, or an account younger than 30, or the server's rules not accepted | waits behind all others, 3 times a day, at most 300 of them |
+| member | everybody else | waits for the team (D-167), 20 times a day |
+| team | stands on the list that the owner keeps (D-166) | has the yes already |
+
+**What can be sent:** an idea for a country, the list of changes of section 24, one press "I
+want to see this" for each person and idea, and a report, which tells the team and hides
+nothing. Who sent something sees it as "waiting", and nobody else does. A no is not
+explained and not announced.
+
+**The list of the team** is a page of the site, `team.html`. Who is not on the team
+reads their own Discord number there, to give it to the owner. The team can correct the
+text of an idea before the yes, take an answer back while the page is open, and ignore a
+person: what they sent goes, what they send comes to nobody, and they are not told.
+
+**The way of an idea:**
+
+1. The browser sends it to `send/` below the address of the site. nginx hands that to the
+   program on the same computer.
+2. Somebody of the team says yes. Every visitor sees it from then on: the page of the
+   country asks the program and puts its ideas beside those of the export.
+3. The owner's computer asks the program (`vodlore receive sync`, each `update`, and "Put
+   them on the site"), and writes it into `data/diary/ideas.toml`, with an Undo. From then
+   on the archive is what counts: an idea that is taken away there goes on the server, too.
+4. The next export writes it into the page. The number of those who want it comes with it.
+
+A yes to changes brings them to the desk like a file of a helper, where each of them is
+asked about once more (section 24).
+
+**Who asks whom (D-178).** The owner's computer asks, the server answers. It can not
+reach the archive. It proves itself with a key of 43 letters; the server knows only what
+the key adds up to. What the server says is read like a stranger's file. Is it taken
+over, it can put ideas on the list, which a person can take back, and nothing else.
+
+- The server does not know which words are hidden on the site, or it would hold the list of
+  them. An idea with such a word is on the page from the yes until the next sync, which
+  tells the server to let go of it. The person who says yes is who looks for it.
+- An idea has an id. One that was typed on the desk gets it from its country and name, and
+  keeps it when its name is changed, so that nobody has to press "I want to see this" again.
+- A sync that is cut off is repeated by the next one. The archive writes down what it took
+  before it writes the idea: twice the same is refused, none is lost.
+
+**What is kept on the server:** for each thing that was sent the text, the name at Discord,
+since when, the kind, and a mark in the place of the number: the number can not be got back
+from the database alone. 90 days after a yes the mark and "since when" go. What nobody
+answered in 180 days goes whole, a no after one day. No mail address, no list of servers, no
+address of a computer. Who only logs in leaves nothing: who they are stands in a signed
+cookie of their own browser, for an hour. Discord's key is given back before the page
+answers. The cookie comes only after a press, so the site still needs no banner (D-004).
+The numbers of the team stand on the server and in `data/sending/` of the archive, which git
+does not take.
+
+**One file (D-179).** `vodlore receive setup` writes `receive.pyz`: the program and the
+reader of suggestions, together under 50 KB, for the Python of the server, with nothing to
+install. It listens on 127.0.0.1 alone. systemd gives it a user of its own, one folder, 128
+MB of memory, and no way to the rest of the server.
+
+**What somebody can try**, and what stands against it (each row is a test):
+
+| Attempt | Against it |
+|---|---|
+| a login link sent to somebody of the team, a stolen code, the same link twice | a login counts only in the browser that began it: `state` and a one-time proof (PKCE) |
+| a changed or copied cookie | signed; not for scripts; only over TLS; over after an hour |
+| a form on another site that sends in my name | the request has to come from this site (`Origin`), and the cookie does not travel from others |
+| an address to land on after the login that leads elsewhere | only pages of this site |
+| a file that is too large, without a length, or no suggestions | at most 256 KB, read by the same strict reader as a file (section 24) |
+| many new accounts | behind all others, 3 times a day each, and room is kept for the others |
+| many old accounts, or a member who sends nonsense | 20 times a day; ignore, which takes back everything of that person |
+| somebody of the team who turns, or whose Discord is stolen | off the list, and it ends with the next sync; each answer has a name |
+| somebody who wants to know where a night was | a refusal is never explained, and only the team sees the list |
+| a flood of connections | nginx in front, 32 requests at a time, 10 seconds for a silent one |
+| Discord down, slow or endless | 5 seconds and 64 KB, then "try again later"; 8 logins at a time, others do not wait |
+| the server is taken over | it holds what waits and the application's secret, and nothing of the archive |
+
+**Not proven:** whether the real Discord does what its pages say. The first login on the
+owner's server shows it.
+
+## 28. Countries, towns and ideas (D-164 to D-176) `[built 2026-12-29, without what
+members send]`
+
+The globe looks back and counts. This section is about two questions it does not answer:
+what happened in one country, and what could happen there next. Asked by the owner on
+2026-12-29, read by the panel (round 10), drawn on the design board.
+
+Searched on 2026-12-29: a map of streamers by country (Streams Charts) reads titles and
+knows no towns and no ideas; an extension in which viewers choose a direction (Sandbox
+IRL) works during a stream and keeps nothing.
+
+**The page of a country**, `country.html?c=XX`. From top to bottom: how many streams and
+hours, the first and the last time; its towns in the order of the visits, each with an
+address of its own; moments that a person chose, then chapters, with "Play here"; trips
+and challenges there; what the streamer said they still want to do there; ideas; all its
+streams. A country nobody was in has the page, too, with wishes and ideas alone, and it
+has to look finished without either. One gets there from the globe, the first page, the
+list of countries, and by typing its name. Chapters pass the same filter as "Random
+moment" (D-114). A town where somebody lives gets no more weight than any other.
+
+**Towns (D-164).** The country of a stream is known before its towns are looked for, so
+only the towns of that country count: "Nice" is a town in France and a word elsewhere.
+
+- The list is GeoNames `cities500`, CC BY 4.0, shortened to 184,705 towns of at least
+  1,000 people and packaged (3.4 MB, `scripts/towns.py`). The site credits it.
+- Titles and names of chapters propose. Talk only adds weight. A town below 15,000 people
+  needs a near one on the same days; "to X" in the titles of four days is the goal of a
+  trip and no visit; of several towns with one name the one near the others is meant.
+- Measured by S11: 84 % right on the routes of trips, 81 % on 35 streams labelled before.
+  The strong ones, 88 % right, are ticked beforehand; the weak ones, 46 %, only offered.
+- `data/diary/towns.toml` holds what a person said, and only that reaches the site. On the
+  desk's page "Where" one press takes the country and its towns; towns are a point of the
+  checklist of their own (section 26), so a stay that was confirmed before asks once more.
+- A town waits like its country does (`place_delay_days`). No point on the site is finer
+  than the town, and nights and private places stay as they are (section 21).
+
+**How the page is built (D-173)** `[built 2026-12-29: T-125]`. Each country has one data
+file, `data/country/<XX>.json`, so the page of Austria does not load Italy. The picture
+and the numbers stand beside a map of 3 to 2.
+
+- The map is lines out of the outlines that the globe has already, no tiles and no
+  library. It shows the largest part of the country and what lies near: France without
+  Guiana, unless a stream was there. A town is a mark with its number, a place a small one
+  where a route or a fan map knows its spot; all others stand under their town.
+- It can be zoomed by buttons, by dragging and with two fingers. The wheel stays with the
+  page. A tooltip says what a mark is; under a finger it stays and has the link
+  (`site/zoom.js`, for every map that is a picture of lines). The map of a year has both,
+  and the globe, which has a zoom of its own, has the tooltip (D-174).
+- A place stands under the town that a chapter named last before it, else under the only
+  town of that stream, else under "Elsewhere". On a day in two countries a place without a
+  spot of its own is left out, because nothing says in which of them it is.
+- A place that was seen again is one card with its other visits below. "9th country"
+  stands only where every stream before it was checked (D-157).
+- On the desk, "Places" lists them with the picture. One in the wrong list is moved, and
+  what is no place is taken away, by its name and so for every stream:
+  `data/diary/sights.toml`.
+
+**Places** `[read and shown since 2026-12-29]`. A park, a temple, a
+market inside a country. Nobody writes them down: the chapters name them, and `sights.py`
+reads the kind from the last word of the name (a mountain temple is a temple). Lines about
+the way there, a plan, a game or a bed are no places. The lists are English.
+
+**A picture of the exact moment (D-172).** YouTube keeps a small frame of every ten
+seconds or so for its seek bar, nine to a sheet, and `data/info/` already has the
+addresses. For each place, town and chosen moment `vodlore pictures` asks for the one
+sheet, once, without cookies, and keeps one frame. Which one was measured on three
+samples of 30 places:
+
+| where the frame is taken | shows what the name says |
+|---|---|
+| at the start of the chapter, a fixed second | 19 of 30, many of them faces |
+| the first 90 seconds, the frame with the most detail | 16 of 30 |
+| 90 seconds from the fourth minute on, the most detail | 24 of the same 30, then 20 of 30 new ones (5 more show only the surroundings) |
+
+"The most detail" is the largest file: a face before a wall is a small one. Frames of
+160 x 90, which streams before 2024 have, are too coarse; the page shows the picture of
+the stream there. Nothing within 20 seconds of a minute that is taken out or waits is asked
+for or shown, and `picture = false` holds here, too.
+
+**Wishes** `[on the desk since 2026-12-29: T-127]`. Sentences like "next time I come to",
+found by words alone and kept by `index`; S11 showed that the model does not sort them well
+enough. The desk's page "Ideas" shows them by country, those not on the globe first, each
+with "Play here". A yes is a sentence that somebody wrote who listened, with the second in
+which it was said, in `data/diary/wishes.toml`; the page of the country shows it. Captions
+do not say who speaks, so nothing goes there without that person.
+
+**Ideas (D-165).** An idea is a name, one or two sentences, and links that begin with
+`https://`. No uploads, and no field for a date: "I am there on Friday" is what a stranger
+must not read. The team takes a date out of the text.
+
+- An idea is open or done. Done has a stream and a second, and the name of whose idea it
+  was. There is no deadline and no count of ideas that were not done.
+- "I want to see this" is one press for each person. It sorts the list and nothing else.
+- The name of the place can be shown large, in the letters of the country, for a driver.
+- **They live in the archive (D-176, D-178)**, like everything else (D-009). What was sent
+  is on the page from the yes of the team on, since the page asks the program on the server;
+  the next sync writes it into the archive, and the export into the page. Is the program
+  down, the pages show that copy and only the buttons are missing.
+- **Nobody sees what was sent before somebody of the team said yes (D-167)**, a place as
+  well as a challenge; only the sender sees their own, as "waiting". What the owner types on
+  the desk has that yes. A report tells the team and hides nothing.
+- **Not going there (D-169).** A country on this list is not among those that are left,
+  takes no ideas, and what was said about it is not offered as a wish. The site does not
+  say why.
+
+**Ideas on the desk (D-176)** `[built 2026-12-29: T-128]`. The desk's page "Ideas" takes one
+idea after the other, typed or pasted from a chat. Each is a block in
+`data/diary/ideas.toml` with its Undo, and that file is what the site shows. What members
+send later comes into the same file with the yes of the team.
+
+- From a pasted message the page takes the sender, the first country that is named in full,
+  and the links. The name of the idea stays empty: a program that guesses it makes a bad
+  title that nobody corrects.
+- An idea with a word that is taken out of the site is not shown at all. A gap in one
+  sentence says more than it hides.
+- "Done" needs a second that may be seen. Is that minute taken out later, or its stream, the
+  idea is open again on the site, and the file keeps what it says.
+- In a country nobody was in, the ideas come first on the page. In one that was visited they
+  stand beside the towns, as "Ideas for the next time".
+- The name in the letters of the country is typed by a person. The browser names countries
+  in most languages, but has no Georgian, Khmer or Lao, where a driver needs it most.
+
+**The team (D-166)** is a list that the owner keeps on the desk, on the page "Ideas", the
+streamer first: a name, and the number of the account at Discord. Not the name of the
+account: a name can be given up, and somebody else takes it. A role on the Discord server
+counts for nothing.
+
+**The way to the goal (D-175)** `[built 2026-12-29: T-126]`. The first page begins with
+"40 of 50 countries", a piece of a bar for each, and a small map that opens the globe.
+Below it stand the newest country, once every stream before it is checked (D-159), and
+the one that is wanted most. Who searches does not see it.
+
+- The small map has a file of its own, `data/world.json`: 9 KB on the wire, where the
+  outlines of the globe are 1.4 MB. A country too small to see is a dot.
+- "Where next?" beside the globe lists the countries that are left and that somebody wants
+  to see, those with the most first, each with the reason. Without a goal and without a
+  wish it is not there. It counts from today, so an earlier year on the slider hides it.
+- `[site] first_page = "globe"` opens the globe instead. `index.html` stays the page of the
+  streams, because every link to a stream, a day or a country leads there: only without
+  anything behind it that address leads on.
+- A country of "not going there" is left out of `places.json`, has no page, and its shape
+  on the globe has a name and nothing else. One with a stream stays. "193 UN members" does
+  not change with it.
+
+**No invented stories (T-129).** The local model wrote ten, a goal, an obstacle and an
+ending for one place each, in 88 seconds. They were one story ten times: something hidden is
+looked for and mostly not found, and a friendly stranger has tea. Five led into rain or fog
+on a path, which the question forbade, and one into a country nobody would go to. The owner
+read them on 2026-12-29 and does not want such missions.
+
 ## Scope ladder
 
 Docs gate applies throughout: each milestone updates `docs/MANUAL.md` (and the tutorial
@@ -2494,6 +2991,8 @@ the Risk column.
 | Speech recognition gives wrong words, invented sentences or wrong seconds, or costs more than the owner's disk, line and card allow | S7 | session, four streams without cookies | - |
 | A clip made live is placed at the wrong second of the published video, where things were cut out | S8 (PASS 2026-12-25: 8 of 20 found, none wrongly) | session, 20 public clips | - |
 | The hidden zones around nights can be undone from the published files, as the published attack did with a tracker's zones | none: `scripts/stalker.py` attacks made-up trips in the test suite | session | - |
+| A country or a moment that the local model proposes is wrong and is waved through; costs a wrong claim on the globe | S9 (PASS 2026-12-29: 7 mistakes in 59 streams, 12 in 92 lines) | session, 60 and 24 streams of a copy, labelled first | - |
+| The program that takes suggestions lets somebody act as a moderator, gives away who sent what, or takes the server down | S10 (PASS 2026-12-29, against a made-up Discord) | session, on this computer | T-118 |
 | Tokenizer fold differs in some browser; costs page == CLI counts | none: parity fixture + real-browser suite | session | - |
 
 ## Research program
@@ -2741,9 +3240,32 @@ the dates of the revision that locked them.
 | D-155 | 2026-12-28 | A game on the site: which country is this? Ten pictures a day, the same for everybody (section 17) | 17 | Owner, 2026-12-28, chose it and accepted the drawing. It gives somebody who does not know the streamer something to do, and people in a chat something to compare. Ruled out: a table of the best, which needs a server and names; a question written by hand each day. Against it: the ten change when the site is exported in the middle of a day, and a photo may show a sign with the name of the place |
 | D-156 | 2026-12-28 | The public copy is searched for the names of private projects and for the names in the archive, too, and so are the files that are written there by hand. Its three commits are rewritten once, before a stranger has them, and it goes to GitHub as a private repo first. Changes D-145, "never renewed" | 2 | Owner, 2026-12-28: the privacy checks first, then private, then public; the name out of the history, too. The name of a private project stood in this ledger, and the list of private words knew no project and no new trip. Ruled out: a new commit on top, which leaves the name readable below it; a longer list, which nobody keeps. Against it: who cloned the copy clones it again, and everybody invited to a private repo of a personal GitHub account can write to it |
 | D-157 | 2026-12-28 | The public copy is searched for the title and the YouTube id of every stream in the archive, too. Examples in code, tests and papers are made up, and a count of the real archive is written round where the exact one proves nothing more. The README of the copy has a logo; a generated site does not (D-003) | 2 | Owner, 2026-12-28, after the reading: two titles of real streams stood in tests and in the manual, and one title typed into YouTube finds the channel. Ruled out: searching for the names of places, which are ordinary words too often. Against it: a title of fewer than four words is not searched for, and a reader of the numbers has to take some of them on trust |
+| D-158 | 2026-12-28 | A page asks for at most six data files at a time and waits when the server says 429, with one line that says so; 503 with `Retry-After` is a closed site | 17 | Owner, 2026-12-28: a queue, and a page that goes on by itself. Ruled out: a queue on the server, which would hold a connection for each person who waits; a place in the queue as a number, which nobody can know without a program on the server. Against it: a page with many small files loads them in more rounds, and a server that answers 429 for another reason makes visitors wait who could be told |
+| D-159 | 2026-12-29 | "First" is said only when a person has checked every stream before it. Checks are lines in `data/checks/<point>.toml`: stream, day, who, what was true; a check whose stream changed since does not count (section 26) | 19, 26 | Readers, 2026-12-28: first visits are wrong. Owner, 2026-12-29: a checklist for each stream. Ruled out: "first" among the known streams with a note beside it, which nobody reads; a country from a flag in the title as a check, because no person saw it. Against it: until the oldest streams are checked, the site loses its nicest sentence |
+| D-160 | 2026-12-29 | Where the streamer was is proposed as stays, from when to when, and a person confirms a stay. The local model reads for it and never writes a visit (section 26) | 26, 20 | Owner, 2026-12-29: the local model shall read what was said and find out what happened; spike S9: 7 mistakes in 59 against 32 of a word count. Ruled out: one stream after the other, thousands of looks; words alone, which took a long time at home for another country; the model's answer as a visit when it is sure, because one in forty would stand on the globe unseen. Against it: a day trip over a border is easily swallowed by the stay around it |
+| D-161 | 2026-12-29 | Suggestions may be sent with a Discord login to a small program on the owner's server; what a moderator sends counts without waiting, everybody else's waits for the team. Changes D-124 ("no accounts, no server") and D-004 (no sign-ins) for this one part; the site itself stays files (section 27) | 27, 24, 2 | Owner, 2026-12-29: people should add suggestions easily, with accounts against bots; Discord is enough, no bot; moderators count at once, with undo. Spike S10. Ruled out: YouTube accounts, 100 users for an app that Google has not verified; Kick, which says nothing about an account's age; Twitch now (T-120); a ready-made forum or feedback board, which knows nothing of a second in a stream; names and passwords of our own. Against it: the first thing of this project that strangers can reach, and people without Discord are left with the file |
+| D-162 | 2026-12-29 | Minutes about hotels have a wait of their own, `[site] hold_days` (14), and it holds although `place_delay_days = 0` shows countries, places and moments at once. Changes D-107 and D-123, where one number held both | 15, 21 | Owner, 2026-12-29: whoever streams the whole day is found anyway, so 14 days without a country are for nothing; hotels and beds stay hidden. The default for a new archive stays 14 for both, because not everybody streams that way. Ruled out: `place_delay_days = 0` as it was, which showed tonight's hotel as well. Against it: the map is live now, and a random minute that waits can hide a moment for two weeks |
+| D-163 | 2026-12-29 | The streamer's own count of countries stands above the number that was found, with the second in which it was said, and so does the goal: `data/diary/goal.toml`, `[[goal]]` and `[[own]]` | 19 | Owner: both numbers; the gap shows what is missing in the archive. Ruled out: the found number alone, which was far too low and is what people complained about; the own count alone, which nobody could check. Against it: two numbers need a sentence each |
+| D-164 | 2026-12-29 | The towns of a stream are proposed from titles and chapters inside its known country, confirmed on "Where", and kept in `data/diary/towns.toml`. The list is GeoNames, packaged (section 28) | 28, 26 | Owner: which towns were visited; spike S11. Ruled out: towns out of what is said, 64 % right; asking a service on the net for each name (D-004, and it would learn where the streamer was); a point finer than the town. Against it: 3.4 MB more in the package |
+| D-165 | 2026-12-29 | Ideas for places live on the owner's server and nowhere else first; the archive keeps a copy. A member's idea shows at once, two reports hide it, a new account waits. Changes D-009 for ideas alone (section 28) | 28, 27, 9 | Owner: visible to everybody, always, since the Discord shows them already. Ruled out: ideas in the archive alone, which show up a day later; uploads; a field for a date. Against it: a program that has to run, and words of strangers on the site before anybody read them |
+| D-166 | 2026-12-29 | The team is a list of people that the owner names one by one on the desk, not a role on the Discord server. Changes D-161 | 28, 27 | Whoever runs an archive may have no rights on that server, so nobody asks it for a role. Against it: a moderator who leaves has to be taken off by hand |
+| D-167 | 2026-12-29 | Everything that people send, a place as well as a challenge, is seen by nobody else before somebody of the team said yes. A report tells the team and hides nothing. Changes D-165 | 28, 27 | Owner: nobody shall read a dare that the streamer would never take. Ruled out: only challenges wait, since a dare fits into the text of a place; shown with "not looked at yet", since it is read all the same. Against it: an idea shows up hours later, and somebody has to look every day |
+| D-168 | 2026-12-29 | The clear stays of a year are confirmed on one sheet with one press; each row is a change of its own, with its own Undo (section 26) | 26 | Owner: one sheet; a year is about 60 rows. Against it: a mistake in a long list is easier to miss |
+| D-169 | 2026-12-29 | A country can stand on a list "not going there": it is not among those that are left, takes no ideas, and its lines are not in "Wishes" (section 28) | 28 | Owner: some countries are out of the question. The list is short and written by a person; the site does not say why |
+| D-170 | 2026-12-29 | A mistake in `data/overrides.toml` stops the export; every other command goes on with what was known before. A counter has another id on the site than in the archive, a sum with a random value that stays in the database (section 15) | 15, 21 | Owner: the export stops. The file says what the site must not show, and nobody knows what a broken one says. Against it: a nightly `update` publishes nothing until somebody reads its message |
+| D-171 | 2026-12-29 | Everything an archive writes is for its owner alone (umask 077), only `site/` and files asked for by name are made as usual; `connect` closes an archive from before. `data/private.toml`, `data/desk.json` and `data/suggestions/` are in `.gitignore`, and `update` warns when git holds one. The browser gets the desk's address in a file, and the desk takes its port of `::1` too (sections 7, 23) | 7, 23 | The database holds every place the site hides. Ruled out: rights for each file by hand, which the next new file forgets; a key for one use, which another user could take first. Against it: two people who share an archive by a group of the system have to open it again |
+| D-172 | 2026-12-29 | Each place, town and chosen moment on the site gets a frame of its own second, cut out of the sheets that YouTube keeps for its seek bar: one request for each sheet, no cookies, the copy in `data/pictures/at/`. Of 90 seconds from the fourth minute on the frame with the most detail is taken. The page falls back to the picture of the stream | 9, 28 | Owner, 2026-12-29: a picture of that very second. Ruled out: a clip of each place, which downloads video; a model that looks at the frames, for a third of wrong ones. Against it: 20 of 30 show the place, so one in three does not |
+| D-173 | 2026-12-29 | The page of a country is `country.html?c=XX` with a data file of its own for each of the 237 countries, visited or not. Its map is drawn from the outlines of the globe, as lines. Places are sorted by their name and corrected by their name (`data/diary/sights.toml`), never confirmed one by one | 28 | Owner, 2026-12-29: one country with its towns, its places and what to see next, each linked to its second in the stream, with a picture. Ruled out: a page file for each country, 237 copies of one page; the map library, 270 KB more for one outline; a list of sights from Wikidata, which wants contact data, or GeoNames, which knew a handful of places in some 80 streams. Against it: a place stands under a town because it was named after it, and that can be wrong |
+| D-174 | 2026-12-29 | On the globe and on the map of a year the mouse gets a tooltip and a press opens the page of the country. A finger, which can not hover, gets the text first and the link in it. The map of a year zooms by buttons, dragging and two fingers, never by the wheel | 28 | Owner, 2026-12-29: zoom, and a tooltip on each country, which a visitor had asked for on the page of the year. Ruled out: the card on every press, as before, since the page of the country says all of it and more; the wheel, which would hold a visitor who only scrolls past the map. Against it: who used the card for the streams of a country has one page in between |
+| D-175 | 2026-12-29 | The first page begins with the way to the goal: the number, a bar, a small map that opens the globe. Which page opens first is `[site] first_page`, and the address of the streams does not change. The links of the operator stand on the right, in a menu of their own | 28, 17 | Owner, 2026-12-29: one line and a small map, the globe as first page only as a setting, the extra tabs on the right; drawn on the board and approved. Ruled out: the globe as first page for everybody, 270 KB of map library for somebody who looks for a stream; a second address for the streams, which breaks every link that was ever shared. Against it: the search field stands 230 pixels lower |
+| D-176 | 2026-12-29 | What the site shows of ideas is one file of the archive, `data/diary/ideas.toml`. The desk writes it, and what members send joins it after a yes. An idea with a hidden word is left out whole; one that was done in a minute that may not be seen is open | 28 | Two stores would have to agree with each other; a file is seen, corrected and kept like all others |
+| D-177 | 2026-12-29 | A scan of the channel that comes back empty, or that misses more than a tenth of the archive and more than five videos, marks nothing as removed. The run goes on and warns; `discover --many-removed` marks them | 9 | One empty answer that ends without an error would take every stream off the site with the next export, unattended. Ruled out: stopping the run, since the new videos of a short scan are real; asking each video, thousands of requests. Against it: who really deletes many streams at once has to say so, and until then they stay on the site |
+| D-178 | 2026-12-29 | The owner's computer asks the program on the server and never the other way round; the archive is what counts, and the server's answer is read like a stranger's file. The key goes in a header of its own, `X-Key` | 27, 28 | The server can be taken over, and the archive must not go with it. `Authorization` belongs to the password that a site can stand behind. Ruled out: the server writes into a folder that is copied, since then it decides what the archive reads; ideas only on the server (D-165), since a page without it would be empty. Against it: an idea that a hidden word should stop is on the page until the next sync |
+| D-179 | 2026-12-29 | The program on the server is one file for Python alone, written by `vodlore receive setup` with its settings, its systemd unit and the lines for nginx. A yes and a no can be taken back for a day; who sent something is known for 90 days after a yes; what nobody answers goes after 180 | 27 | Nothing to install and nothing to update but one file. Ruled out: a web framework, whose updates somebody would have to follow on a server that strangers reach. Against it: the owner copies files as root |
+| D-180 | 2026-12-29 | The program on the server goes online only after a security review by somebody who did not write it (owner). Until then `[features] send` stays off, and the site shows nothing of it |
+| D-181 | 2026-12-29 | A session may push the public copy, but only a commit that carries a valid stamp of the security review; everything else waits on this computer. Changes "a session never pushes" for that repo alone | 2 | Owner, 2026-12-29. The stamp says that every commit up to it was read and that nothing is open. Ruled out: the owner pushes each time, who then has to know what was read. Against it: a small correction of a text waits as long as a new program |
 
 ## Benchmarks by id (LIVING, append only)
-
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in
 this repo and `vodlore:B-n` elsewhere. The machine is the owner's workstation of
 section 3 unless a row says otherwise.

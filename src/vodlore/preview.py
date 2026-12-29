@@ -9,20 +9,22 @@ import html
 import re
 
 from . import feed
+from .diary import OUTSIDE_RE
 
 ABOUT = {
     "index.html": ("", "{n} videos{since}, by day and by title."),
     "words.html": ("Words", "Search every word said in {n} videos. Each hit opens the video at that second."),
     "map.html": ("Map", "Where it happened: routes, places and countries on a map."),
+    "country.html": ("Countries", "Every country, and what was seen there: towns, places and moments."),
     "stats.html": ("Stats", "Hours live, words said and the longest streams, year by year."),
     "year.html": ("Year", "One year in numbers: its days live, its countries and its chosen moments."),
     "trip.html": ("Trips", "Each trip or series in numbers: its days, its hours and what was said."),
     "moments.html": ("Moments", "Chosen moments. Each opens the video at that second."),
+    "team.html": ("The team", "Where the team says yes or no to what people send."),
     "guess.html": ("Which country is this?", "Ten pictures, four countries each, new ones every day."),
 }
 TITLE = "<title>{}</title>"
 ICON = '<link rel="icon" href="data:,">'
-OUTSIDE_RE = re.compile(r"https://[^\s\"'<>\\/?#]+(?:[/?#][^\s\"'<>\\]*)?")
 INSIDE_RE = re.compile(r"[^\s\"'<>\\/:?#][^\s\"'<>\\:]*")
 NEW_TAB = ' target="_blank" rel="noopener noreferrer"'
 ACCENT = "#4ea1ff"                  # the shell's own, app.css
@@ -35,6 +37,9 @@ def picture(site):
         raise SystemExit(f"vodlore.toml: site.preview = {address!r}: the whole address of a picture, "
                          'like "https://example.org/extra/preview.jpg"')
     return address
+
+BUTTONS = '  <button id="theme-toggle"'          # the first of what stands on the right in every header
+FIRST = ("streams", "globe")
 
 
 def links(site):
@@ -64,13 +69,25 @@ def made_by(site):
 
 
 def menu(page, text, own):
-    """The page with the operator's links behind its last tab."""
+    """The page with the operator's links in a menu of their own, before the buttons on the right."""
     if not own:
         return text
-    if text.count("</nav>") != 1:
+    if text.count(BUTTONS) != 1 or text.count("</nav>") != 1:
         raise RuntimeError(f"{page}: it has no menu, or two")
-    tags = "".join(f' <a href="{html.escape(href)}"{NEW_TAB if href.startswith("https://") else ""}>{html.escape(title)}</a>' for title, href in own)
-    return text.replace("</nav>", f"{tags}</nav>")
+    tags = " ".join(f'<a href="{html.escape(href)}"{NEW_TAB if href.startswith("https://") else ""}>{html.escape(title)}</a>' for title, href in own)
+    return text.replace(BUTTONS, f'  <nav id="elsewhere" aria-label="elsewhere">{tags}</nav>\n{BUTTONS}')
+
+
+def first(page, text, site, seen):
+    """`[site] first_page = "globe"`: who opens the site gets the globe with the countries (D-175). The page of the
+    streams stays at its address, which so many links lead to; only without anything behind it it leads on.
+    `seen`: there is a country to show."""
+    if (want := site.get("first_page", FIRST[0])) not in FIRST:
+        raise SystemExit(f"vodlore.toml: site.first_page = {want!r}: it is one of {', '.join(FIRST)}")
+    if want == FIRST[0] or not seen:
+        return text
+    text = text.replace('<a href="index.html"', '<a href="index.html#home"')
+    return text.replace('<html lang="en">', '<html lang="en" data-first="map.html?v=countries">') if page == "index.html" else text
 
 
 def head(page, text, site, n, since):

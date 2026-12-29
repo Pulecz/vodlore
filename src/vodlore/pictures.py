@@ -46,15 +46,15 @@ def wanted_large(conn, root, waiting=()):
     return [small[vid].stem for vid in year.pictured(conn, small, waiting) if small[vid].stem not in have]
 
 
-def _get(yid, tmp, where):
+def get(url, tmp, most):
     """The HTTP status of one download into `tmp`; 0 when no answer came. curl keeps the limits
     on size and on the whole time, and follows no redirect."""
-    url = URL.format(yid, NAMES[where])
-    r = subprocess.run(["curl", "--silent", "--proto", f"={url.split(':')[0]}", "--max-time", "20",
-                        "--max-filesize", str(MAX_BYTES[where]), "--output", str(tmp),
+    r = subprocess.run(["curl", "-q", "--silent", "--globoff", "--proto", f"={url.split(':')[0]}", "--max-time", "20",
+                        "--max-filesize", str(most), "--output", str(tmp),
                         "--write-out", "%{http_code}", "--", url],
                        capture_output=True, text=True)
-    return int(r.stdout) if r.returncode == 0 and r.stdout.isdigit() else 0
+    # an older curl keeps the limit only when the server says a size
+    return int(r.stdout) if r.returncode == 0 and r.stdout.isdecimal() and (not Path(tmp).exists() or Path(tmp).stat().st_size <= most) else 0
 
 
 def _is_jpeg(path):
@@ -92,7 +92,7 @@ def _all(root, where, todo):
     with ui.progress() as bar:
         for yid in bar.track(todo, description="pictures"):
             tmp.unlink(missing_ok=True)
-            code = _get(yid, tmp, where)
+            code = get(URL.format(yid, NAMES[where]), tmp, MAX_BYTES[where])
             if code == 200 and _is_jpeg(tmp):
                 tmp.replace(folder / f"{yid}.jpg")
                 got, row = got + 1, 0

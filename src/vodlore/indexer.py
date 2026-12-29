@@ -14,9 +14,9 @@ import datetime, hashlib, json, time
 from collections import Counter
 from pathlib import Path
 
-from . import db, fixes, geo, takeout, tokens, translated
+from . import db, fixes, geo, takeout, tokens, translated, wishes
 from .search import slugify
-from .subs import info_language, parse_sub, pick_sub
+from .subs import BadSubs, info_language, parse_sub, pick_sub
 from .tokenizer import REV, tokenize
 from .ui import console, escape, progress, trunc, warn
 
@@ -40,7 +40,7 @@ def index(conn, cfg, root, limit=None, now=None):
     blocked = takeout.blocked_of(conn)
     changed = takeout.pending(conn)
     today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
-    hold = takeout.Held(cfg, geo.fresh(conn, geo.place_limit(cfg, today)))
+    hold = takeout.Held(cfg, geo.fresh(conn, geo.hold_limit(cfg, today)))
     look, free = hold.due(conn)
     with conn:
         conn.executemany("UPDATE videos SET index_dirty=1 WHERE id=?", ((v,) for v in {*changed, *look, *free}))
@@ -62,15 +62,28 @@ def index(conn, cfg, root, limit=None, now=None):
         for vid, yid, subs_path, title, cuts, held, duration in rows:
             prog.update(task, description=f"{yid} {trunc(title, 45)}")
             path = root / subs_path
-            if not path.exists():
-                prog.console.print(f"  {yid}  [red]subs file missing[/] ({escape(subs_path)}) "
+            wrong = None
+            try:
+                words = parse_sub(path, cfg.collapse_gap, cfg.censor_token)
+            except FileNotFoundError:
+                wrong = "missing"
+            except OSError as e:
+                wrong = f"can not be read: {e.strerror}"
+            except BadSubs as e:
+                wrong = str(e)
+            if wrong:
+                prog.console.print(f"  {yid}  [red]subs file {escape(wrong)}[/] ({escape(subs_path)}) "
                                    f"- keeping its existing index", soft_wrap=True)
-                prog.advance(task)
-                continue
+                old = conn.execute("SELECT blob FROM tokens WHERE video_id=?", (vid,)).fetchone() if vid in changed or vid in look else None
+                if old is None:
+                    prog.advance(task)
+                    continue
+                words = tokens.decode(old[0])          # what is taken out now goes, whatever became of the file
             cuts = json.loads(cuts or "[]")
-            words = parse_sub(path, cfg.collapse_gap, cfg.censor_token)
             by_hand = None
-            if vid in corrected:
+            if wrong:
+                (by_hand,) = conn.execute("SELECT fixes FROM videos WHERE id=?", (vid,)).fetchone()
+            elif vid in corrected:
                 sha, asked = corrected[vid]
                 words, lost = fixes.apply(words, asked)
                 by_hand = fixes.record(sha, asked, lost)
@@ -103,9 +116,9 @@ def index(conn, cfg, root, limit=None, now=None):
                     conn.execute("INSERT INTO fts (rowid, text) VALUES (?,?)",
                                  (vid, " ".join(stream)))
                 conn.execute(
-                    "UPDATE videos SET indexed_at=?, subs_sha1=?, index_dirty=0, "
+                    "UPDATE videos SET indexed_at=?, subs_sha1=COALESCE(?, subs_sha1), index_dirty=?, "
                     "taken_out=?, held=?, fixes=?, export_dirty=1 WHERE id=?",
-                    (now, sha_cache.get(vid) or _sha1(path),
+                    (now, None if wrong else sha_cache.get(vid) or _sha1(path), int(bool(wrong)),
                      takeout.record(cuts, blocked, found, counts), held, by_hand, vid))
             prog.advance(task)
 
@@ -117,8 +130,9 @@ def index(conn, cfg, root, limit=None, now=None):
                   f"{n_tokens_total} tokens this run", soft_wrap=True)
     if waiting:
         console.print(f"index: {waiting} new video(s) keep back the minutes around \"hotel\" and the like, and twice as "
-                      f"many random ones, until their places may show", soft_wrap=True)
+                      f"many random ones, until the stay is over", soft_wrap=True)
     translated.import_all(conn, cfg, root)
+    wishes.refresh(conn)
     if not limit:
         db.ran(conn, "index", began)
     return len(rows)
@@ -169,9 +183,12 @@ def _rehash_pass(conn, root, fp):
                 "LEFT JOIN tokens t ON t.video_id = v.id "
                 "WHERE v.subs_status='fetched' AND v.subs_path IS NOT NULL").fetchall():
             path = root / subs_path
-            if not path.exists():
+            if not path.is_file():
                 continue  # reported per-video in the main loop if it was dirty
-            cur = _sha1(path)
+            try:
+                cur = _sha1(path)
+            except OSError:
+                cur = None  # the main loop says it
             cache[vid] = cur
             if cur != sha or row_fp != fp:
                 conn.execute("UPDATE videos SET index_dirty=1 WHERE id=?", (vid,))
@@ -194,4 +211,5 @@ def _word_ids(conn, counts):
 
 
 def _sha1(path):
-    return hashlib.sha1(Path(path).read_bytes()).hexdigest()
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha1").hexdigest()

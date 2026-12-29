@@ -1,0 +1,427 @@
+// The page of one country (T-125): its map, its towns and places with a picture of the moment, trips,
+// challenges and wishes. ?c=XX is the permalink, &k= the kind of places; without a country the page is
+// the list of all. A country nobody was in has a page, too.
+"use strict";
+
+const BEST_HERE = 6, PLACES_HERE = 12, OF_A_TOWN = 4, TOWNS_HERE = 6, STREAMS_HERE = 8, MAP_W = 780, MAP_H = 520;
+const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["food", word("Markets and food")], ["fun", word("Fun")]];
+
+(async function () {
+  const longDay = (d) => dayWords(d, { day: "numeric", month: "long", year: "numeric" });
+  const json = (n) => loadData(`${n}.json`);
+  const [meta, videos, collections] = await Promise.all(["meta", "videos", "collections"].map(json));
+  mountPage(meta, "Countries", collections);
+  const page = document.getElementById("country-page"), site = meta.site.title || say("Archive");
+  if (!meta.countries) {
+    page.append(elem("p", "panel", say("No country is noted in this archive yet.")));
+    return;
+  }
+  const places = await json("places"), nameOf = countryNamer();
+  const rows = countryRows(places.countries, videos).map((r) => ({ ...r, name: nameOf(r.code, r.name) }));
+  const asked = new URLSearchParams(location.search), me = rows.find((r) => r.code === (asked.get("c") || "").toUpperCase());
+  const hrefOf = (code) => `country.html?c=${encodeURIComponent(code)}`;
+  const { trips } = await loadTrips(collections, videos);
+  if (me) await one(); else list();
+
+  // --- all countries ---------------------------------------------------------------------------
+
+  function list() {
+    const field = elem("input"), told = elem("p", "side-meta"), boxes = [];
+    field.type = "search";
+    field.placeholder = say("the name of a country");
+    field.setAttribute("aria-label", say("the name of a country"));
+    told.setAttribute("role", "status");
+    const head = elem("div", "side-head");
+    head.append(elem("h2", "", say("Countries")), field);
+    page.append(head, told);
+    const seen = rows.filter((r) => r.is === "visited").sort((a, b) => b.n - a.n), left = rows.filter((r) => r.is !== "visited").sort((a, b) => a.name.localeCompare(b.name));
+    for (const [title, some] of [[say("Visited"), seen], [say("Still to go"), left]]) {
+      const box = elem("section", "panel"), all = elem("ul", "country-list");
+      for (const r of some) {
+        const li = elem("li"), a = pageLink(hrefOf(r.code), r.name);
+        li.append(a, elem("span", "side-meta", r.n ? plural(r.n, "stream") : r.is === "passed" ? say("only passed through") : ""));
+        li.dataset.name = fold(`${r.name} ${places.countries.find((c) => c[0] === r.code)[1]}`);
+        all.append(li);
+      }
+      box.append(elem("h2", "", title), all);
+      boxes.push(box);
+      page.append(box);
+    }
+    const filter = () => {
+      const pat = fold(field.value.trim());
+      let n = 0;
+      for (const box of boxes) {
+        let some = 0;
+        for (const li of box.querySelectorAll("li")) if (!(li.hidden = !li.dataset.name.includes(pat))) some++;
+        box.hidden = !some;
+        n += some;
+      }
+      told.textContent = pat ? plural(n, "country", "countries") : "";
+    };
+    field.addEventListener("input", filter);
+    field.addEventListener("keydown", (e) => {              // Enter opens the first that is left
+      const first = [...page.querySelectorAll("li:not([hidden]) a")].find((a) => a.checkVisibility());
+      if (e.key === "Enter" && field.value.trim() && first) location.href = first.href;
+    });
+  }
+
+  // --- one country -------------------------------------------------------------------------------
+
+  async function one() {
+    const own = places.countries.find((c) => c[0] === me.code), ids = [...(own[4].length ? own[4] : own[5])].filter((id) => videos[id]);
+    const here = new Set(ids), [data, moments, recap] = await Promise.all([json(`country/${me.code}`), meta.moments ? json("moments") : [], meta.recap ? json("recap") : {}]);
+    const towns = data.towns || [], spots = data.places || [];
+    const newest = [...ids].sort((a, b) => (videos[b].date || "").localeCompare(videos[a].date || "") || b - a);
+    let reveal = () => {};                   // a card or a town that stands behind "Show more"
+    const went = trips.filter((t) => ids.some((id) => t.videos[id]));
+    document.title = `${me.name} \u2014 ${site}`;
+    const way = elem("nav", "way-here");
+    way.setAttribute("aria-label", say("you are here"));
+    way.append(pageLink("country.html", say("Countries")), " / ", elem("span", "", me.name));
+    const first = elem("div", "country-first");
+    first.append(head(), mapBox());
+    page.append(way, first);
+    const chosen = moments.filter((m) => here.has(m.v)), used = new Set(chosen.map((m) => m.v));
+    const best = [...chosen, ...(data.best || []).filter((m) => videos[m.v] && !used.has(m.v))].slice(0, BEST_HERE);
+    const cols = elem("div", "country-cols"), main = elem("div"), side = elem("aside");
+    const thought = data.ideas || [], also = me.is === "visited", ideas = thought.length || features.send === true;      // where nobody was yet, the ideas are what the page is about
+    main.append(...[!also && ideas && ideasBox(), best.length && bestBox(best), spots.length && placesBox(), ids.length && streamsBox()].filter(Boolean));
+    side.append(...[wishesBox(), also && ideas && ideasBox(), tripsBox()].filter(Boolean));
+    cols.append(...[main, side].filter((b) => b.childElementCount));
+    if (cols.childElementCount) page.append(cols);
+    const go = () => {
+      reveal(location.hash);
+      const there = /^#(town|place)-\d+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
+      if (there) there.scrollIntoView({ block: "center" });
+    };
+    addEventListener("hashchange", go);
+    go();
+
+    // Its picture and its numbers. "The 9th country" only where every stream before it was checked.
+    function head() {
+      const box = elem("section", "country-top panel"), text = elem("div"), numbers = elem("div", "country-sums");
+      const face = newest.find((id) => videos[id].pic === 2) ?? newest.find((id) => videos[id].pic);
+      if (face !== undefined) box.append(sizedPicture(face, videos[face], "(max-width: 640px) 100vw, 60vw"));
+      box.classList.toggle("bare", face === undefined);
+      const sure = places.sure === null || Boolean(places.sure && me.first && me.first < places.sure);
+      const when = !me.is ? say("still to go") : me.is === "passed" ? say("only passed through") : !me.first ? ""
+        : me.first === me.last ? longDay(me.first) : say(sure ? "first on {first}, last on {last}" : "found so far: {first} to {last}", { first: longDay(me.first), last: longDay(me.last) });
+      text.append(elem("h2", "", me.name), ...(me.is ? [] : ownName()), elem("p", "", when));
+      const order = rows.filter((r) => r.is === "visited" && r.first).sort((a, b) => a.first.localeCompare(b.first) || a.code.localeCompare(b.code)).indexOf(me) + 1;
+      const add = (n, what) => { const b = elem("div"); b.append(elem("strong", "", n), " ", elem("span", "", what)); numbers.append(b); };
+      if (me.n) {
+        add(fmtN(me.n), say(me.n === 1 ? "stream" : "streams"));
+        add(fmtN(Math.round(me.hours)), say(Math.round(me.hours) === 1 ? "hour" : "hours"));
+        if (towns.length) add(fmtN(towns.length), say(towns.length === 1 ? "town" : "towns"));
+        if (spots.length) add(fmtN(spots.length), say(spots.length === 1 ? "place" : "places"));
+        if (sure && order) add(nth(order), say("country"));
+      }
+      text.append(numbers);
+      box.append(text);
+      return box;
+    }
+
+    // --- the map ---------------------------------------------------------------------------------
+
+    function mapBox() {
+      const box = elem("section", "country-map panel"), plot = elem("div", "country-plot"), of = went.filter((t) => t.days && t.bbox);
+      const { svg, project } = miniMap({ width: MAP_W, height: MAP_H, bbox: data.box, land: data.around, trips: of,
+        label: say("a map of {name}", { name: me.name }) });
+      const line = (rings) => rings.map((r) => `M${r.map((p) => project(p).map((n) => n.toFixed(1)).join(" ")).join("L")}Z`).join("");
+      svg.querySelector(".land").after(svgElem("path", { d: line(data.shape), class: "here" }));
+      plot.append(svg);
+      const tip = mapTip(plot);
+      const pin = (p, href, cls, sign, lines) => {
+        const [x, y] = project([p[1], p[0]]), a = svgElem("a", { href, class: cls, "aria-label": lines.join(", "), transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})` });
+        const g = svgElem("g", { class: "same-size" });
+        g.append(svgElem("circle", { r: sign ? 11 : 5 }));
+        if (!sign) a.setAttribute("tabindex", "-1");
+        if (sign) { const t = svgElem("text", { y: 4 }); t.textContent = sign; g.append(t); }
+        a.append(g);
+        svg.append(a);
+        tip.on(a, lines, href, say("Show it below"));
+        return g;
+      };
+      // The places are in the list below for the keyboard; there can be a hundred of them.
+      for (const p of spots) if (p.at) pin(p.at, `#${idOf(p)}`, "spot", "", [p.name, say(PLACE_KINDS.find(([k]) => k === p.kind)[1])]);
+      towns.forEach((t, n) => {
+        const g = pin(t.at, `#town-${n}`, "town", String(n + 1), [t.name, plural(t.v.length, "stream"), hours(t.v), days(t.v)]);
+        const name = svgElem("text", { y: 4, x: 16, class: "name" });
+        name.textContent = t.name;
+        g.append(name);
+      });
+      const names = [...svg.querySelectorAll(".name")], marks = [...svg.querySelectorAll(".town circle")];
+      zoomable(svg, plot, () => sparse(names, marks));
+      plot.addEventListener("click", (e) => {
+        const a = e.target.closest("a[href^=\"#\"], a[*|href^=\"#\"]");
+        if (a && !e.defaultPrevented) reveal(a.getAttribute("href"));
+      });
+      box.append(plot);
+      return box;
+    }
+
+    // A name that would lie on another one or on another mark waits until somebody zooms in.
+    function sparse(names, marks) {
+      const taken = marks.map((m) => m.getBoundingClientRect()), hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const most = towns.map((t, n) => [t.v.length, n]).sort((a, b) => b[0] - a[0]);
+      for (const [, n] of most) {
+        const name = names[n], free = [16, -16].some((x) => {
+          name.setAttribute("x", x);
+          name.style.textAnchor = x < 0 ? "end" : "start";
+          const r = name.getBoundingClientRect(), good = !taken.some((other, m) => m !== n && hit(r, other));
+          if (good) taken.push(r);
+          return good;
+        });
+        name.style.visibility = free ? "" : "hidden";
+      }
+    }
+
+    function hours(of) {
+      return plural(Math.round(of.reduce((sum, id) => sum + (videos[id]?.dur || 0), 0) / 3600), "hour");
+    }
+
+    function days(of) {
+      const all = of.map((id) => videos[id]?.date).filter(Boolean).sort();
+      return !all.length ? "" : all[0] === all.at(-1) ? longDay(all[0]) : `${longDay(all[0])} \u2013 ${longDay(all.at(-1))}`;
+    }
+
+    // --- its moments and places --------------------------------------------------------------------
+
+    function bestBox(some) {
+      const box = elem("section"), tiles = elem("div", "best best-3");
+      tiles.append(...some.map((m) => momentTile(m, videos[m.v], "(max-width: 640px) 100vw, 33vw", videos[m.v].date ? longDay(videos[m.v].date) : "", Boolean(m.at))));
+      box.append(elem("h2", "", say("The best of it")), tiles);
+      return box;
+    }
+
+    function idOf(p) { return `place-${spots.indexOf(p)}`; }
+
+    // Its places under the town they are in; a kind can be chosen. Without a town they are one list.
+    function placesBox() {
+      const box = elem("section"), line = elem("div", "side-head"), pills = elem("div", "pills"), lists = elem("div", "town-by-town"), further = elem("div"), shown = new Map();
+      let most = TOWNS_HERE;
+      const count = (kind) => spots.filter((p) => !kind || p.kind === kind).length;
+      let kind = PLACE_KINDS.some(([k]) => k === asked.get("k")) && count(asked.get("k")) ? asked.get("k") : "";
+      const pill = (k, text) => {
+        const b = elem("button", "pill", `${text} ${fmtN(count(k))}`);
+        b.type = "button";
+        b.dataset.kind = k;
+        b.addEventListener("click", () => {
+          kind = kind === k ? "" : k;
+          if (kind) asked.set("k", kind); else asked.delete("k");
+          history.replaceState(null, "", `?${asked}`);
+          draw();
+        });
+        pills.append(b);
+      };
+      pill("", say("All"));
+      for (const [k, text] of PLACE_KINDS) if (count(k)) pill(k, say(text));
+      line.append(elem("h2", "", say(towns.length ? "Town by town" : "Places")), pills);
+      box.append(line, lists, further);
+      reveal = (hash) => {
+        const p = spots.find((s) => `#${idOf(s)}` === hash), n = p ? p.town ?? -1 : towns.findIndex((t, i) => `#town-${i}` === hash);
+        if (!p && n < 0) return;
+        if (kind && (!p || p.kind !== kind)) kind = "";
+        most = Math.max(most, n < 0 ? towns.length + 1 : n + 1);
+        if (p) shown.set(n, Math.max(shown.get(n) || 0, in_(n).indexOf(p) + 1));
+        draw();
+      };
+      draw();
+      return box;
+
+      function in_(n) { return spots.filter((p) => (p.town ?? -1) === n && (!kind || p.kind === kind)); }
+
+      function draw() {
+        for (const b of pills.children) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
+        const groups = [...towns.map((t, n) => [t, n]), [null, -1]].map(([t, n]) => [t, n, in_(n)]).filter(([t, , some]) => some.length || t && !kind);
+        lists.replaceChildren(...groups.slice(0, most).map(([t, n, some]) => group(t, n, some)));
+        showMore(further, groups.length - most, TOWNS_HERE, () => { most += TOWNS_HERE; draw(); }, say("Show more towns"));
+      }
+
+      function group(t, n, some) {
+        const part = elem("section", "town"), cards = elem("div", "place-cards"), more = elem("div");
+        if (t) {
+          const top = elem("div", "side-head"), first = t.t.find(([id]) => videos[id]);
+          part.id = `town-${n}`;
+          top.append(elem("span", "town-number", String(n + 1)), elem("h3", "", t.name), elem("span", "side-meta", days(t.v)));
+          if (first) top.append(playButton(videos[first[0]], first[1], t.name, true) || videoLink(videos[first[0]], first[1], "", say("Open at {time}", { time: fmtTs(first[1]) })));
+          part.append(top);
+        } else if (towns.length) part.append(elem("h3", "", say("Elsewhere in {name}", { name: me.name })));
+        const some_ = () => {
+          const here = shown.get(n) || (towns.length ? OF_A_TOWN : PLACES_HERE);
+          cards.replaceChildren(...some.slice(0, here).map(placeCard));
+          showMore(more, some.length - here, PLACES_HERE, () => { shown.set(n, here + PLACES_HERE); some_(); });
+        };
+        some_();
+        part.append(cards, more);
+        if (t) part.append(streamsOf(t));
+        return part;
+      }
+    }
+
+    function streamsOf(t) {
+      const box = elem("details", "town-streams"), all = elem("ul");
+      for (const [id, s] of t.v.map((v) => [v, (t.t.find(([x]) => x === v) || [v, 0])[1]])) {
+        if (!videos[id]) continue;
+        const li = elem("li");
+        li.append(videoLink(videos[id], s, "", streamName(videos[id]).name), elem("span", "side-meta", videos[id].date ? longDay(videos[id].date) : ""));
+        all.append(li);
+      }
+      box.append(elem("summary", "", plural(all.childElementCount, "stream")), all);
+      return box;
+    }
+
+    // One place: its picture, and its other visits below. A press plays the moment here.
+    function placeCard(p) {
+      const visits = p.v.filter(([id]) => videos[id]), [id, t, own] = visits.find((v) => v[2]) || visits[0], card = elem("div", "place-card");
+      card.id = idOf(p);
+      card.dataset.kind = p.kind;
+      const day = (v) => (videos[v].date ? longDay(videos[v].date) : streamName(videos[v]).name);
+      card.append(momentTile({ v: id, t, title: p.name }, videos[id], "(max-width: 640px) 50vw, 20vw", day(id), Boolean(own)));
+      const others = visits.filter((v) => v[0] !== id);
+      if (others.length) {
+        const fold_ = elem("details"), all = elem("ul");
+        for (const [v, s] of others) {
+          const li = elem("li");
+          li.append(...[videoLink(videos[v], s, "", day(v)), playButton(videos[v], s, p.name)].filter(Boolean));
+          all.append(li);
+        }
+        fold_.append(elem("summary", "", say(others.length === 1 ? "one more time" : "{n} more times", { n: fmtN(others.length) })), all);
+        card.append(fold_);
+      }
+      return card;
+    }
+
+    // --- its streams, trips and wishes ------------------------------------------------------------
+
+    function streamsBox() {
+      const box = elem("section"), line = elem("div", "side-head"), all = elem("ul", "country-streams");
+      line.append(elem("h2", "", say(me.is === "passed" ? "Streams on the way" : "Its streams")), pageLink(`index.html?p=${encodeURIComponent(me.code)}`, say("Show all {n}", { n: fmtN(ids.length) })));
+      for (const id of newest.slice(0, STREAMS_HERE)) {
+        const v = videos[id], li = elem("li"), text = elem("div");
+        text.append(videoLink(v, 0, "", streamName(v).name), elem("span", "side-meta", v.date ? longDay(v.date) : ""));
+        li.append(...[meta.pictures && streamPicture(id, v), text].filter(Boolean));
+        all.append(li);
+      }
+      box.append(line, all);
+      return box;
+    }
+
+    function wishesBox() {
+      const some = (data.wishes || []).filter((w) => videos[w.v]);
+      if (!some.length) return null;
+      const box = elem("section", "panel"), all = elem("ul", "wishes");
+      for (const w of some) {
+        const li = elem("li"), v = videos[w.v];
+        li.append(elem("q", "", w.what), elem("span", "side-meta", v.date ? say("said on {day}", { day: longDay(v.date) }) : ""),
+          ...[playButton(v, w.t, w.what, true) || videoLink(v, w.t, "", say("Open at {time}", { time: fmtTs(w.t) }))]);
+        all.append(li);
+      }
+      box.append(elem("h2", "", say(me.is === "visited" ? "Next time in {name}" : "One day in {name}", { name: me.name })), all);
+      return box;
+    }
+
+    // The country in its own language, from the browser. It has no Georgian, Khmer and 39 others and
+    // would answer in English, so it is asked which language it took.
+    function ownName() {
+      try {
+        const lang = new Intl.Locale(`und-${me.code}`).maximize().language, names = new Intl.DisplayNames([lang], { type: "region" }), name = names.of(me.code);
+        if (name === me.name || name === me.code || lang === "en" || new Intl.Locale(names.resolvedOptions().locale).language !== lang) return [];
+        const p = elem("p", "own-name", name);
+        p.lang = lang;
+        return [p];
+      } catch (_) { return []; }                          // an old browser
+    }
+
+    // What people propose: a name, a sentence, links. The team said yes to each (D-167).
+    function ideasBox() {
+      const box = elem("section", also ? "panel" : ""), line = elem("div", "side-head"), count = elem("span", "side-meta"), all = elem("ul", also ? "ideas" : "ideas idea-cards");
+      box.id = "ideas";
+      line.append(elem("h2", "", say(also ? "Ideas for the next time" : "What to do there")), count);
+      box.append(line, all);
+      const draw = (some, more = () => []) => {
+        const open_ = some.filter((i) => !i.done).length;
+        count.textContent = open_ ? plural(open_, "idea") : some.length ? say("all done") : "";
+        all.hidden = !some.length;
+        all.replaceChildren(...some.map((i) => ideaRow(i, more(i))));
+      };
+      draw(thought);
+      if (features.send === true) loadLater("send.js").then(() => mountSending(box, me.code, thought, draw));
+      return box;
+    }
+
+    function ideaRow(i, more) {
+      const li = elem("li", also ? "" : "panel"), top = elem("div", "idea-name"), foot = elem("div", "idea-foot"), v = i.done && videos[i.done[0]];
+      top.append(elem("h3", "", i.name));
+      if (i.local) {
+        const show = elem("button", "", i.local);
+        show.type = "button";
+        show.title = say("Show the name large");
+        show.setAttribute("aria-label", `${say("Show the name large")}: ${i.name}`);
+        show.addEventListener("click", () => showLarge(i));
+        top.append(show);
+      }
+      li.append(top);
+      if (i.what) li.append(elem("p", "", i.what));
+      if (i.links) {
+        const links = elem("p", "idea-links");
+        for (const href of i.links) {
+          const a = elem("a", "", siteOf(href));
+          Object.assign(a, { href, target: "_blank", rel: "noopener noreferrer nofollow", title: href });
+          links.append(a);
+        }
+        li.append(links);
+      }
+      if (v) {
+        const s = elem("span", "idea-done");
+        s.append(...[playButton(v, i.done[1], i.name, true)].filter(Boolean), videoLink(v, i.done[1], "", v.date ? say("Done: {day}", { day: longDay(v.date) }) : say("Done")));
+        foot.append(s);
+      }
+      if (i.by) foot.append(elem("span", "side-meta", say("an idea of {name}", { name: i.by })));
+      if (more.length) foot.append(...more);
+      else if (i.want) foot.append(elem("span", "side-meta", plural(i.want, "person wants to see this", "people want to see this")));
+      if (foot.childElementCount) li.append(foot);
+      return li;
+    }
+
+    // "Wikipedia", "YouTube" or the name of the host.
+    function siteOf(href) {
+      const host = new URL(href).hostname.replace(/^www\./, "");
+      return /(^|\.)wikipedia\.org$/.test(host) ? "Wikipedia" : /(^|\.)(youtube\.com|youtu\.be)$/.test(host) ? "YouTube" : /^(maps\.app\.goo\.gl|maps\.google\..*)$/.test(host) || href.startsWith("https://www.google.com/maps") ? "Google Maps" : host;
+    }
+
+    // For a driver: nothing on the screen but the name, black on white in every theme.
+    function showLarge(i) {
+      const box = elem("dialog", "name-large"), close = elem("button", "", say("Close")), name = elem("p", "", i.local), rest = elem("div");
+      close.type = "button";
+      close.addEventListener("click", () => box.close());
+      rest.append(elem("p", "", `${i.name}, ${me.name}`));
+      box.setAttribute("aria-label", i.name);
+      box.append(close, name, rest);
+      box.addEventListener("close", () => box.remove());
+      document.body.append(box);
+      box.showModal();
+    }
+
+    function tripsBox() {
+      const only = went.filter((t) => Object.keys(t.videos).every((id) => here.has(Number(id)))).map((t) => String(t.cid));
+      const found = Object.entries(recap).flatMap(([cid, r]) => (r.challenges || []).filter((c) => (c.v ? here.has(c.v) : only.includes(cid))));
+      if (!went.length && !found.length) return null;
+      const box = elem("section", "panel"), all = elem("ul", "country-trips");
+      for (const t of went) {
+        const li = elem("li");
+        li.append(pageLink(`trip.html?c=${encodeURIComponent(t.slug)}`, t.title), elem("span", "side-meta", t.facts.meta));
+        all.append(li);
+      }
+      box.append(elem("h2", "", say(went.length && found.length ? "Trips and challenges" : found.length ? "Challenges" : "Trips")), all);
+      if (!went.length) all.remove();
+      if (found.length) {
+        const list_ = elem("ol", "challenges");
+        list_.append(...found.map((c) => challengeRow(c, videos[c.v], "")));
+        box.append(list_);
+      }
+      return box;
+    }
+  }
+})();
+

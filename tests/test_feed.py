@@ -68,6 +68,9 @@ def test_who_is_not_in_it(arch):
     assert read(root)[1] == []
     cfg.site["place_delay_days"] = 0
     export.export(conn, cfg, root)
+    assert read(root)[1] == [], "a hotel waits for itself (D-162)"
+    cfg.site["hold_minutes"] = False
+    export.export(conn, cfg, root)
     assert [r["title"] for r in read(root)[1]] == ["Checking in at the hotel"]
 
 

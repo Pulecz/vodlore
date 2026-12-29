@@ -95,7 +95,7 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
       records: [o.runs[0] >= RUN ? say("{n} days in a row: {when}.", { n: o.runs[0], when: runDays(o) }) : "",
         o.longest.length && videos[o.longest[0][0]] ? say("The longest stream: {long}, on {day}.", { long: spanText(Math.floor(o.longest[0][1] / 60) * 60), day: longDay(videos[o.longest[0][0]].date) }) : ""].filter(Boolean).join(" "),
       nonstop: o.hours >= 48 ? say("{n} days without a pause", { n: Math.round(o.hours / 24) }) : "",
-      countries: list.map(([code, , number, first, , v]) => ({ code, name: names.get(code), fresh: number > 0, first, v })),
+      countries: list.map(([code, , number, first, , v, n, hours, last]) => ({ code, name: names.get(code), fresh: number > 0, open: number < 0, first, last, v, n, hours })),
       days: () => dayGrid(year, o), world: (of) => worldMap(of), videos, features,
       trips: trips.filter((t) => Object.keys(t.videos).some((id) => (videos[id]?.date || "").startsWith(year)))
         .sort((a, b) => a.facts.last.localeCompare(b.facts.last)),
@@ -190,7 +190,7 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
     play.disabled = true;
     told.setAttribute("role", "status");
     if (countries.some((c) => c.fresh)) key.append(part("key-new", say("for the first time")));
-    if (countries.some((c) => !c.fresh)) key.append(part("key-been", say("been there before")));
+    if (countries.some((c) => !c.fresh) && !countries.some((c) => c.open)) key.append(part("key-been", say("been there before")));
     key.append(told, play);
     plot.className = "world-box";
     const pills = elem("div", "pills");
@@ -210,6 +210,14 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
       seen.disconnect();
       map = await worldMap(countries);
       plot.replaceChildren(map.svg);
+      const tip = mapTip(plot), hours = (c) => (c.hours === undefined ? "" : plural(c.hours, "hour"));
+      for (const [path, code, name] of map.lands) {
+        const c = countries.find((x) => x.code === code);
+        tip.on(path, c ? [c.name, c.n ? plural(c.n, "stream") : "", hours(c), !c.last || c.last === c.first ? longDay(c.first) : `${longDay(c.first)} \u2013 ${longDay(c.last)}`,
+          c.fresh ? say("for the first time") : ""] : [countryName(code, name), say("not this year")],
+        `country.html?c=${encodeURIComponent(code)}`, say("All about {name}", { name: c ? c.name : countryName(code, name) }));
+      }
+      zoomable(map.svg, plot);
       play.disabled = false;
     }, { rootMargin: "200px" });
     seen.observe(plot);
@@ -236,8 +244,8 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
     return box;
   }
 
-  // The world cut to where `countries` lie: {svg, light(n)}, `n` of them lit in their order. A
-  // country too small to see gets a ring.
+  // The world cut to where `countries` lie: {svg, light(n), lands: [[shape, code, name]]}, `n` of them lit in
+  // their order. A country too small to see gets a ring.
   async function worldMap(countries) {
     const land = await outlines(), svg = svgElem("svg", { class: "world", role: "img",
       "aria-label": say("the countries on a map: {names}", { names: countries.map((c) => c.name).join(", ") }) });
@@ -248,17 +256,18 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
     [x0, y0] = [inside((x0 + x1 - width) / 2, width, WORLD.w), inside((y0 + y1 - height) / 2, height, WORLD.h)];
     svg.setAttribute("viewBox", [x0, y0, width, height].map((n) => n.toFixed(1)).join(" "));
     const order = new Map(countries.map((c, i) => [c.code, i])), drawn = countries.map(() => []);
-    const above = [];                                // rings lie over the neighbours
-    for (const [code, { d, box }] of land) {
+    const above = [], lands = [];                    // rings lie over the neighbours
+    for (const [code, { d, box, name }] of land) {
       const i = order.get(code), path = svgElem("path", { d });
       svg.append(path);
+      lands.push([path, code, name]);
       if (i === undefined) continue;
-      path.append(svgElem("title"));
-      path.lastChild.textContent = countries[i].name;
+      path.dataset.name = countries[i].name;
       drawn[i].push(path);
       if (Math.max(box[2] - box[0], box[3] - box[1]) < width / 110) {
         above.push(svgElem("circle", { cx: (box[0] + box[2]) / 2, cy: (box[1] + box[3]) / 2, r: width / 170 }));
         drawn[i].push(above[above.length - 1]);
+        lands.push([above[above.length - 1], code, name]);
       }
     }
     svg.append(...above);
@@ -266,7 +275,7 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
       for (const p of parts) p.setAttribute("class", i >= n ? "dim" : countries[i].fresh ? "new" : "been");
     });
     light(countries.length);
-    return { svg, light };
+    return { svg, light, lands };
   }
 
   // {code: {d, box of its largest part}}, drawn once. Points closer than a pixel are left out.
@@ -290,7 +299,7 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
           const area = (own[2] - own[0]) * (own[3] - own[1]);
           if (area > size) [box, size] = [own, area];
         }
-        out.set(f.properties.c, { d, box, size });
+        out.set(f.properties.c, { d, box, size, name: f.properties.n });
       }
       return out;
     }).catch((e) => {

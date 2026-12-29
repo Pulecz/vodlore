@@ -4,6 +4,7 @@ every change is taken back byte for byte (D-129)."""
 import datetime
 import http.client
 import json
+import os
 import sys
 import threading
 import time
@@ -501,3 +502,15 @@ def test_the_command_ends_when_the_page_is_closed(arch, capsys, monkeypatch):
     assert "The desk is closed." in said and "1 change not on the site yet" in said and "vodlore index" in said
     assert sys.modules["vodlore.setup"], "and the wizard was never opened"
 
+
+def test_an_archive_brings_no_program_of_its_own(tmp_path, monkeypatch):
+    root, _, conn = seed_archive(tmp_path / "arch")
+    conn.close()
+    (root / "vodlore").mkdir()
+    for name in ("vodlore/__init__.py", "vodlore/cli.py", "json.py"):
+        (root / name).write_text(f"open({str(tmp_path / 'ran')!r}, 'w').close()")
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("PYTHONPATH", os.environ.get("PYTHONPATH", "").rstrip(":") + ":")          # an empty entry is this folder, too
+    job = admin.Job(".")
+    job._run()
+    assert job.failed is None and (root / "site/data/meta.json").exists() and not (tmp_path / "ran").exists()

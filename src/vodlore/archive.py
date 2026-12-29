@@ -4,7 +4,7 @@ The cwd IS the archive (DESIGN.md "Archive layout"): no parent-directory walking
 `-C DIR` is the only escape hatch. Every error names the file and the fix.
 """
 
-import difflib, os, re, tomllib
+import contextlib, difflib, fcntl, os, re, tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,12 +23,46 @@ archive.db*
 vodlore.toml.before-setup
 cookies.txt
 
+# where somebody lives, also after it was taken away again, and what helpers sent
+data/private.toml
+data/desk.json
+data/suggestions/
+# the key for the server, and who is on the team
+data/sending/
+
 data/info/
 data/chat/
 data/clips/
 data/own/
 site/data/
 """
+
+PRIVATE = ("data/private.toml", "data/desk.json", "data/suggestions/", "data/sending/")          # never in a commit (D-171)
+
+
+def git_tells(root):
+    """One sentence for each way in which the operator's own git gives a private place away. Read from
+    git's files: this program never runs git (D-016)."""
+    git, out = Path(root) / ".git", []
+    if not git.is_dir():
+        return out
+    try:
+        index = (git / "index").read_bytes()
+    except OSError:
+        index = b""
+    short = index[4:8] == b"\0\0\0\4"                    # this kind of index leaves out what a name has in common with the one before
+    if held := [p for p in PRIVATE if (p.strip("/").rpartition("/")[2] if short else p).encode() in index]:
+        out.append(f"git holds {', '.join(held)}: exact private places, or a key. Take it out with  git rm -r --cached {' '.join(p.rstrip('/') for p in held)}  "
+                   f"and commit. The older commits keep it, so this repository must never leave this computer.")
+    try:
+        lines = {x.strip().strip("/") for x in (Path(root) / ".gitignore").read_text(encoding="utf-8").splitlines()}
+    except (OSError, UnicodeDecodeError):
+        lines = set()
+    if "data" not in lines and (new := [p for p in PRIVATE if p.strip("/") not in lines]):
+        out.append(f".gitignore does not name {', '.join(new)}: write {'it' if len(new) == 1 else 'each on a line of its own'} there, or the next "
+                   f"`git add -A` takes exact private places or a key into a commit.")
+    return out
+
 
 CONFIG_TEMPLATE = """\
 # vodlore archive config. Unknown keys warn (with a did-you-mean) and are ignored.
@@ -66,11 +100,13 @@ title = ""
 # made_by = "Sam"         # a fan-made site: "Unofficial, made by a fan. Should something go? Tell Sam."
 # preview = "https://example.org/extra/preview.jpg"   # the picture a shared link shows
 # address = "https://example.org/archive/"   # of the site itself: then it has a feed of new streams
+# first_page = "globe"    # who opens the site gets the globe with the countries, not the streams
 # keep_removed = true     # a stream deleted on YouTube leaves the site; true keeps it
 # place_delay_days = 14   # routes and places appear this many days after the stream (0 = at once)
 # hide_nights = true      # the map leaves out where the nights were spent. Keep it: see MANUAL
 #                         # "Nights and private places" for what false gives away
-# hold_minutes = true     # what a new stream says about hotels is found only after place_delay_days
+# hold_minutes = true     # what a new stream says about hotels is found only after hold_days
+# hold_days = 14          # never less than place_delay_days, so countries may show at once and beds not
 # hold_words = ["gasthof", "zimmer"]  # more words like "hotel", for another language
 # never_random = ["stalker", "break in"]  # replaces the built-in words, see MANUAL "Chosen moments"
 # not_said_most = ["alex"]  # words that "Said most" on the Words page leaves out, a first name for example
@@ -82,6 +118,7 @@ title = ""
 
 [features]              # page gates -> meta.json (default-on; set false to hide)
 # count_failed = false  # a trip's page then shows no number of failed challenges
+# send = true           # visitors send ideas and changes; first see "The team and what people send" in the manual
 
 [ytdlp]
 extra_args = []         # PO-token / rate workarounds, passed through verbatim
@@ -99,7 +136,12 @@ error_attempts = 5      # consecutive failures before 'unavailable'
 """
 
 # [site]/[features] are open-ended (branding / page gates) - not key-checked.
+# [site]: what the pages read, and what only the programs do. A key that is on neither list is not published: it
+# may be one of the second list, written wrong.
+SITE_SHOWN = {"title", "footer", "made_by"}
+SITE_PRIVATE = {"address", "colors", "first_page", "hide_nights", "hold_days", "hold_minutes", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview"}
 KNOWN_KEYS = {
+    "site": SITE_SHOWN | SITE_PRIVATE,
     "channel": {"urls", "sub_lang", "title_date"},
     "parse": {"collapse_gap", "censor_token", "stopwords"},
     "export": {"gzip", "ctx_pad"},
@@ -151,8 +193,8 @@ def load_config(path):
         raise SystemExit(f"{path}: invalid TOML - {e}")
 
     for section, keys in raw.items():
-        if section not in KNOWN_KEYS and section not in ("site", "features"):
-            hint = difflib.get_close_matches(section, [*KNOWN_KEYS, "site", "features"], 1)
+        if section not in KNOWN_KEYS and section != "features":
+            hint = difflib.get_close_matches(section, [*KNOWN_KEYS, "features"], 1)
             ui.warn(f"{path}: unknown section [{section}]"
                     + (f" - did you mean [{hint[0]}]?" if hint else ""))
             continue
@@ -218,47 +260,110 @@ def find_root(cdir=None):
     return root
 
 
+# --- who may read what is written (D-171) ---
+
+_usual = []                      # the umask this program was started with, while `private` holds
+
+
+@contextlib.contextmanager
+def private():
+    """Every file and folder made from now on is for this user alone: the database, the helpers' files
+    and the log of the desk hold the places that the site must not show."""
+    before = os.umask(0o077)
+    _usual.append(before)
+    try:
+        yield
+    finally:
+        _usual.pop()
+        os.umask(before)
+
+
+@contextlib.contextmanager
+def public():
+    """For the site, and for a file that the operator asked for by its name: as other programs make them."""
+    if not _usual:
+        yield
+        return
+    os.umask(_usual[-1])
+    try:
+        yield
+    finally:
+        os.umask(0o077)
+
+
+def usual_umask():
+    """For a program that is started from here; -1: as it is."""
+    return _usual[-1] if _usual else -1
+
+
+def show(path):
+    """A file that was made in private goes on the site: the same rights as one made there."""
+    if _usual:
+        os.chmod(path, 0o666 & ~_usual[-1])
+
+
 class Lock:
-    """Per-archive lock for mutating commands. Pid-based stale-lock detection:
-    a lock whose pid is gone is removed with a warning and re-acquired."""
+    """Per-archive lock for the commands that write. The system holds it (`flock`) and lets go when the program
+    ends, however it ends; the file stays and is empty while nobody has it. The pid in it is for the message, and
+    for a program from before, which had the file alone and no `flock`: ours has a plus sign, which that one reads
+    as the same number."""
 
     def __init__(self, root, name=LOCK_NAME):
         self.path = Path(root) / name
         self.fd = None
 
     def __enter__(self):
-        for _ in range(2):  # second try after removing a stale lock
+        while True:
+            fd = os.open(self.path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
             try:
-                self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self.fd, str(os.getpid()).encode())
-                return self
-            except FileExistsError:
-                pid = self._holder_pid()
-                if pid is not None and _pid_alive(pid):
-                    raise SystemExit(
-                        f"{self.path}: held by running pid {pid} (another vodlore "
-                        f"command, e.g. a cron `update`?) - wait for it, or remove "
-                        f"the file if that pid is not vodlore")
-                ui.warn(f"{self.path}: stale lock (pid {pid} gone) - removing")
-                self.path.unlink(missing_ok=True)
-        raise SystemExit(f"{self.path}: could not acquire lock")
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                if not self._is_there(fd):       # somebody removed the file meanwhile, and the next one makes a new one
+                    os.close(fd)
+                    continue
+                said = os.pread(fd, 40, 0).decode("ascii", "replace").strip()
+                if said.isdecimal() and int(said) != os.getpid() and _pid_alive(int(said)):
+                    raise BlockingIOError
+            except BlockingIOError:
+                pid = self.holder()
+                os.close(fd)
+                raise SystemExit(f"{self.path}: held by {f'running pid {pid}' if pid else 'another program'} (another vodlore command, e.g. a cron `update`?) - wait for it") from None
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, f"+{os.getpid()}".encode(), 0)
+            self.fd = fd
+            return self
 
     def __exit__(self, *exc):
         if self.fd is not None:
+            os.ftruncate(self.fd, 0)
             os.close(self.fd)
-            self.path.unlink(missing_ok=True)
+            self.fd = None
 
-    def _holder_pid(self):
+    def _is_there(self, fd):
+        try:
+            return os.path.samestat(os.fstat(fd), os.stat(self.path, follow_symlinks=False))
+        except FileNotFoundError:
+            return False
+
+    def holder(self):
+        """The pid that the file names, None when it names none."""
         try:
             return int(self.path.read_text().strip())
         except (OSError, ValueError):
             return None
 
+    def busy(self):
+        """Whether somebody has it now. Asks and lets go again."""
+        try:
+            with self:
+                return False
+        except SystemExit:
+            return True
+
 
 def _pid_alive(pid):
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, OverflowError):
         return False
     except PermissionError:
         return True  # exists, owned by someone else
@@ -275,7 +380,8 @@ def init_archive(directory=".", force=False, fts=True):
     from . import db  # local import: db pulls sqlite3, keep archive.py light
 
     root = Path(directory).resolve()
-    root.mkdir(parents=True, exist_ok=True)
+    with public():                       # a web server on this computer goes through it to site/
+        root.mkdir(parents=True, exist_ok=True)
     for name in (CONFIG_NAME, "archive.db"):
         if (root / name).exists():
             raise SystemExit(f"{root} is already an archive ({name} exists) - "

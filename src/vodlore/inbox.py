@@ -10,7 +10,7 @@ place inside a hidden zone.
 import difflib, hashlib, json
 from pathlib import Path
 
-from . import counters, edits, fixes, geo, moments, nights, recap, suggestions
+from . import counters, edits, fixes, geo, moments, nights, recap, suggestions, takeout
 from .door import Refused
 from .report import EFF_DATE, EFF_TITLE
 
@@ -86,7 +86,7 @@ class Inbox:
         taken = [c for k, c in keys.items() if log[k]["files"]]
         lines = [f"Hello{' ' * bool(who)}{who}, thank you for your {'suggestion' if len(keys) == 1 else f'{len(keys)} suggestions'}."]
         if taken:
-            lines += ["Taken, and on the site with the next update:", *(f"- {_told(c)}" for c in taken)]
+            lines += ["Taken, and on the site with the next update:", *(f"- {self._told(c)}" for c in taken)]
         if left := len(keys) - len(taken):
             lines.append(f"Not taken: {left}. That is no judgement of your work, and there is not always a reason we can give.")
         return "\n".join(lines)
@@ -124,7 +124,7 @@ class Inbox:
 
     def refuse(self, asked):
         c, who = self._change(asked)
-        what = c.get("now") or c.get("title") or c.get("name") or c.get("counter") or f"nobody said \"{c['was']}\""
+        what = c.get("now") or c.get("title") or c.get("name") or (self._name_of(c) if "counter" in c else f"nobody said \"{c['was']}\"")
         self.desk.edits.make(f"Refused: {TAGS[c['kind']].lower()} \"{_short(what)}\", from {who}", [], answer=suggestions.key(c))
         return self.list()
 
@@ -203,6 +203,27 @@ class Inbox:
             self.desk.place({"trip": c["trip"], "ref": ref, "do": "save", "name": c["name"], "lat": c["lat"], "lng": c["lng"]}, **how)
         return {"before": before, "after": after, "where": title, "write": write}
 
+    def _counter(self, c, found):
+        """The counter that a helper's file means: by its id on the site, or as files from before D-170 say it."""
+        with self.desk.db() as conn:
+            return next((x for x in found if c["counter"] in (counters.site_id(conn, x["id"]), x["id"])), None)
+
+    def _name_of(self, c):
+        """The name of that counter as the site shows it: this goes into the answer to the helper."""
+        try:
+            one = self._counter(c, counters.parse(edits._text(self.desk.root / counters.FILE) or "")[0])
+        except counters.Broken:
+            one = None
+        with self.desk.db() as conn:
+            return one and takeout.clean(one["name"], takeout.blocked_of(conn)) or "a counter"
+
+    def _told(self, c):
+        if c["kind"] == "subtitle":
+            return f"\"{c['was']}\" is now \"{c['now']}\"" if c["now"] else f"\"{c['was']}\" is gone, nobody said it"
+        if c["kind"] == "count":
+            return f"one more for \"{self._name_of(c)}\""
+        return f"the {c['kind']} \"{c['name' if c['kind'] == 'place' else 'title']}\""
+
     def _count(self, c):
         plain = [["", False]], [["counts once more", True]]
         where = self._stream(c, *plain)
@@ -210,8 +231,8 @@ class Inbox:
             found, counts = counters.parse(edits._text(self.desk.root / counters.FILE) or "")
         except counters.Broken as e:
             raise No(f"{counters.FILE} can not be read: {e}. Correct it by hand first.", *plain, where)
-        one = next((x for x in found if x["id"] == c["counter"] and not x["every"]), None)
-        if one is None:
+        one = self._counter(c, found)
+        if one is None or one["every"]:
             raise No("There is no such counter any more.", *plain, where)
         n = sum(yes for (cid, *_), yes in counts.items() if cid == one["id"])
         sides = [[f"{one['name']}: {n:,}", False]], [[f"{one['name']}: {n + 1:,}", True]]
@@ -299,14 +320,6 @@ def _marked(text, other):
         if i < i2:
             out.append([" ".join(a[i:i2]), op != "equal"])
     return out
-
-
-def _told(c):
-    if c["kind"] == "subtitle":
-        return f"\"{c['was']}\" is now \"{c['now']}\"" if c["now"] else f"\"{c['was']}\" is gone, nobody said it"
-    if c["kind"] == "count":
-        return f"one more for \"{c['counter'].replace('-', ' ')}\""
-    return f"the {c['kind']} \"{c['name' if c['kind'] == 'place' else 'title']}\""
 
 
 def _far(km):

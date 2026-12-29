@@ -118,7 +118,7 @@ def test_no_file_has_a_line_near_a_bed_and_two_exports_say_the_same(stay):
     for x, y, km, sx, sy in zones:
         assert nights.gap_km((x, y), (sx, sy)) <= km - nights.SAME_KM + 1e-9
         for name, points in drawn(stay).items():
-            assert len(points) > 20, name
+            assert len(points) > 10, name                           # the zones are drawn by lot: 33 to 73 on a trip, once 20
             assert min(nights.gap_km(p, (x, y)) for p in points) > km - 0.01, name
     first = site(stay)
     assert run(stay) == 0 and site(stay) == first
@@ -310,3 +310,19 @@ def test_an_export_right_after_an_upgrade_hides_the_nights_too(stay):
     for x, y, km in conn.execute("SELECT spot_lng, spot_lat, km FROM hidden_zones"):
         assert min(nights.gap_km(p, (x, y)) for p in after["routes"]) > nights.SAME_KM
     assert before != after
+
+
+def test_a_zone_at_the_date_line_hides_both_sides(tmp_path):
+    conn = db.connect(tmp_path / "x.db")
+    home = (179.98, 10.0)
+    conn.execute("INSERT INTO hidden_zones (kind, spot_lng, spot_lat, reach, lng, lat, km, used) VALUES ('private', ?, ?, 3, ?, ?, 5, 1)", home * 2)
+    zones = nights.Zones(conn)
+    assert zones.holds((179.99, 10.0)) and zones.holds((-179.99, 10.0)) and not zones.holds((-179.9, 10.0))
+    assert nights.same((180.0, 10.0), (-180.0, 10.0)) and nights.gap_km((179.99, 0), (-179.99, 0)) == pytest.approx(0.02 * nights.KM_PER_DEGREE)
+    over = zones.cut([[179.5, 10.0], [-179.5, 10.0]], "way")                 # one step across the line
+    assert len(over) == 2 and all(nights.gap_km(p, home) >= 5 for part in over for p in part)
+    assert over[0][0] == [179.5, 10.0] and over[1][-1] == [-179.5, 10.0] and all(179.5 <= abs(p[0]) <= 180 for part in over for p in part)
+    east = zones.cut([[-179.999, 10.0], [-179.5, 10.0]], "east")             # a line that lies on the other side alone
+    assert len(east) == 1 and nights.gap_km(east[0][0], home) >= 5
+    centres = [nights._draw(home, 5, 4, random.Random(n)) for n in range(40)]
+    assert all(-180 <= lon <= 180 and nights.gap_km((lon, lat), home) <= 4.001 for lon, lat in centres) and {lon > 0 for lon, _ in centres} == {True, False}

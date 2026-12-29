@@ -1,0 +1,60 @@
+"""The part of the desk's page "Ideas" that knows the server (T-118): who is on the team, how much waits for them, and
+"Ask the server", which is what `vodlore receive sync` does. Without `vodlore receive setup` it is not there."""
+
+import sqlite3
+
+from . import archive, edits, sending, team
+from .door import Refused
+
+
+class TeamList:
+    def __init__(self, desk):
+        self.desk = desk
+
+    def _file(self):
+        try:
+            return edits._text(self.desk.root / team.TEAM) or "", team.team(self.desk.root)
+        except team.Broken as e:
+            raise Refused(409, f"{team.TEAM} can not be read: {e}. Correct it by hand first.")
+
+    def list(self, query=None):
+        if not sending.ready(self.desk.root):
+            return {"ready": False}
+        said = team.state(self.desk.root)
+        return {"ready": True, "team": self._file()[1], "waiting": said["waiting"], "at": said["at"], "site": sending.site(self.desk.root)}
+
+    def person(self, asked):
+        """Put somebody on the list, or take them off it (`away`: their number). It counts with the next sync."""
+        text, people = self._file()
+        if (away := asked.get("away")) is not None:
+            old = [p for p in edits.KINDS["person"].entries(text) if p.get("number") == away]
+            if not old:
+                raise Refused(409, "The file changed meanwhile.", ask="reload")
+            return self._wrote(f"Off the team: {old[0]['name']}", old, [])
+        name, number = (asked.get(k).strip() if isinstance(asked.get(k), str) else "" for k in ("name", "number"))
+        if not 0 < len(name) <= 60 or not name.isprintable():
+            raise Refused(422, "Write a name.", "team-name")
+        if not team.NUMBER.fullmatch(number):
+            raise Refused(422, "That is the number of a Discord account: 15 to 20 digits. The person reads it on the page team.html of the site after they logged in.", "team-number")
+        if any(p["number"] == number for p in people):
+            raise Refused(409, "This number is on the list already.")
+        return self._wrote(f"On the team: {name}", [], [{"name": name, "number": number}])
+
+    def _wrote(self, what, old, new):
+        saved = self.desk.edits.make(what, [("person", str(team.TEAM), old, new)])["id"]
+        return self.list() | {"saved": saved}
+
+    def ask(self, asked):
+        """What the server has, now; and the team as it stands here goes there."""
+        self._file()
+        try:
+            with archive.Lock(self.desk.root), self.desk.db() as conn:
+                done = sending.sync(conn, self.desk.root, self.desk.edits)
+        except SystemExit as e:                       # another command works on the archive
+            raise Refused(409, str(e))
+        except (sending.Silent, team.Broken) as e:
+            raise Refused(409, f"The server: {e}." if isinstance(e, sending.Silent) else f"{e}.")
+        except sqlite3.Error as e:
+            raise Refused(409, f"The archive's database can not be used now: {e}")
+        return self.list() | {"done": done}
+

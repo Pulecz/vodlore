@@ -11,8 +11,10 @@ burns quota); everything else parks the single row and the batch moves on.
 import json, hashlib, math, random, re, subprocess, sys, threading, time
 from pathlib import Path
 
+from . import db
+from .diary import YID_RE
 from .subs import pick_sub
-from .ui import console, escape, human_size, progress, trunc
+from .ui import console, escape, human_size, progress, trunc, warn
 
 # --- classification (copied from yt_triage.retrying, trimmed to vodlore's needs) ---
 
@@ -118,10 +120,12 @@ class RateLimitHalt(SystemExit):
 
 # --- subprocess boundary (injectable for tests) -----------------------------------
 
-def run_ytdlp(argv, ytdlp="yt-dlp"):
-    """Run yt-dlp, capture output. Returns (returncode, stdout, stderr)."""
+def run_ytdlp(argv, ytdlp="yt-dlp", timeout=None):
+    """Run yt-dlp, capture output. Returns (returncode, stdout, stderr); with `timeout` (seconds) it is ended then, as a failure."""
     try:
-        p = subprocess.run([ytdlp, *argv], capture_output=True, text=True)
+        p = subprocess.run([ytdlp, *argv], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 1, "", f"no end after {timeout} s"
     except FileNotFoundError:
         raise SystemExit(f"{ytdlp}: not found - install yt-dlp (see docs/MANUAL.md "
                          f"prerequisites) or put it on PATH")
@@ -192,22 +196,27 @@ def _cookie_args(cfg):
     return ["--cookies", str(p)]
 
 
+FEW_GONE = 5          # so many can go at once without a question, in an archive of any size
+
+
 # --- discover ----------------------------------------------------------------------
 
-def discover(conn, cfg, ytdlp="yt-dlp", now=None):
+def discover(conn, cfg, ytdlp="yt-dlp", now=None, many=False):
     """Flat-scan every [channel] url, upsert rows, stamp/clear yt_removed_at.
 
     Discover owns metadata columns and never touches ingest-owned local_path/
     subs_path. Stamping runs only after EVERY scan succeeded (a failed scan must
     not mass-tombstone the archive) and only over discovered_at rows (ingest-only
-    videos need not be on the channel).
+    videos need not be on the channel). A scan that comes back empty, or without more than a tenth of what was
+    there, is more likely wrong than true, and the next export would take all of it off the site: nothing is
+    stamped then, unless `many` says that it is so.
     """
     if not cfg.urls:
         raise SystemExit("vodlore.toml [channel] urls is empty - add the channel, e.g.\n"
                          '  urls = ["https://www.youtube.com/@streamer/streams"]')
     now = int(now if now is not None else time.time())
     cookie_args = _cookie_args(cfg)
-    seen, n_new = [], 0
+    seen, n_new, empty = [], 0, False
     for url in cfg.urls:
         before = len(seen)
         with console.status(f"discover: scanning {escape(url)} ..."):
@@ -224,8 +233,13 @@ def discover(conn, cfg, ytdlp="yt-dlp", now=None):
             if not line.strip():
                 continue
             e = json.loads(line)
-            yid, title = e.get("id"), e.get("title")
-            if not yid or title in ("[Private video]", "[Deleted video]"):
+            yid = e.get("id") if isinstance(e, dict) else None
+            if not isinstance(yid, str) or not YID_RE.fullmatch(yid):          # it becomes the name of files
+                if yid:
+                    warn(f"discover: {str(yid)[:40]!r} is no id of a video, left out")
+                continue
+            title, channel, name, duration = db.of_info(e)
+            if title in ("[Private video]", "[Deleted video]"):
                 continue
             known = conn.execute("SELECT 1 FROM videos WHERE youtube_id=?",
                                  (yid,)).fetchone() is not None
@@ -240,15 +254,23 @@ def discover(conn, cfg, ytdlp="yt-dlp", now=None):
                      duration      = COALESCE(excluded.duration, duration),
                      discovered_at = COALESCE(discovered_at, excluded.discovered_at),
                      yt_removed_at = NULL""",
-                (yid, title, e.get("channel_id"),
-                 e.get("channel") or e.get("uploader"), e.get("duration"), now, now))
+                (yid, title, channel, name, duration, now, now))
             n_new += not known
             seen.append(yid)
         console.print(f"  {escape(url)}: {len(seen) - before} videos", soft_wrap=True)
+        empty = empty or len(seen) == before
 
     conn.execute("CREATE TEMP TABLE IF NOT EXISTS seen_ids (id TEXT PRIMARY KEY)")
     conn.execute("DELETE FROM seen_ids")
     conn.executemany("INSERT OR IGNORE INTO seen_ids VALUES (?)", ((i,) for i in seen))
+    there, gone = conn.execute("SELECT COUNT(*), COALESCE(SUM(youtube_id NOT IN (SELECT id FROM seen_ids)), 0) FROM videos "
+                               "WHERE discovered_at IS NOT NULL AND yt_removed_at IS NULL").fetchone()
+    if gone and not many and (empty or gone > max(FEW_GONE, there // 10)):
+        conn.commit()
+        warn(f"discover: {gone} of {there} videos are not in this scan. That is more likely a scan that went wrong than the truth, so NONE is noted as "
+             "removed. Did they really go? `vodlore discover --many-removed` notes them, and the next export takes them off the site")
+        print(f"discover: {len(seen)} on channel, {n_new} new, none noted as removed")
+        return len(seen), n_new, 0
     removed = conn.execute(
         """UPDATE videos SET yt_removed_at=? WHERE discovered_at IS NOT NULL
            AND yt_removed_at IS NULL AND youtube_id NOT IN (SELECT id FROM seen_ids)
@@ -434,8 +456,7 @@ def _apply_info(conn, cfg, root, vid, info_path, now):
            channel_name=COALESCE(?, channel_name), duration=COALESCE(?, duration),
            stream_ts=?, stream_date=?, date_source=?,
            info_path=?, meta_fetched_at=?, export_dirty=1 WHERE id=?""",
-        (info.get("title"), info.get("channel_id"),
-         info.get("channel") or info.get("uploader"), info.get("duration"),
+        (*db.of_info(info),
          ts, date, src, str(info_path.relative_to(root)), now, vid))
     db.apply_title_dates(conn, cfg, root, only_id=vid)  # title date outranks upload time
     if conn.execute("SELECT chapters_sha1 FROM videos WHERE id=?", (vid,)).fetchone()[0] is None:

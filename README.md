@@ -26,6 +26,9 @@ condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Sou
 - **Trips.** A route file and a date make a day on a globe, with what was said and done
   there. A Google map on which a fan pinned streams and times makes a trip too, with the
   hotels left out.
+- **Countries.** A page for each country: its towns, the parks, sights and markets that
+  a stream named, each with a picture of that second, and what to do there the next
+  time. A person says where each stay was, a whole year on one sheet.
 - **Moments.** Visitors keep moments in a list and send it as a link; `vodlore super` cuts
   the same list, or every time a word was said, into one video.
 - **A year on one page.** Its days, countries, months and chosen moments, and a show of it
@@ -37,6 +40,9 @@ condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Sou
   happened, each with its second in the video.
 - **A site of files.** No server program, no account, no cookies, no request to anybody else
   before a visitor presses "Play here". English and Korean.
+- **Ideas from the audience**, if you want them: a small program on your server takes an
+  idea or a correction after a login with Discord. It is off from the start, and nobody
+  sees what was sent before your team says yes.
 - **Work for the person behind it** is on a page of their own computer (`vodlore admin`):
   sort streams, correct what captions misheard, draw a route, choose the moments of a year,
   take something out.
@@ -85,7 +91,7 @@ Archivist.
 
 ## What stayed private
 The program was written on the real archive of one streamer. That archive, the journal of
-the work (more than 90 entries) and the old history are not here, because all of them talk
+the work (more than 130 entries) and the old history are not here, because all of them talk
 about a real person. This repository begins with one commit; `DESIGN.md` carries the
 decisions and the numbers.
 

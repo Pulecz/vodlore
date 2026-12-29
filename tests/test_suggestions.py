@@ -252,3 +252,17 @@ def test_shown_finds_the_words_near_their_second():
     gone = fixes.Fix(1, "ride", "")
     assert fixes.shown(pieces, [gone], 1, "we we") == (0, 3, [], [])
 
+
+def test_two_changes_that_look_alike_are_no_file(desk, monkeypatch):  # noqa: F811
+    assert len(suggestions.key(MOMENT)) == 64
+    assert len(suggestions.parse(text(MOMENT, MOMENT | {"note": "again"}))["changes"]) == 2, "the same one twice is the same question"
+    monkeypatch.setattr(suggestions, "key", lambda c: "x")
+    suggestions.parse(text(MOMENT))
+    with pytest.raises(suggestions.Broken, match="change 2 can not be told from another"):
+        suggestions.parse(text(MOMENT, MOMENT | {"title": "Something else"}))
+
+
+@pytest.mark.parametrize("n", ["1" + "0" * 400, "-1" + "0" * 400, "NaN", "Infinity", "1e999"])
+def test_a_number_of_400_digits_is_refused(desk, n):  # noqa: F811
+    with pytest.raises(suggestions.Broken, match="a number that can not be"):
+        suggestions.parse(text(MOMENT | {"t": 123454321}).replace("123454321", n))

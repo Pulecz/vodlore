@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.helpers import A, seed_archive
+from tests.helpers import A, seed_archive, tick_all
 from tests.test_geo import write
 from vodlore import export, recap, year
 
@@ -66,10 +66,13 @@ def test_countries_stand_in_the_order_of_this_year(arch):
     add(conn, 4, "2024-01-02")
     conn.executemany("INSERT INTO visits VALUES (?,?,?)", [(3, "KR", "stream"), (1, "JP", "stream"), (1, "KR", "stream"), (2, "JP", "stream"),
                                                           (4, "TW", "stream"), (2, "DE", "transit")])
+    tick_all(conn, arch[0])
+    conn.executemany("UPDATE videos SET duration=? WHERE id=?", [(3600, 1), (9000, 2), (7200, 3), (None, 4)])
+    HOURS = {1: 1, 3: 2, 4: 0, (1, 2): 4}
     out = year.build(conn)
-    assert out["2023"]["countries"] == [["KR", "South Korea", 1, "2023-06-01", [6], 3]]
-    assert out["2024"]["countries"] == [["TW", "Taiwan", 2, "2024-01-02", [1], 4], ["JP", "Japan", 3, "2024-03-01", [3], 2],
-                                        ["KR", "South Korea", 0, "2024-03-01", [3], 1]], "0: an earlier year had been there; the picture is of a stream in one country"
+    assert out["2023"]["countries"] == [["KR", "South Korea", 1, "2023-06-01", [6], 3, 1, HOURS[3], "2023-06-01"]]
+    assert out["2024"]["countries"] == [["TW", "Taiwan", 2, "2024-01-02", [1], 4, 1, HOURS[4], "2024-01-02"], ["JP", "Japan", 3, "2024-03-01", [3], 2, 2, HOURS[1, 2], "2024-03-05"],
+                                        ["KR", "South Korea", 0, "2024-03-01", [3], 1, 1, HOURS[1], "2024-03-01"]], "0: an earlier year had been there; the picture is of a stream in one country"
     wait = year.build(conn, waiting={1, 2})["2024"]
     assert [c[0] for c in wait["countries"]] == ["TW"] and len(wait["later"]) == 2
     assert wait["hours"] == out["2024"]["hours"], "hours tell no place"
@@ -87,6 +90,8 @@ def test_what_a_year_shows_large(arch):
     conn.execute("INSERT INTO moments (video_id, t, title, tags, start) VALUES (14, 60, 'Frogs', '[]', 0)")
     conn.execute("INSERT INTO video_collections (video_id, collection_id) VALUES (17, 1)")
     every = set(range(1, 19))
+    assert 13 not in year.pictured(conn, every), "nobody checked whether the country is new"
+    tick_all(conn, root)
     assert year.pictured(conn, every) == [1, 3, 18, 17, 14, 13, 12, 10], "the newest first; none without a date"
     assert 14 not in year.pictured(conn, every, waiting={14}) and 13 not in year.pictured(conn, every, waiting={13})
     assert 15 in year.pictured(conn, every, waiting={13}), "the country is new with its next stream"

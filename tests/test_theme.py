@@ -107,3 +107,14 @@ def test_check_site_fails_on_any_other_tidy_warning(tmp_path, capsys):
         '<div class="page"', '<div class="page" sideways="1"'), encoding="utf-8")
     assert checksite.check_site(site) == 1
     assert "sideways" in capsys.readouterr().out
+
+
+def test_a_page_whose_name_begins_with_a_dash_is_a_page(tmp_path, monkeypatch):
+    from vodlore import checksite
+    (tmp_path / "-x.html").write_text("<p>")
+    ran = []
+    monkeypatch.setattr(checksite.subprocess, "run", lambda argv, **k: ran.append(argv) or type("R", (), {"stderr": "", "stdout": "", "returncode": 0}))
+    monkeypatch.setattr(checksite.shutil, "which", lambda t: t)
+    monkeypatch.chdir(tmp_path)
+    checksite.check_site(".")
+    assert [a[-1] for a in ran if a[0] == "tidy"] == [str(tmp_path / "-x.html")]

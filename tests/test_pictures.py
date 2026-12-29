@@ -162,3 +162,12 @@ def test_a_wrong_word_in_the_overrides_is_told(arch, capsys):
     (root / "data/overrides.toml").write_text(f'[videos.{A}]\npicture = "no"\n')
     assert not overrides.apply(conn, root)
     assert "picture must be true/false" in capsys.readouterr().err.replace("\n", " ")
+
+
+def test_a_curl_that_keeps_no_limit(tmp_path, monkeypatch):
+    big = tmp_path / "x"
+    def run(argv, **k):
+        big.write_bytes(b"x" * 50)
+        return type("R", (), {"returncode": 0, "stdout": "200"})
+    monkeypatch.setattr(pictures.subprocess, "run", run)
+    assert pictures.get("https://i.ytimg.com/x", big, 50) == 200 and pictures.get("https://i.ytimg.com/x", big, 49) == 0

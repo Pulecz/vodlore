@@ -15,15 +15,17 @@ import re
 import subprocess
 from urllib.parse import parse_qs, urlparse
 
+from .diary import LATEST
 from .tokenizer import fold
 
 PIN_LIMIT, TIME_LIMIT = 8 << 20, 60      # bytes and seconds of one download
 MID_RE = re.compile(r"[A-Za-z0-9_-]{16,80}")
-STREAM_RE = re.compile(r"(?:watch\?(?:[^\s\"'<>]*?[?&;])?v=|embed/|youtu\.be/|/live/|/shorts/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
+STREAM_RE = re.compile(r"(?:watch\?(?:[^\s\"'<>]{0,200}?[?&;])?v=|embed/|youtu\.be/|/live/|/shorts/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
 CLOCK_RE = re.compile(r"(?<![\w:.-])(?:(\d{1,3}):)?(\d{1,3}):(\d\d)(?![\w:])")
 LINK_TIME_RE = re.compile(r"[?&;](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?(?![\w])")
 ONE_SPOT_M = 50                    # two pins of one name nearer than this are one place
 NAME_LONG = 200
+LATE = "a pin names a second that is later than any stream is long"
 
 
 class MapError(Exception):
@@ -91,17 +93,26 @@ def stream_of(description):
 
 
 def second_of(description):
-    """The second a description names: the last clock in its text, else the time in its link."""
-    text = html.unescape(re.sub(r"<[^>]*>", " ", description))
+    """The second a description names: the last clock in its text, else the time in its link. ValueError for one
+    that no stream is long enough for: a program that goes on with it ends in the middle of an update."""
+    text = html.unescape(re.sub(r"<[^<>]*>", " ", description))
     clocks = [(int(h or 0), int(m), int(s)) for h, m, s in CLOCK_RE.findall(re.sub(r"https?://\S+", " ", text))]
     clocks = [(h, m, s) for h, m, s in clocks if s < 60 and (m < 60 or not h)]
     if clocks:
         h, m, s = clocks[-1]
-        return h * 3600 + m * 60 + s
+        return _early(h * 3600 + m * 60 + s)
     for h, m, s in LINK_TIME_RE.findall(html.unescape(description)):
         if h or m or s:
-            return int(h or 0) * 3600 + int(m or 0) * 60 + int(s or 0)
+            if max(map(len, (h, m, s))) > 7:
+                raise ValueError(LATE)
+            return _early(int(h or 0) * 3600 + int(m or 0) * 60 + int(s or 0))
     return None
+
+
+def _early(t):
+    if t >= LATEST:
+        raise ValueError(LATE)
+    return t
 
 
 def pins(folders):

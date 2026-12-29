@@ -1,10 +1,11 @@
 """collections.py - toml import (safety contract), seed variants, sync, suggestions."""
 
 import json
+import tomllib
 
 import pytest
 
-from tests.helpers import FakeYtdlp
+from tests.helpers import A, FakeYtdlp, seed_archive
 from vodlore import archive, collections, db
 
 NOW = 1_700_000_000
@@ -197,6 +198,31 @@ def test_seed_sync_false_refuses(arch, capsys):
     assert "sync = false" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("row", [
+    {"collection": "../../vodlore"}, {"collection": "a/b"}, {"collection": "/tmp/x"}, {"collection": "korea\n"}, {"collection": 5},
+    {"youtube_id": "D" * 11 + "\n[ytdlp]"}, {"youtube_id": "D" * 12}, {"youtube_id": None}, []])
+def test_a_suggestion_that_is_more_than_two_names_is_refused(arch, tmp_path, row):
+    root, _ = arch
+    write_toml(root, "korea", TOML)
+    before = {p: p.read_bytes() for p in root.rglob("*.toml")}
+    jl = tmp_path / "sugg.jsonl"
+    good = {"youtube_id": "D" * 11, "collection": "korea"}
+    jl.write_text(json.dumps(good) + "\n" + json.dumps(good | row if row else row), encoding="utf-8")
+    with pytest.raises(SystemExit, match="sugg.jsonl:2: "):
+        collections.import_suggestions(root, jl)
+    assert {p: p.read_bytes() for p in root.rglob("*.toml")} == before
+
+
+def test_a_note_stays_a_comment(arch, tmp_path):
+    root, _ = arch
+    write_toml(root, "korea", TOML)
+    jl = tmp_path / "sugg.jsonl"
+    jl.write_text(json.dumps({"youtube_id": "D" * 11, "collection": "korea", "confidence": "1\n[a]", "note": "x\nkind = \"list\"\r[ytdlp]\u2028y"}), encoding="utf-8")
+    assert collections.import_suggestions(root, jl) == 1
+    text = (root / "data/collections/korea.toml").read_text(encoding="utf-8")
+    assert tomllib.loads(text) == tomllib.loads(TOML) and all(x.startswith("#") or not x for x in text.split("imported suggestion")[1].splitlines()[1:])
+
+
 def test_suggestions_import_dedupe(arch, tmp_path, capsys):
     root, conn = arch
     write_toml(root, "korea", TOML)
@@ -211,3 +237,11 @@ def test_suggestions_import_dedupe(arch, tmp_path, capsys):
     assert f'# youtube_id = "{"D" * 11}"' in text and "confidence=0.9" in text
     assert "does not exist" in capsys.readouterr().err
     assert collections.import_suggestions(root, jl) == 0          # re-run = no-op
+
+
+def test_a_title_can_not_leave_its_comment(tmp_path):
+    root, cfg, conn = seed_archive(tmp_path / "arch")
+    conn.execute("UPDATE videos SET title=? WHERE youtube_id=?", ("x\n[[videos]]\nyoutube_id = \"y\"\r\x85", A))
+    conn.commit()
+    path = collections.seed(conn, cfg, root, "trip9", title_match="[[videos]]")
+    assert [v["youtube_id"] for v in tomllib.loads(path.read_text(encoding="utf-8"))["videos"]] == [A]

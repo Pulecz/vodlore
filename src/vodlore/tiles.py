@@ -18,6 +18,8 @@ a source the operator names (D-039).
 import json, math, os, struct, subprocess
 from pathlib import Path
 
+from . import ui
+
 CELL_ZOOM = 11      # corridor cell size: about 19.6 km at the equator, 13.8 km at 45N
 RING = 1            # neighbour rings around every touched cell: the corridor's buffer
 CUT_ZOOM = 12       # street zoom of a corridor vodlore cuts (D-060)
@@ -134,7 +136,22 @@ def trip_inputs(trip):
 
 # --- the export's check ------------------------------------------------------------
 
-def coverage(root, trips):
+def _private_cells(conn, cid, trip):
+    """The cells that a corridor has only because of a private place."""
+    from . import geo
+    whole = geo.build(conn, hide=None, only=cid).get(cid)
+    return corridor_cells(*trip_inputs(whole)) - corridor_cells(*trip_inputs(geo.build(conn, hide=False, only=cid).get(cid, trip))) if whole else set()
+
+
+def _in_cells(cells, boxes):
+    for c in cells:
+        w, s, e, n = cell_box(*c)
+        if any(_inside((w + e) / 2, (s + n) / 2, b) for b in boxes):
+            return True
+    return False
+
+
+def coverage(root, trips, conn):
     """Check every trip's markers against its corridor before the export writes
     anything (D-068). Returns {"corridors": {collection_id: file name}, "world" and
     "satellite": file name or None}; a marker outside its corridor fails the export, naming the
@@ -143,6 +160,7 @@ def coverage(root, trips):
     out = {"corridors": {}, **{key: f"{key}.pmtiles" if (tdir / f"{key}.pmtiles").is_file()
                                else None for key in ("world", "satellite")}}
     failures, bare = [], []
+    private = conn.execute("SELECT 1 FROM hidden_zones WHERE kind='private' AND used=1").fetchone()
     for cid, trip in trips.items():
         slug = trip["slug"]
         tiles = tdir / f"{slug}.pmtiles"
@@ -159,6 +177,10 @@ def coverage(root, trips):
         region = tdir / f"{slug}.region.geojson"
         boxes = (_rects(json.loads(region.read_text(encoding="utf-8")))
                  if region.is_file() else [head["bounds"]])
+        if private and region.is_file() and _in_cells(_private_cells(conn, cid, trip), boxes):
+            ui.warn(f"{tiles.relative_to(root)} was cut when a private place of today still showed, so its shape tells where that is. It is NOT on "
+                    f"the site any more; if it was uploaded, take data/tiles/{tiles.name} off the server. `vodlore tiles {slug} --source ...` cuts a new one")
+            continue
         outside = [m["name"] or f"{m['lat']:.4f},{m['lng']:.4f}" for m in trip["markers"]
                    if not any(_inside(m["lng"], m["lat"], b) for b in boxes)]
         if outside:
@@ -182,10 +204,10 @@ def coverage(root, trips):
 
 # --- vodlore tiles -----------------------------------------------------------------
 
-def cut(conn, root, slug=None, world=False, source=None, dry=False, pmtiles="pmtiles"):
+def cut(conn, root, slug=None, world=False, source=None, dry=False, pmtiles="pmtiles", hide=True):
     """Cut a trip's corridor (or the globe base with world=True) from a Protomaps
     build or any larger PMTiles file. Dry-run prints the box, zoom and the exact
-    command and runs nothing."""
+    command and runs nothing. `hide` is the export's: the cells of a corridor are a drawing of what it was cut from."""
     from . import geo
     root = Path(root)
     tdir = root / TILES
@@ -194,7 +216,7 @@ def cut(conn, root, slug=None, world=False, source=None, dry=False, pmtiles="pmt
         zoom, what = WORLD_ZOOM, "the globe -180,-85,180,85"
         region = None
     else:
-        trip = next((t for t in geo.build(conn, hide=None).values() if t["slug"] == slug), None)
+        trip = next((t for t in geo.build(conn, hide=hide).values() if t["slug"] == slug), None)
         if trip is None:
             raise SystemExit(f"tiles: trip {slug!r} has no geo - run "
                              f"`vodlore geo import {slug} <files>` first")

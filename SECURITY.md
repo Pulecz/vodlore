@@ -4,10 +4,12 @@ vodlore reads titles, captions and files of strangers and makes a website of the
 website is about a real person. So two kinds of problems can hurt somebody, and both are
 reported privately first:
 
-- **The usual kind:** a title, a caption, a route file, a helper's file or a link to a list
-  that makes the program or a page do something it should not. `vodlore setup` and `vodlore
-  admin` open a page on your own computer; anything on another page or computer that can use
-  them is one too.
+- **The usual kind:** a title, a caption, a route file, a helper's file or a link to a
+  list that makes the program or a page do something it should not. `vodlore setup` and
+  `vodlore admin` open a page on your own computer; anything on another page or computer
+  that can use them is one too. `vodlore receive` writes a program for a server that
+  everybody can reach: a way past its login, its team or its limits belongs here first
+  of all.
 - **Its own kind:** a way to read from a finished site what it promises to hide: where
   somebody slept or lives, a private place, a minute or a word that was taken out, a place
   before its time.

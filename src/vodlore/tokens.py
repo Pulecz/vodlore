@@ -19,4 +19,9 @@ def encode(words):
 
 def decode(blob):
     """Compressed blob -> [(start_seconds, raw), ...]."""
-    return [(t_ms / 1000, raw) for t_ms, raw in json.loads(zlib.decompress(blob))]
+    return [(t_ms / 1000, raw) for t_ms, raw in milliseconds(blob)]
+
+
+def milliseconds(blob):
+    """[[t_ms, raw], ...] as it is kept: half the time of decode(), for whoever reads every stream."""
+    return json.loads(zlib.decompress(blob))

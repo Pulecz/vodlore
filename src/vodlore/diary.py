@@ -8,7 +8,14 @@ import tomllib
 from pathlib import Path
 
 DIR = Path("data") / "diary"
+LATEST = 10 ** 6              # seconds, 11 days: a later second is in no stream
 YID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
+OUTSIDE_RE = re.compile(r"https://[^\s\"'<>\\/?#]+(?:[/?#][^\s\"'<>\\]*)?")
+# These three stand here and not where they are used, because the program on the server (receive.py) reads what
+# people send with suggestions.py and this file, and nothing else goes with it.
+COUNTER_RE = re.compile(r"[a-z0-9-]{1,64}")
+MAX_CLIP = 60                # seconds, D-100
+STATUS = ("done", "failed", "open")        # of a challenge
 
 
 class Broken(Exception):

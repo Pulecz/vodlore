@@ -1,12 +1,14 @@
 """A page that writes, for one person on this computer: what `vodlore setup` and `vodlore admin`
 have in common (D-111, D-124).
 
-A page that can change files is a door, so: it listens on 127.0.0.1 alone, its address holds a
+A page that can change files is a door, so: it listens on 127.0.0.1 alone and keeps the same port
+of ::1, where a browser may ask first, from everybody else (D-171); its address holds a
 key made for this one run, a request with another `Host` or `Origin` or without the key gets
 nothing, and it ends when it is closed or when nobody pressed anything for a while.
 """
 
 import contextlib
+import errno
 import hmac
 import http.server
 import json
@@ -14,11 +16,14 @@ import os
 import re
 import secrets
 import shlex
+import socket
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import webbrowser
+from pathlib import Path
 
 IDLE = 30 * 60            # seconds without a request until it ends by itself
 MAX_BODY = 64 * 1024
@@ -50,16 +55,48 @@ def _split(address):
         return urllib.parse.urlsplit("")
 
 
+def _held(port):
+    """The same port of ::1, taken and never answered, so a browser goes on to 127.0.0.1 at once and
+    another user of this computer can not stand there. None: this computer has no such address."""
+    s = None
+    try:
+        s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        s.bind(("::1", port))
+        return s
+    except OSError as e:
+        if s:
+            s.close()
+        if e.errno in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT, errno.EPROTONOSUPPORT):
+            return None
+        raise
+
+
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     name = "127.0.0.1"                  # what this computer is called in the address
+    twin = None
 
     def __init__(self, handler, port=0):
-        super().__init__(("127.0.0.1", port), handler)
+        for left in reversed(range(20)):
+            super().__init__(("127.0.0.1", port), handler)
+            try:
+                self.twin = _held(self.server_port)
+                break
+            except OSError:                      # somebody has it, and could be asked for the key
+                super().server_close()
+                if port or not left:
+                    raise
         self.key = secrets.token_urlsafe(24)
+        self.came = threading.Event()     # a browser is there, with the key
         self.one = threading.Lock()       # one answer at a time: two tabs never write together
         self.closed = threading.Event()
         self.last = time.monotonic()
+
+    def server_close(self):
+        super().server_close()
+        if self.twin:
+            self.twin.close()
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exception(), ConnectionError):      # a tab closed in the middle is no error
@@ -149,6 +186,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._error(403, "another site sent this")
                 return None
         self.server.last = time.monotonic()
+        self.server.came.set()
         return name
 
     def _answer(self, make, alone=True):
@@ -216,6 +254,17 @@ def started_as(chdir):
             + (f" -C {shlex.quote(str(chdir))}" if chdir else ""))
 
 
+def _lead(address):
+    """A page for this user alone that leads to `address`. What a program is started with can be read by
+    every user of the computer, so the browser gets the name of this file and not the key."""
+    room = os.environ.get("XDG_RUNTIME_DIR")
+    fd, name = tempfile.mkstemp(prefix="vodlore-", suffix=".html", dir=room if room and os.path.isdir(room) else None)     # mode 0600
+    with open(fd, "w", encoding="utf-8") as f:
+        f.write(f"<!DOCTYPE html><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"no-referrer\"><title>One moment</title>"
+                f"<meta http-equiv=\"refresh\" content=\"0;url={address}\"><p><a href=\"{address}\">Open the page</a></p>\n")
+    return Path(name)
+
+
 def stay(server, what, root, browser=True, idle=IDLE, busy=lambda: False):
     """Keep the page open until it is closed, Ctrl-C, or `idle` seconds without a request.
     Returns how it ended. `busy`: work that nobody has to watch."""
@@ -227,16 +276,23 @@ def stay(server, what, root, browser=True, idle=IDLE, busy=lambda: False):
         p = server.server_port
         print(f"From another computer: run  ssh -L {p}:127.0.0.1:{p} THIS_COMPUTER  there, then open the address there.")
     sys.stdout.flush()
+    lead = None
     if browser and not remote and _has_screen():
-        webbrowser.open(server.address)
+        lead = _lead(server.address)
+        webbrowser.open(lead.as_uri())
     said = "closed"
     try:
         while not server.closed.wait(min(5, idle / 4)):
+            if lead and server.came.is_set():
+                lead.unlink(missing_ok=True)
+                lead = None
             if time.monotonic() - server.last > idle and not busy():
                 said = "ended: nobody pressed anything for a while"
                 break
     except KeyboardInterrupt:
         pass
+    if lead:
+        lead.unlink(missing_ok=True)
     server.shutdown()
     server.server_close()
     return said

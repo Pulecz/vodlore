@@ -15,10 +15,10 @@ NAME = "data/years.json"
 LONGEST = 3
 
 
-def build(conn, waiting=()):
+def build(conn, waiting=(), quiet=()):
     """The object of years.json, None without a dated stream."""
     first_seen, blocked = recap._first_visits(conn, waiting), takeout.blocked_of(conn)
-    return {year: _year(conn, year, rows, set(waiting), first_seen, blocked)
+    return {year: _year(conn, year, rows, set(waiting), first_seen, blocked, quiet)
             for year, rows in sorted(_videos(conn).items())} or None
 
 
@@ -47,7 +47,7 @@ def pictured(conn, have, waiting=()):
     first_seen = recap._first_visits(conn, waiting)
     for of_year in _videos(conn).values():
         out.update(vid for _, vid, _ in _longest(of_year)[0][:1])
-        out.update(c[5] for c in _countries(conn, {r[0]: r[2] for r in of_year if r[0] not in waiting}, first_seen) if c[2])
+        out.update(c[5] for c in _countries(conn, {r[0]: r[2] for r in of_year if r[0] not in waiting}, first_seen) if c[2] > 0)
     return sorted(out & set(rows), key=lambda vid: (rows[vid][2], vid), reverse=True)
 
 
@@ -61,7 +61,7 @@ def _longest(rows):
     return [(-dur, vid, n) for dur, vid, n in found[:LONGEST] if dur], len(parts)
 
 
-def _year(conn, year, rows, waiting, first_seen, blocked):
+def _year(conn, year, rows, waiting, first_seen, blocked, quiet):
     seconds, live, weeks = [0.0] * 12, [set() for _ in range(12)], defaultdict(float)
     for _, _, date, dur, _ in rows:
         month = int(date[5:7]) - 1
@@ -85,7 +85,7 @@ def _year(conn, year, rows, waiting, first_seen, blocked):
         out["later"] = [r[0] for r in rows if r[0] not in old]
     if been := _countries(conn, old, first_seen):
         out["countries"] = been
-    if told := recap._challenges(conn, waiting, blocked, year=year):
+    if told := recap._challenges(conn, waiting, blocked, quiet, year=year):
         out["challenges"] = told
     if heard := sum(r[4] or 0 for r in rows if r[0] in old):
         chosen = conn.execute("SELECT key, word FROM year_words WHERE year=?", (year,)).fetchall()
@@ -109,14 +109,16 @@ def _runs(dates):
 
 
 def _countries(conn, dates, first_seen):
-    """[[code, name, number, first day, months, video for its picture]] in the order of the visits
-    of this year. The number is 0 for a country that an earlier year had already seen. The video is
-    the first that was in this country alone: one that crossed a border may show the other side."""
+    """[[code, name, number, first day, months, video for its picture, streams, hours, last day]] in
+    the order of the visits of this year. The number is recap.First.number. The video is the first that was in this
+    country alone: one that crossed a border may show the other side."""
     seen, been = defaultdict(set), defaultdict(int)
+    length = dict(conn.execute("SELECT id, COALESCE(duration, 0) FROM videos"))
     for vid, code in conn.execute("SELECT video_id, country FROM visits WHERE kind='stream'"):
         been[vid] += 1
         if vid in dates and code in recap.places.world():
             seen[code].add((dates[vid], vid))
-    return [[code, recap.places.world()[code][0], first_seen[code][0] if first_seen[code][1] in dates else 0,
-             min(at)[0], sorted({int(d[5:7]) for d, _ in at}), min(at, key=lambda x: (been[x[1]] > 1, x))[1]]
+    return [[code, recap.places.world()[code][0], first_seen.number(code, dates, min(at)[0]),
+             min(at)[0], sorted({int(d[5:7]) for d, _ in at}), min(at, key=lambda x: (been[x[1]] > 1, x))[1],
+             len(at), round(sum(length[vid] for _, vid in at) / 3600), max(at)[0]]
             for code, at in sorted(seen.items(), key=lambda x: (min(x[1]), x[0]))]

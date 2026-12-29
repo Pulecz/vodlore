@@ -1,6 +1,7 @@
 """scripts/team_page.py (T-088): every number comes from the archive, and nothing is promised that is switched off."""
 
 import html
+import json
 import re
 import runpy
 import subprocess
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers import seed_archive
-from vodlore import export
+from vodlore import archive, export, indexer, overrides
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts/team_page.py"
 
@@ -46,7 +47,7 @@ def test_the_page(root):
     assert "tell us a rough area around it, not the address" in text
 
 
-@pytest.mark.parametrize("line", ["hide_nights = false", "place_delay_days = 0", "hold_minutes = false", "keep_removed = true"])
+@pytest.mark.parametrize("line", ["hide_nights = false", "hold_minutes = false", "keep_removed = true"])
 def test_a_page_that_would_promise_too_much_is_not_written(root, line):
     conf = root / "vodlore.toml"
     before = conf.read_text(encoding="utf-8")
@@ -59,6 +60,49 @@ def test_a_page_that_would_promise_too_much_is_not_written(root, line):
         assert (page.read_text(encoding="utf-8") if page.exists() else None) == old
     finally:
         conf.write_text(before, encoding="utf-8")
+
+
+def test_without_a_delay_the_page_says_what_waits(root):
+    conf = root / "vodlore.toml"
+    before = conf.read_text(encoding="utf-8")
+    try:
+        conf.write_text(re.sub(r"(?m)^\[site\].*$", "[site]\nplace_delay_days = 0\nhold_days = 9", before), encoding="utf-8")
+        assert run(root).returncode == 0
+        page = (root / "site/extra/team/index.html").read_text(encoding="utf-8")
+        assert "appear with the stream. Only what names a hotel or a room waits, 9 days." in page and "for the first 9 days" in page and "0 days" not in page
+    finally:
+        conf.write_text(before, encoding="utf-8")
+
+
+def test_an_export_takes_the_pictures_of_an_older_site_away(tmp_path, capsys):
+    root, cfg, conn = seed_archive(tmp_path / "arch", collection=True)
+    conf, team = root / "vodlore.toml", root / "site/extra/team"
+    conf.write_text(re.sub(r"(?m)^title = .*$", "title = \"New\"", conf.read_text(encoding="utf-8")), encoding="utf-8")
+    script = runpy.run_path(str(SCRIPT))["main"]
+    shown = []
+
+    def pictures(root, out, word):                 # the site is written already when the browser comes
+        shown.append(json.loads((root / "site/data/meta.json").read_text(encoding="utf-8"))["site"]["title"])
+        for name in ("words-en", "map-ko", "mine"):
+            (out / f"{name}.png").write_bytes(b"png")
+    script.__globals__["pictures"] = pictures
+    script([str(root)])
+    assert shown == ["New"]
+    names = lambda: sorted(p.name for p in team.glob("*.png"))  # noqa: E731
+    export.export(conn, archive.load_config(conf), root)
+    assert names() == ["map-ko.png", "mine.png", "words-en.png"], "the same site: they stay"
+    (root / "data/overrides.toml").write_text("blocked_words = [\"bear\"]\n", encoding="utf-8")
+    overrides.apply(conn, root)
+    indexer.index(conn, cfg, root)
+    capsys.readouterr()
+    export.export(conn, archive.load_config(conf), root)
+    assert names() == ["mine.png"], "a picture of the operator is not the script's"
+    assert "site/extra/team/words-en.png showed the site as it was before" in " ".join(capsys.readouterr().out.split())
+    (team / "trip-en.png").write_bytes(b"png")
+    (team / export.TEAM_SUM).unlink()
+    export.export(conn, archive.load_config(conf), root)
+    assert names() == ["mine.png"], "one from before there was a sum"
+    conn.close()
 
 
 def test_the_picture_of_a_trip_shows_one_with_a_route():

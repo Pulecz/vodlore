@@ -19,7 +19,7 @@ Saying is not doing: for "how often she says it" the word index is enough, for "
 happened" somebody has to listen. A broken file is skipped loudly and the last good state stays.
 """
 
-import json, re
+import hashlib, json, re
 from collections import defaultdict
 from pathlib import Path
 
@@ -33,7 +33,7 @@ from .tokenizer import fold, tokenize
 FILE = diary.DIR / "counters.toml"
 FIRST = "# Counters: \"Counters\" in the manual."
 KNOWN = {"counter": {"id", "name", "words", "every", "trip", "show"}, "count": {"counter", "video", "t", "no"}}
-ID = re.compile(r"[a-z0-9-]{1,64}")
+ID = diary.COUNTER_RE
 MOST_WORDS, NAME = 20, 80
 GAP = 20 * 60                # one place to look at for each 20 minutes: a story says its word ten times
 BATCH = 20                   # streams that are read between two writes
@@ -197,6 +197,13 @@ def places(found, answered):
 
 # --- the export ----------------------------------------------------------------------------
 
+def site_id(conn, cid):
+    """What the site calls a counter. Its own id is made from its name, and the name can hold a
+    word that is blocked later; a sum of the id alone could be tried out with a list of names."""
+    (secret,) = conn.execute("SELECT value FROM site_secret").fetchone()
+    return "c" + hashlib.sha256(f"{secret}:{cid}".encode()).hexdigest()[:12]
+
+
 def build(conn, waiting=()):
     """The list behind data/counters.json, None without a counter on the site. Every mention
     counts where the Words page counts it. What a person confirmed is a moment, so it goes with
@@ -215,7 +222,7 @@ def build(conn, waiting=()):
         words = [w for w in json.loads(words) if takeout.clean(w, blocked) == w]
         if not name or every and not words:
             continue
-        entry = {"id": name_id, "name": name} | ({"trip": only} if only else {})
+        entry = {"id": site_id(conn, name_id), "name": name} | ({"trip": only} if only else {})
         if every:
             if plain(words) is None and unread(conn, words):
                 with ui.progress() as bar:
@@ -224,9 +231,9 @@ def build(conn, waiting=()):
             n = {v: k for v, k in times(conn, words).items() if v in dates and (not only or v in member[only] and v not in waiting)}
             entry |= {"every": 1, "q": "|".join(words)}
         else:
-            at = [[vid, t] for vid, t, cuts in conn.execute("SELECT c.video_id, c.t, v.cuts FROM counts c JOIN videos v ON v.id=c.video_id "
+            at = [[vid, t] for vid, t, cuts, held in conn.execute("SELECT c.video_id, c.t, v.cuts, v.held FROM counts c JOIN videos v ON v.id=c.video_id "
                                                             "WHERE c.counter=? AND v.off_site=0 ORDER BY c.video_id, c.t", (name_id,))
-                  if vid not in waiting and not takeout.in_cut(t, json.loads(cuts or "[]")) and (not only or vid in member[only])]
+                  if vid not in waiting and not takeout.shut(t, cuts, held) and (not only or vid in member[only])]
             n = defaultdict(int)
             for vid, _ in at:
                 n[vid] += 1

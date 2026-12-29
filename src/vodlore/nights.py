@@ -58,10 +58,15 @@ def on(cfg):
     return v
 
 
+def _turn(degrees):
+    """A longitude, or a step between two, the short way round: 179.9 and -179.9 are neighbours."""
+    return degrees if -180 <= degrees <= 180 else (degrees + 180) % 360 - 180
+
+
 def gap_km(a, b):
     """Km between two [lon, lat] positions that are near each other."""
     kx = math.cos(math.radians((a[1] + b[1]) / 2))
-    return math.hypot((a[0] - b[0]) * kx, a[1] - b[1]) * KM_PER_DEGREE
+    return math.hypot(_turn(a[0] - b[0]) * kx, a[1] - b[1]) * KM_PER_DEGREE
 
 
 def same(a, b):
@@ -80,7 +85,7 @@ def _draw(spot, km, room, rng):
     r, way = room * math.sqrt(rng.random()), rng.random() * 2 * math.pi
     lat = spot[1] + r * math.sin(way) / KM_PER_DEGREE
     lon = spot[0] + r * math.cos(way) / KM_PER_DEGREE / max(math.cos(math.radians(spot[1])), 0.01)
-    return lon, lat
+    return _turn(lon), lat
 
 
 def refresh(conn, root, rng=_random):
@@ -169,12 +174,14 @@ class Zones:
         """[(part outside of every zone, whether a zone cut its start, and its end)]"""
         if len(line) < 2:
             return [(line, False, False)] if line and not self.holds(line[0]) else []
-        lons, lats = [p[0] for p in line], [p[1] for p in line]
+        lons, lats = [line[0][0]], [p[1] for p in line]
+        for p in line[1:]:                             # past 180 it goes on: 181, not -179
+            lons.append(p[0] if abs(p[0] - lons[-1]) <= 180 else lons[-1] + _turn(p[0] - lons[-1]))
         box, near = (min(lons), min(lats), max(lons), max(lats)), []
         for _, _, x, y, km in self.all:
             dy = km / KM_PER_DEGREE
             kx = max(math.cos(math.radians(y)), 0.01)
-            if box[0] - dy / kx <= x <= box[2] + dy / kx and box[1] - dy <= y <= box[3] + dy:
+            if any(box[0] - dy / kx <= x + turn <= box[2] + dy / kx for turn in (0, -360, 360)) and box[1] - dy <= y <= box[3] + dy:
                 near.append((x, y, dy, kx))
         if not near:
             return [(line, False, False)]
@@ -207,7 +214,7 @@ def _shorter(line, km):
 
 
 def _between(a, b, u):
-    return a if u <= 0 else b if u >= 1 else [a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])]
+    return a if u <= 0 else b if u >= 1 else [_turn(a[0] + u * _turn(b[0] - a[0])), a[1] + u * (b[1] - a[1])]
 
 
 def _inside(a, b, zones):
@@ -215,8 +222,8 @@ def _inside(a, b, zones):
     those that touch are one."""
     found = []
     for x, y, r, kx in zones:
-        ax, ay = (a[0] - x) * kx, a[1] - y
-        dx, dy = (b[0] - x) * kx - ax, b[1] - y - ay
+        ax, ay = _turn(a[0] - x) * kx, a[1] - y
+        dx, dy = _turn(b[0] - a[0]) * kx, b[1] - y - ay
         if min(ax, ax + dx) > r or max(ax, ax + dx) < -r or min(ay, ay + dy) > r or max(ay, ay + dy) < -r:
             continue
         qa, qb, qc = dx * dx + dy * dy, 2 * (ax * dx + ay * dy), ax * ax + ay * ay - r * r

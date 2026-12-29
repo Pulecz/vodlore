@@ -1,10 +1,10 @@
 // The admin's desk (D-129): what waits, what is protected, what was done today, and the way of
-// the changes to the site. The other pages are streams.js, subtitles.js, draw.js, counters.js and year.js; a page that is not
-// looked at is hidden, not thrown away, so a line half drawn is still there.
+// the changes to the site. The other pages are streams.js, subtitles.js, draw.js, counters.js,
+// year.js, where.js, placelist.js and wishes.js; a page that is not looked at is hidden, not thrown away, so a line half drawn is still there.
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const PAGES = { waiting: openWaiting, streams: openStreams, subtitles: openSubtitles, map: openMap, counters: openCounters, year: openYear };
+const PAGES = { waiting: openWaiting, streams: openStreams, subtitles: openSubtitles, map: openMap, counters: openCounters, year: openYear, where: openWhere, places: openPlaces, wishes: openWishes };
 const PLAY = "M2 1l7 4-7 4z", TICK = "M2 6l3 3 6-7", DASH = "M2 6h8";
 const MOON = "M9.5 8.2A4.6 4.6 0 1 1 5.3 1.6a3.7 3.7 0 0 0 4.2 6.6z";
 
@@ -86,14 +86,15 @@ async function openWaiting() {
 }
 
 function drawWaiting() {
-  const focus = document.activeElement?.dataset?.key;
+  const focus = document.activeElement?.dataset?.key, chosenPoint = document.activeElement?.id === "far-point";
   byId("title").textContent = desk.title;
   document.title = `${desk.title}: admin's desk`;
   byId("see").hidden = !desk.site;
   if (desk.site) byId("see").href = desk.site;
   byId("page-waiting").replaceChildren(pending(), el("div", { className: "columns" },
-    el("div", { className: "wide" }, ...suggested(), ...answers(), waits(), chosen()), el("div", { className: "side" }, safe(), today())));
+    el("div", { className: "wide" }, ...suggested(), ...answers(), waits(), chosen()), el("div", { className: "side" }, far(), safe(), today())));
   drawPending();
+  if (chosenPoint) byId("far-point")?.focus();
   if (focus) document.querySelector(`#page-${document.body.dataset.page} [data-key="${CSS.escape(focus)}"]`)?.focus();
   count();
 }
@@ -119,7 +120,8 @@ function pending(page = "") {
     return bar;
   }
   row.append(el("b", {}, n ? `${plural(n, "change")} ${n === 1 ? "is" : "are"} not on the site yet` : "Every change is on the site"),
-    el("span", { className: "muted small" }, n ? "Saved in the archive. Visitors see them once the site is written." : "If your site is on a server, upload it there after each writing."),
+    el("span", { className: "muted small" }, n ? "They are saved. The button writes the pages of the site on this computer; if your site is on a server, upload it there afterwards."
+      : "These are the pages on this computer. If your site is on a server, upload it there after each writing."),
     el("span", { className: "gap" }));
   if (n) row.append(more("pending", n === 1 ? "Look at it" : "Look at them"));
   if (n || job.failed) row.append(doing(n === 1 ? "Put it on the site" : "Put them on the site", async () => {
@@ -336,6 +338,27 @@ function keep(state, proposed = desk?.proposed) {
   drawWaiting();
 }
 
+// How far one point of the checklist is, year by year (T-115), and the stream that comes next.
+const POINT = "vodlore-desk-point";
+
+function readFar(point) {
+  ask(`checklist?${new URLSearchParams({ point })}`).then((r) => { desk.far = r; drawWaiting(); }, (e) => tell(e.message, true));
+}
+
+function far() {
+  if (!desk.far) {
+    if (document.body.dataset.page === "waiting") readFar(kept(POINT, "countries"));      // the other pages do not show it
+    return panel("What is checked", [], el("p", { className: "muted", role: "status" }, "Counting ..."));
+  }
+  const { point, points, all, years, next, page } = desk.far;
+  const pick = el("select", { id: "far-point", ariaLabel: "What to look at", onchange: () => { keepIt(POINT, pick.value); readFar(pick.value); } },
+    ...points.map((p) => el("option", { value: p.point, selected: p.point === point }, `${p.name}: ${p.done.toLocaleString("en-US")}`)));
+  return panel("What is checked", [pick], el("p", { className: "muted small" }, `Of ${plural(all, "stream")}. Each point has its own answer, and asks again when something changes.`),
+    el("table", { id: "far" }, el("thead", {}, el("tr", {}, ...["Year", "Checked", "Of"].map((h) => el("th", { scope: "col" }, h)))),
+      el("tbody", {}, ...years.map((y) => el("tr", {}, el("th", { scope: "row" }, y.year), el("td", {}, y.done.toLocaleString("en-US")), el("td", {}, y.all.toLocaleString("en-US")))))),
+    next ? el("a", { href: `#${page}/${next}`, id: "far-next" }, page === "where" ? "The oldest one that nobody checked" : "The newest one that nobody checked") : el("p", {}, "All of them are checked."));
+}
+
 function safe() {
   return panel("Protected", [el("a", { href: "#", className: "small", role: "button", onclick: openSettings }, "Settings")],
     el("ul", { className: "list signs" }, ...desk.protected.map((p) => el("li", { className: p.on ? "" : p.none ? "none" : "off" },
@@ -390,7 +413,7 @@ async function route() {
 // The page that is open now, drawn from what the files say.
 async function again() {
   if (document.body.dataset.page === "waiting") await openWaiting();
-  else await { map: readTrip, streams: readSorted, subtitles: readStream, counters: readCounters, year: readYear }[document.body.dataset.page]();
+  else await { map: readTrip, streams: readSorted, subtitles: readStream, counters: readCounters, year: readYear, where: readWhere, places: readPlaces, wishes: readWishes }[document.body.dataset.page]();
 }
 
 byId("close").addEventListener("click", async () => {

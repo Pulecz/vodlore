@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.helpers import A, B, C, seed_archive
+from tests.helpers import A, B, C, seed_archive, tick_all
 from tests.test_geo import write
 from vodlore import achievements, db, export, places
 
@@ -22,6 +22,7 @@ def arch(tmp_path):
           '[[achievement]]\nname = "Three of the north"\ncountries = ["DK", "FI", "IS", "NO", "SE"]\ncount = 3\n'
           '[[achievement]]\nname = "The north"\ncountries = ["DK", "FI", "IS", "NO", "SE"]\n'
           '[[achievement]]\nname = "First one"\nof = "countries"\ncount = 1\n')
+    tick_all(conn, root)
     yield root, cfg, conn
     conn.close()
 
@@ -47,6 +48,8 @@ def test_each_unlock_names_the_visit_that_completed_it(arch):
 def test_an_earlier_visit_found_later_moves_the_unlock(arch):
     root, cfg, conn = arch
     places.add(conn, root, "FI", [C])
+    assert "v" not in by_name(achievements.build(conn, root))["Three of the north"], "its tick said Norway alone"
+    tick_all(conn, root)
     assert by_name(achievements.build(conn, root))["Three of the north"]["v"] == 1
     conn.execute("UPDATE videos SET stream_date=NULL WHERE id=3")
     assert by_name(achievements.build(conn, root))["Three of the north"]["v"] == 2, "undated counts last"

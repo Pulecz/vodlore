@@ -20,7 +20,7 @@ let asleep = 0;            // when the desk last heard that somebody is here
 async function openSubtitles(video, second) {
   if (!video) return stream && !byId("another") ? drawStream() : stream ? undefined : choose();
   if (stream?.video !== video) {
-    if (busyWriting()) return tell(`A line of ${stream.title} is open. Save it or leave it, then open another stream.`, true);
+    if (busyWriting()) return tell(`A line of ${stream.title || stream.video} is open. Save it or leave it, then open another stream.`, true);
     line = null;
     stream = await ask(`subs/${video}`);
     drawStream();
@@ -102,7 +102,7 @@ function playOf(video, t, until) {
 }
 
 async function checked() {
-  const r = await ask("checked", { video: stream.video });
+  const r = await ask("checked", { video: stream.video, who: kept(NAME, null) });
   const { freed } = r;
   stream = r;
   if (tube.local) listenTo(false);
@@ -389,8 +389,8 @@ function sameMistake(f) {
   let shown = 0;
   const add = (n) => {
     for (const x of f.first.slice(shown, shown + n)) {
-      rows.append(el("li", { className: "row" }, el("span", { className: "muted small" }, `${x.title}, ${clock(x.t)}`), el("span", { className: "text" }, x.text),
-        button("Play here", () => playOf(x.video, x.t - 2, null), { ariaLabel: `Play here: ${x.title}, ${clock(x.t)}` })));
+      rows.append(el("li", { className: "row" }, el("span", { className: "muted small" }, `${x.title || x.video}, ${clock(x.t)}`), el("span", { className: "text" }, x.text),
+        button("Play here", () => playOf(x.video, x.t - 2, null), { ariaLabel: `Play here: ${x.title || x.video}, ${clock(x.t)}` })));
     }
     shown += n;
     rest.hidden = f.first.length <= shown;

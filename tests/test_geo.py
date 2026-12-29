@@ -380,3 +380,33 @@ def test_nearest_with_boxes_equals_every_segment():
         assert got[0] == want[0]
         assert got[1] == pytest.approx(want[1], abs=1e-9)
         assert got[2] == pytest.approx(want[2], abs=1e-15)
+
+
+@pytest.mark.parametrize("day, fits", [("9999", True), ("0009999", True), ("10000", False), ("1" * 30, False), ("1" * 5000, False)])
+def test_a_day_has_a_limit(tmp_path, day, fits):
+    path = tmp_path / "t.geojson"
+    line = {"type": "LineString", "coordinates": [[16.0, 48.0], [16.1, 48.0]]}
+    path.write_text(json.dumps({"type": "Feature", "properties": {"name": f"Day {day}"}, "geometry": line}))
+    if fits:
+        assert list(geo.read_trip(tmp_path)["routes"]) == [9999]
+        return
+    with pytest.raises(geo.GeoError, match="0 to 9999"):
+        geo.read_trip(tmp_path)
+
+
+@pytest.mark.parametrize("table", ["files", "lines"])
+def test_a_day_in_the_file_of_days_has_the_same_limit(tmp_path, table):
+    write(tmp_path / "days.toml", f'[{table}]\n"x" = 10000\n')
+    with pytest.raises(geo.GeoError, match="0 to 9999"):
+        geo.read_trip(tmp_path)
+
+
+@pytest.mark.parametrize("t, fits", [("999999", True), ("1000000", False), ("9" * 30, False), ("9" * 5000, False), ("inf", False), ("nan", False), ("278:00:00", False)])
+def test_a_second_has_a_limit(tmp_path, t, fits):
+    path = tmp_path / "track.csv"
+    path.write_text(f"youtube_id,t_seconds,lat,lng\n{A},{t},48.0,16.0\n")
+    if fits:
+        assert geo.read_file(path).track[0][1] == 999999
+        return
+    with pytest.raises(geo.GeoError):
+        geo.read_file(path)

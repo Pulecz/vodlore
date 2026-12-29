@@ -1,11 +1,16 @@
 """archive.py - config load, root resolve, lock, init (M1)."""
 
+import fcntl
 import os
+import shutil
+import subprocess
+import sys
 import tomllib
 
 import pytest
 
-from vodlore import archive, db
+from tests.test_suggestions import MOMENT, send
+from vodlore import admin, archive, cli, db, nights
 
 
 # --- config ---------------------------------------------------------------
@@ -73,23 +78,74 @@ def test_find_root_via_dash_c(tmp_path):
 # --- lock -------------------------------------------------------------------
 
 def test_lock_acquire_release(tmp_path):
-    with archive.Lock(tmp_path):
-        assert (tmp_path / archive.LOCK_NAME).exists()
-    assert not (tmp_path / archive.LOCK_NAME).exists()
-
-
-def test_lock_held_by_live_pid_refuses(tmp_path):
-    (tmp_path / archive.LOCK_NAME).write_text(str(os.getpid()))
-    with pytest.raises(SystemExit, match="held by running pid"):
-        with archive.Lock(tmp_path):
+    lock = archive.Lock(tmp_path)
+    with lock:
+        assert lock.path.read_text() == f"+{os.getpid()}" and archive.Lock(tmp_path).busy()
+        with pytest.raises(SystemExit, match=f"held by running pid {os.getpid()}"), archive.Lock(tmp_path):
             pass
+    assert lock.path.read_text() == "" and not lock.busy(), "the file stays, and says that nobody has it"
+    with lock:
+        pass
 
 
-def test_lock_stale_pid_reacquires(tmp_path, capsys):
-    (tmp_path / archive.LOCK_NAME).write_text("999999999")  # beyond pid_max
+def test_a_killed_command_holds_nothing(tmp_path):
+    """Its pid still stands in the file, and may belong to another program by now."""
+    code = f"from vodlore import archive; import sys, time\nwith archive.Lock({str(tmp_path)!r}):\n  print(1, flush=True)\n  time.sleep(60)"
+    p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE)
+    try:
+        assert p.stdout.readline() == b"1\n"
+        with pytest.raises(SystemExit, match=f"held by running pid {p.pid}"), archive.Lock(tmp_path):
+            pass
+    finally:
+        p.kill()
+        p.wait()
+        p.stdout.close()
+    lock = archive.Lock(tmp_path)
+    assert lock.path.read_text() == f"+{p.pid}"
+    lock.path.write_text(f"+{os.getppid()}")                       # a pid that lives, of somebody else
+    with lock:
+        pass
+
+
+def test_a_file_that_names_nobody_yet_is_no_dead_lock(tmp_path):
+    """Between making the file and writing the pid the lock is held already."""
+    path = tmp_path / archive.LOCK_NAME
+    fd = os.open(path, os.O_CREAT | os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    with pytest.raises(SystemExit, match="held by another program"), archive.Lock(tmp_path):
+        pass
+    os.close(fd)
     with archive.Lock(tmp_path):
-        assert (tmp_path / archive.LOCK_NAME).read_text() == str(os.getpid())
-    assert "stale lock" in capsys.readouterr().err
+        assert path.exists()
+
+
+def test_a_program_from_before_is_respected(tmp_path):
+    path = tmp_path / archive.LOCK_NAME
+    path.write_text(str(os.getppid()))                             # it made the file and has no flock
+    with pytest.raises(SystemExit, match="held by running pid"), archive.Lock(tmp_path):
+        pass
+    path.write_text("999999999")                                   # beyond pid_max
+    with archive.Lock(tmp_path) as lock:
+        assert int(path.read_text()) == os.getpid() == lock.holder(), "the old one reads the number, too"
+
+
+def test_a_lock_file_that_was_removed_is_not_held_by_two(tmp_path, monkeypatch):
+    path, taken = tmp_path / archive.LOCK_NAME, []
+    def flock(fd, how):
+        taken.append(fd)
+        if len(taken) == 1:                                        # removed between opening and locking
+            path.rename(tmp_path / "aside")
+    monkeypatch.setattr(archive.fcntl, "flock", flock)
+    with archive.Lock(tmp_path):
+        assert len(taken) == 2 and path.read_text() == f"+{os.getpid()}" and (tmp_path / "aside").read_text() == ""
+
+
+def test_a_lock_that_is_a_link_is_not_followed(tmp_path):
+    (tmp_path / "mine").write_text("text")
+    (tmp_path / archive.LOCK_NAME).symlink_to(tmp_path / "mine")
+    with pytest.raises(OSError), archive.Lock(tmp_path):
+        pass
+    assert (tmp_path / "mine").read_text() == "text"
 
 
 # --- init --------------------------------------------------------------------
@@ -104,6 +160,80 @@ def test_init_creates_layout(tmp_path, capsys):
     conn = db.connect(root / "archive.db")
     assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
     conn.close()
+
+
+def seen(root):
+    """What another user of this computer could read below `root`, outside site/."""
+    out = []
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root)
+        if rel.parts[0] != "site" and p.lstat().st_mode & 0o077:
+            out.append(str(rel))
+    return out
+
+
+def test_only_the_site_is_for_others(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "arch"
+    before = os.umask(0o022)
+    try:
+        cli.main(["init", str(root)])
+        conn = db.connect(root / "archive.db")
+        conn.execute("INSERT INTO videos (youtube_id, title, stream_date, duration) VALUES (?, \"A day\", \"2024-05-01\", 60)", ("a" * 11,))
+        conn.commit()
+        conn.close()
+        with archive.private():
+            desk = admin.Desk(root)
+            desk.edits.make("A private place added", [("private", nights.FILE, [], [{"name": "home", "lat": 1.5, "lng": 2.5, "radius_km": 3}])])
+            send(desk, MOMENT)
+            desk.close()
+            (root / "data/pictures").mkdir(exist_ok=True)
+            (root / "data/pictures" / ("a" * 11 + ".jpg")).write_bytes(b"jpg")
+        cli.main(["-C", str(root), "index"])
+        cli.main(["-C", str(root), "export"])
+        assert (root / "data/private.toml").exists() and os.umask(0o022) == 0o022, "it is put back"
+        assert [p for p in seen(root) if not p.endswith(".jpg")] == []
+        site = [p for p in (root / "site").rglob("*")]
+        assert len(site) > 10 and all(p.stat().st_mode & 0o777 == (0o755 if p.is_dir() else 0o644) for p in site)
+        assert root.stat().st_mode & 0o777 == 0o755, "a web server goes through it"
+        assert (root / "data").stat().st_mode & 0o077 == 0, "so the picture in it is seen on the site alone"
+        for p in (root / "archive.db", root / "vodlore.toml"):              # as an archive from before
+            p.chmod(0o644)
+        (root / "data").chmod(0o755)
+        capsys.readouterr()
+        cli.main(["-C", str(root), "status"])
+        assert "other users of this computer could read archive.db, vodlore.toml, data" in capsys.readouterr().err
+        assert not [p for p in seen(root) if not p.endswith(".jpg")]
+        cli.main(["-C", str(root), "status"])
+        assert "other users" not in capsys.readouterr().err
+    finally:
+        os.umask(before)
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+def test_no_private_place_gets_into_a_commit(tmp_path):
+    def git(*args):
+        return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+    root = archive.init_archive(tmp_path / "arch")
+    (root / "data/suggestions").mkdir()
+    names = ["data/private.toml", "data/desk.json", "data/suggestions/a.json"]
+    for name in names:
+        (root / name).write_text("x", encoding="utf-8")
+    assert archive.git_tells(root) == []
+    git("init", "-q")
+    git("add", "-A")
+    assert "vodlore.toml" in git("ls-files").split() and not set(names) & set(git("ls-files").split())
+    assert archive.git_tells(root) == []
+    old = "\n".join(x for x in archive.GITIGNORE.splitlines() if x not in archive.PRIVATE)
+    (root / ".gitignore").write_text(old, encoding="utf-8")                 # as `init` wrote it before
+    (one,) = archive.git_tells(root)
+    assert "each on a line of its own" in one and all(p in one for p in archive.PRIVATE)
+    for version in ("2", "4"):
+        git("add", "-A")
+        git("update-index", "--index-version", version)
+        held, _ = archive.git_tells(root)
+        assert "git rm -r --cached data/private.toml data/desk.json data/suggestions " in held
+    git("rm", "-r", "-q", "--cached", "data/private.toml", "data/desk.json", "data/suggestions")
+    assert len(archive.git_tells(root)) == 1
 
 
 def test_init_refuses_nonempty_without_force(tmp_path):
@@ -141,3 +271,10 @@ def test_config_cookies_resolves_against_archive_root(tmp_path):
 
 def test_config_cookies_default_off(tmp_path):
     assert archive.load_config(write_cfg(tmp_path)).cookies is None
+
+
+def test_a_key_of_the_site_that_is_written_wrong_is_said(tmp_path, capsys):
+    (tmp_path / "vodlore.toml").write_text("[site]\ntitle = \"x\"\nhold_word = [\"cabin\"]\n")
+    archive.load_config(tmp_path / "vodlore.toml")
+    err = capsys.readouterr().err
+    assert "unknown key site.hold_word" in err and "site.hold_words" in err and "site.title" not in err

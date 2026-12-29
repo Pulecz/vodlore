@@ -9,12 +9,13 @@ presses "Put them on the site", which runs `vodlore index` and `vodlore export`.
 import contextlib, datetime, functools, hashlib, http.server, io, json, math, os, re, sqlite3, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import archive, chapters, collections, counters, counting, db, door, edits, fixes, geo, inbox, moments, nights, overrides, proposals, recap, serve, settle, setup, sounds, streams, takeout, tiles, tokens, trips, twitch, yearly
+from . import archive, chapters, checklist, checks, collections, counters, counting, db, door, edits, fixes, geo, goal, happened, idealist, ideas, inbox, moments, nights, overrides, placelist, places, proposals, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, trips, twitch, where, wishes, wishlist, yearly
 from .door import Refused
 from .export import data_dir_resolver
 from .listen import HEARD, is_heard
 from .report import EFF_DATE, EFF_TITLE, TODO_WHERE
 from .search import candidates, context, occurrences
+from .subs import BadSubs, parse_sub
 from .tokenizer import fold, tokenize
 
 LIST = 100                   # entries of one list on the page
@@ -35,6 +36,13 @@ class Desk:
         self.streams_page = streams.Streams(self)
         self.counting = counting.Counting(self)
         self.years = yearly.Years(self)
+        self.where = where.Where(self)
+        self.wishlist = wishlist.Wishlist(self)
+        self.placelist = placelist.Placelist(self)
+        self.idealist = idealist.IdeaList(self)
+        self.teamlist = teamlist.TeamList(self)
+        self.happened = happened.Reading(self)
+        self.checklist = checklist.Checklist(self)
         self.job = Job(root)
         self.setup = self.site = None
         self.found = None, []                                # the proposals, and what they were read from
@@ -97,7 +105,7 @@ class Desk:
         if none:
             out.append({"key": "silent", "head": f"{_n(len(none), 'stream')} {'has' if len(none) == 1 else 'have'} no captions",
                         "text": "They are found by title and by day, not by what was said.", "button": "Show them",
-                        "list": [{"title": title, "meta": _day(date)} for _, title, date in none[:LIST]], "of": len(none)})
+                        "list": [{"title": title or yid, "meta": _day(date)} for yid, title, date in none[:LIST]], "of": len(none)})
         return out
 
     def _new(self, conn):
@@ -118,12 +126,11 @@ class Desk:
             f"SELECT id, youtube_id, {EFF_TITLE}, {EFF_DATE} d, held FROM videos WHERE held IS NOT NULL ORDER BY d DESC")}
         rows = {vid: r for vid, r in rows.items() if r[3]}
         until, today = {}, datetime.date.today()
-        delay = cfg.site.get("place_delay_days", geo.PLACE_DELAY_DAYS)
-        for n in range(delay + 2):
+        for n in range(geo.hold_days(cfg) + 2):
             if not (left := rows.keys() - until.keys()):
                 break
             day = today + datetime.timedelta(days=n)
-            for vid in left - geo.fresh(conn, geo.place_limit(cfg, day)):
+            for vid in left - geo.fresh(conn, geo.hold_limit(cfg, day)):
                 until[vid] = day.isoformat()
         return [{"video": yid, "title": title, "date": date, "until": until.get(vid),
                  "minutes": max(1, round(sum(b - a for a, b in spans) / 60))} for vid, (yid, title, date, spans) in rows.items()]
@@ -195,8 +202,9 @@ class Desk:
         with self.db() as conn:
             rows = conn.execute(f"SELECT youtube_id, {EFF_TITLE}, {EFF_DATE} d, duration, {HEARD} FROM videos WHERE subs_status='fetched' "
                                 "ORDER BY d IS NULL, d DESC, id DESC").fetchall()
+            done = self.checklist.words(conn)
         hits = [r for r in rows if all(w in fold(f"{r[1] or ''} {r[2] or ''} {r[0]}") for w in want)]
-        here, done = {p.stem for p, _ in sounds.kept(self.root)}, sounds.checked(self.root)
+        here = {p.stem for p, _ in sounds.kept(self.root)}
 
         def row(y, t, d, s, heard):
             return {"video": y, "title": t, "date": d, "dur": s, "heard": bool(heard), "sound": y in here, "checked": done.get(y)}
@@ -213,7 +221,10 @@ class Desk:
         if not row or not path.is_file():
             raise Refused(404, "This stream has no captions.")
         cfg = self.cfg()
-        words = _parsed(path, path.stat().st_mtime_ns, cfg.collapse_gap, cfg.censor_token)
+        try:
+            words = _parsed(path, path.stat().st_mtime_ns, cfg.collapse_gap, cfg.censor_token)
+        except BadSubs as e:
+            raise Refused(409, f"The caption file of this stream {e}: {path.name}")
         try:
             text = fixes.path_of(self.root, yid).read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -222,21 +233,23 @@ class Desk:
 
     def subs(self, yid):
         (_, title, date, dur, path, removed), words, text, rev = self._stream(yid)
+        with self.db() as conn:
+            done = self.checklist.words(conn).get(yid)
         try:
             have = fixes.parse(text)
         except fixes.Broken as e:
             raise Refused(409, f"{fixes.DIR}/{yid}.toml can not be read: {e}. Correct it by hand first.")
         return {"video": yid, "title": title, "date": date, "dur": dur, "rev": rev, "fixes": len(have), "removed": bool(removed),
                 "pic": (self.root / f"data/pictures/{yid}.jpg").is_file(), "lines": fixes.lines(words, have), "heard": is_heard(path),
-                "sound": sounds.of(self.root, yid) is not None, "checked": sounds.checked(self.root).get(yid), "command": self.command, **self.counting.of_stream(yid)}
+                "sound": sounds.of(self.root, yid) is not None, "checked": done, "command": self.command, **self.counting.of_stream(yid)}
 
     def checked(self, asked):
         """A person listened, and the words are good enough. The sound is not needed any more."""
         yid = _yid(asked)
         self._stream(yid)
-        sounds.check(self.root, yid)
+        saved = self.checklist.write(yid, "subtitles", self.checklist.who(asked.get("who")), _short)
         freed = sounds.drop(self.root, yid)
-        return self.subs(yid) | {"freed": freed}
+        return self.subs(yid) | {"freed": freed, "saved": saved}
 
     def _line(self, asked):
         """What a line on the page asks for: (its stream, its words, blocks that go, fixes that come)."""
@@ -408,6 +421,16 @@ class Desk:
         except SystemExit as e:
             return f"Saved. The numbers here are from before: {e}"
 
+    def reread_ticks(self):
+        """Only the files that an answer about a stream writes: a second less than all of them."""
+        try:
+            with archive.Lock(self.root), self.db(write=True) as conn, contextlib.redirect_stdout(io.StringIO()):
+                places.apply(conn, self.root)
+                towns.apply(conn, self.root)
+                checks.apply(conn, self.root)
+        except SystemExit as e:
+            return f"Saved. The page is from before: {e}"
+
     def day(self, asked):
         slug, day, line = asked.get("trip"), asked.get("day"), asked.get("line")
         with self.db() as conn:
@@ -491,6 +514,7 @@ class Desk:
 
     def close(self):
         self.counting.close()
+        self.happened.close()
         for server in filter(None, (self.setup, self.site)):
             server.shutdown()
             server.server_close()
@@ -528,12 +552,13 @@ class _Quiet(serve.RangeHandler):
 
 class Job:
     """`vodlore index`, then `vodlore export`, as programs of their own: what they need of memory
-    is given back, and what they say is shown when they fail."""
+    is given back, and what they say is shown when they fail. Before them the server is asked, when there is one:
+    without an answer the site is written all the same."""
 
-    STEPS = (("index", "Reading the captions"), ("export", "Writing the pages"))
+    STEPS = (("receive sync", "Asking the server"), ("index", "Reading the captions"), ("export", "Writing the pages"))
 
     def __init__(self, root):
-        self.root, self.thread, self.said, self.failed, self.began = Path(root), None, None, None, 0.0
+        self.root, self.thread, self.said, self.failed, self.began = Path(root).absolute(), None, None, None, 0.0
 
     @property
     def runs(self):
@@ -544,16 +569,20 @@ class Job:
 
     def start(self):
         if not self.runs:
-            self.failed, self.said, self.began = None, self.STEPS[0][1], time.monotonic()
+            self.failed, self.said, self.began = None, self.STEPS[1][1], time.monotonic()
             self.thread = threading.Thread(target=self._run)
             self.thread.start()
 
     def _run(self):
         for step, said in self.STEPS:
+            if (asks := step == "receive sync") and not sending.ready(self.root):
+                continue
             self.said = said
-            r = subprocess.run([sys.executable, "-m", "vodlore.cli", "-C", str(self.root), step], stdout=subprocess.PIPE,
+            # Python looks for modules in the folder it is started in, and an archive can come from somebody else. -P stops
+            # that, but not an empty entry in PYTHONPATH ("/usr/x:"), which means the same folder: so it starts in /.
+            r = subprocess.run([sys.executable, "-P", "-m", "vodlore.cli", "-C", str(self.root), *step.split()], cwd="/", umask=archive.usual_umask(), stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=os.environ | {"NO_COLOR": "1"})
-            if r.returncode:
+            if r.returncode and not asks:
                 self.failed = "\n".join(r.stdout.decode("utf-8", "replace").strip().splitlines()[-6:]) or f"{step} ended with {r.returncode}"
                 return
 
@@ -565,7 +594,6 @@ _cache = {}
 
 def _parsed(path, stamp, gap, censor):
     """The words of a caption file; the last one read is kept, a stream has up to 50,000."""
-    from .subs import parse_sub
     key = (str(path), stamp, gap, censor)
     if key not in _cache:
         words = parse_sub(path, gap, censor)
@@ -585,7 +613,7 @@ def protected(conn, cfg):
     def row(key, name, text):
         return {"on": key not in loud, "name": name, "text": loud.get(key, text)}
     return [row("hide_nights", "Nights are not on the map", f"{_n(days, 'day')} of the routes, {_n(zones.get('night', 0), 'hidden zone')}"),
-            row("hold_minutes", "Minutes about hotels wait", f"{_n(delay, 'day')}, with others by chance" if delay else "nothing waits with 0 days"),
+            row("hold_minutes", "Minutes about hotels wait", f"{_n(geo.hold_days(cfg), 'day')}, with others by chance"),
             row("place_delay_days", "Places wait until a stay is over", _n(delay, "day")),
             {"on": bool(zones.get("private")), "none": not zones.get("private"), "name": "Private places",
              "text": f"{_n(zones['private'], 'place')}, on no page" if zones.get("private") else
@@ -597,13 +625,14 @@ def broken_files(root):
     """[(file, what is wrong)] of the operator's own files that a command would skip."""
     out = []
     root = Path(root)
-    checks = [(overrides.FILE, "cut"), (nights.FILE, "private"), ("data/diary/moments.toml", "moment"),
-              (str(counters.FILE), "counter"), (str(recap.FILE), "challenge")]
-    checks += [(str(p.relative_to(root)), "fix") for p in sorted((root / fixes.DIR).glob("*.toml"))]
-    checks += [(str(p.relative_to(root)), "chapter") for p in sorted((root / chapters.DIR).glob("*.toml"))]
-    checks += [(str(p.relative_to(root)), "member") for p in sorted((root / collections.DIR).glob("*.toml"))]
-    checks += [(str(p.relative_to(root)), "place") for p in sorted((root / geo.DIR).glob(f"*/{geo.HAND_PLACES}"))]
-    for name, kind in checks:
+    files = [(overrides.FILE, "cut"), (nights.FILE, "private"), ("data/diary/moments.toml", "moment"),
+             (str(counters.FILE), "counter"), (str(recap.FILE), "challenge"), (str(places.FILE), "visit"), (str(towns.FILE), "town"), (str(goal.FILE), "goal"), (str(wishes.FILE), "wish"), (str(ideas.FILE), "idea"), (str(team.TEAM), "person"), (str(sights.FILE), "sight")]
+    files += [(str(checks.DIR / f"{p}.toml"), f"tick {p}") for p in checks.POINTS]
+    files += [(str(p.relative_to(root)), "fix") for p in sorted((root / fixes.DIR).glob("*.toml"))]
+    files += [(str(p.relative_to(root)), "chapter") for p in sorted((root / chapters.DIR).glob("*.toml"))]
+    files += [(str(p.relative_to(root)), "member") for p in sorted((root / collections.DIR).glob("*.toml"))]
+    files += [(str(p.relative_to(root)), "place") for p in sorted((root / geo.DIR).glob(f"*/{geo.HAND_PLACES}"))]
+    for name, kind in files:
         try:
             edits.KINDS[kind].check(edits._text(root / name) or "")
         except (*edits.BROKEN, Refused) as e:
@@ -678,7 +707,7 @@ def _line_of(text):
 FILES = {"": ("admin_page/index.html", "text/html"), "door.js": ("setup_page/door.js", "text/javascript"),
          "player.js": ("site/player.js", "text/javascript"),
          "app.css": ("site/app.css", "text/css"), "admin.css": ("admin_page/admin.css", "text/css"),
-         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "counters", "year")}}
+         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "counters", "year", "where", "sheet", "happened", "wishes", "ideas", "team", "placelist")}}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
          ".pbf": "application/x-protobuf"}
 
@@ -705,7 +734,7 @@ class Handler(door.Handler):
         root = self.server.desk.root
         if m := re.fullmatch(r"tiles/([a-z0-9-]{1,64}\.pmtiles)", name):
             return root / tiles.TILES / m[1], "application/octet-stream"
-        if m := re.fullmatch(r"pictures/([A-Za-z0-9_-]{11}\.jpg)", name):
+        if m := re.fullmatch(r"pictures/((?:at/[A-Za-z0-9_-]{11}_[0-9]{1,7}|[A-Za-z0-9_-]{11})\.jpg)", name):
             return root / "data/pictures" / m[1], "image/jpeg"
         if m := re.fullmatch(r"sound/([A-Za-z0-9_-]{11})", name):
             path = sounds.of(root, m[1])
@@ -725,14 +754,33 @@ class Handler(door.Handler):
             return lambda: d.trip(rest), True
         if kind == "stream" and re.fullmatch(r"[A-Za-z0-9_-]{11}", rest):
             return lambda: d.streams_page.stream(rest), True
+        if kind == "happened" and re.fullmatch(r"[A-Za-z0-9_-]{11}", rest):
+            return lambda: d.happened.of(rest), True
+        if kind == "stay" and re.fullmatch(r"[A-Za-z0-9_-]{11}", rest):
+            return lambda: d.where.stay(rest), True
+        if name == "checklist":
+            return lambda: d.checklist.overview(query), False
+        if name == "where":
+            return d.where.list, True
+        if kind == "sheet" and re.fullmatch(r"[0-9]{4}", rest):
+            return lambda: d.where.sheet(rest), True
         if name == "sort":
             return lambda: d.streams_page.list(query), False
         if name == "places":
             return lambda: d.counting.places(query), False
+        if name == "ideas":
+            return lambda: d.idealist.list(query), False
+        if name == "team":
+            return d.teamlist.list, True
+        if name == "placelist":
+            return lambda: d.placelist.list(query), False
+        if name == "wishes":
+            return lambda: d.wishlist.list(query), False
         if name in ("year", "month"):
             return lambda: {"year": d.years.list, "month": d.years.month}[name](query), False
         return {"state": (d.state, True), "counters": (d.counting.list, True), "suggested": (d.inbox.list, True), "asked": (d.asked, False), "proposed": (d.proposed, False), "trips": (d.trips, True),
-                "job": (d.job.state, False), "elsewhere": (lambda: d.elsewhere(_asked(query)), False), "streams": (lambda: d.streams(query.get("q")), False)}.get(name)
+                "job": (d.job.state, False), "elsewhere": (lambda: d.elsewhere(_asked(query)), False), "streams": (lambda: d.streams(query.get("q")), False),
+                "find": (lambda: d.where.find(query), False)}.get(name)
 
     def post(self, name, asked):
         d = self.server.desk
@@ -742,6 +790,9 @@ class Handler(door.Handler):
         do = do or {n: getattr(d.streams_page, n) for n in ("put", "out", "about", "chapters", "moment")}.get(name)
         do = do or {n: getattr(d.counting, n) for n in ("counter", "count", "challenge")}.get(name)
         do = do or {n: getattr(d.years, n) for n in ("pick", "word")}.get(name)
+        do = do or {n: getattr(d.where, n) for n in ("right", "rights", "aside", "goal", "own", "never", "nobody", "towns")}.get(name)
+        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "person": d.teamlist.person, "ask-server": d.teamlist.ask}.get(name)
+        do = do or {"tick": d.checklist.tick, "letread": d.happened.start, "noline": d.happened.refuse}.get(name)
         return do and (lambda: do(asked))
 
 
@@ -757,7 +808,7 @@ def run(root, port=0, browser=True, idle=door.IDLE, chdir=None):
     desk = server.desk
 
     def busy():
-        return desk.job.runs or desk.setup is not None and time.monotonic() - desk.setup.last < idle
+        return desk.job.runs or desk.happened.runs or desk.setup is not None and time.monotonic() - desk.setup.last < idle
     said = door.stay(server, "The admin's desk", root, browser, idle, busy)
     desk.close()
     if desk.job.runs:

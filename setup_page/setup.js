@@ -138,11 +138,11 @@ const STEPS = [{
 }, {
   id: "private", name: "Private", what: "what never appears, and what appears later", head: "What stays private?",
   lead: "Set before anything is on the site. Everything here can be taken back later.",
-  writes: () => ["Writes ", code("place_delay_days"), ", ", code("hide_nights"), ", ", code("hold_minutes"), " and ",
+  writes: () => ["Writes ", code("place_delay_days"), ", ", code("hide_nights"), ", ", code("hold_minutes"), ", ", code("hold_days"), " and ",
     code("keep_removed"), " in vodlore.toml, ", code("blocked_words"),
     " in data/overrides.toml."],
   short: (a) => [a.place_delay_days ? plural(a.place_delay_days, "day") : "places at once",
-    a.hide_nights ? "" : "nights on the map", a.hold_minutes ? "" : "hotel talk at once",
+    a.hide_nights ? "" : "nights on the map", a.hold_minutes ? a.place_delay_days < a.hold_days ? `hotel talk after ${plural(a.hold_days, "day")}` : "" : "hotel talk at once",
     `deleted streams ${a.keep_removed ? "stay" : "leave"}`,
     a.blocked_words.length ? `${plural(a.blocked_words.length, "word")} never appear${a.blocked_words.length === 1 ? "s" : ""}` : "",
   ].filter(Boolean).join(", "),
@@ -151,7 +151,7 @@ const STEPS = [{
     const soon = el("p", { className: "warned", role: "status" });
     const say = () => {
       const n = days.value === "" ? 14 : Number(days.value);
-      soon.textContent = n === 0 ? "With 0 the map and the search say where you are today. Please do not."
+      soon.textContent = n === 0 ? "With 0 the map and the search say where you are today. Only do it if every stream says so anyway."
         : n < 7 ? `Whoever looks is only ${plural(n, "day")} behind you. 14 is safer.` : "";
       soon.hidden = n >= 7;
     };
@@ -160,7 +160,8 @@ const STEPS = [{
     const nights = guard("hide_nights", a.hide_nights, "The map leaves out where you slept",
       "A day ends in a bed and the next one starts there. The line stops a few kilometres before, hotels and camps are not named.",
       "Every hotel is then on the map, and anybody sees which one you come back to. Please leave this on.");
-    const minutes = guard("hold_minutes", a.hold_minutes, "What a new stream says about hotels waits as long as its places",
+    const beds = el("input", { type: "number", id: "hold_days", min: 1, max: 3650, step: 1, value: a.hold_days });
+    const minutes = guard("hold_minutes", a.hold_minutes, "What a new stream says about hotels waits",
       "The minute around \"hotel\", \"check in\" and the like can not be searched before that, and some random minutes with it.",
       "The word \"hotel\" in the search box then finds tonight's hotel. Please leave this on.");
     const removed = eitherOr("keep_removed", "When you delete a stream on YouTube", false, a.keep_removed,
@@ -169,11 +170,12 @@ const STEPS = [{
     const words = wordList("blocked_words", a.blocked_words, "add a word or a name");
     return { parts: [el("div", {}, el("label", { className: "inline" }, "Places and routes appear ", days, " days after the stream"),
       small("A fresh route says where you are now. Days in one place appear together, after you left."), soon),
-    nights.box, minutes.box, removed.box,
+    nights.box, minutes.box, el("div", {}, el("label", { className: "inline" }, "Hotel talk can be found after ", beds, " days"),
+      small("Also when places show at once. Never sooner than the places.")), removed.box,
     el("div", { className: "field" }, el("label", { htmlFor: "blocked_words" }, "Words that never appear"), words.box,
       small("Gone from search, pages and suggestions. An own clip can still let a name be heard."))],
     read: () => ({ place_delay_days: days.value === "" ? null : Number(days.value), hide_nights: nights.read(),
-      hold_minutes: minutes.read(), keep_removed: removed.read(),
+      hold_minutes: minutes.read(), hold_days: beds.value === "" ? null : Number(beds.value), keep_removed: removed.read(),
       blocked_words: words.read() }) };
   },
 }, {

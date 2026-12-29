@@ -7,6 +7,7 @@ and stays there. This one starts with the public copy.
 ## Index (newest first)
 | # | Date | Title | Commits | Decisions |
 |---|---|---|---|---|
+| 0004 | 2026-12-29 | A page for every country, and the repairs of the first review | this commit | D-158 to D-181 |
 | 0003 | 2026-12-28 | Read before anybody else does | this commit | D-156, D-157 |
 | 0002 | 2026-12-28 | A site for people who have never seen it | this commit | D-148 to D-155 |
 | 0001 | 2026-12-28 | Maps that fans made, and a month on one card | this commit | D-146, D-147, D-144, D-123 |

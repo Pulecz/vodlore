@@ -71,7 +71,7 @@ function momentCards(videos, trips) {
         v.date || "", (m.tags || []).join(", ")].filter(Boolean).join(" - ")), foot);
     text.title = v.title;
     if (m.clip) box.appendChild(picture(m, v));      // of the moment itself; the other is the stream's
-    else if (v.pic) box.appendChild(streamPicture(m.v, v, { t: m.t, length: false }));
+    else if (v.pic || m.at) box.appendChild(streamPicture(m.v, v, { t: m.t, length: false, own: Boolean(m.at) }));
     box.appendChild(text);
     return box;
   }

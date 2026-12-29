@@ -34,6 +34,8 @@ const word = (text) => text;
 // "1 video", "3 videos"; the file of another language has the second one alone.
 const plural = (n, one, many = `${one}s`) => say(`{n} ${language === "en" && n === 1 ? one : many}`, { n });
 
+// 9 as "9th", for "9th country".
+const nth = (n) => (language !== "en" ? say("{n}th", { n }) : n + ({ one: "st", two: "nd", few: "rd" }[new Intl.PluralRules("en", { type: "ordinal" }).select(n)] || "th"));
 const onDay = (what, day) => (day == null ? what : say("{what}, day {n}", { what, n: day }));
 const yearName = (y) => (y === "undated" ? say("undated") : dayWords(`${y}-01-01`, { year: "numeric" }));
 const kmDrawn = (km, cut) => say(cut ? "{n} km drawn" : "{n} km", { n: Math.round(km) });
@@ -58,7 +60,7 @@ async function openLanguage(code) {
   const root = document.documentElement;
   root.classList.add("waiting");
   try {
-    const r = await fetch(`lang/${code}.json`, { signal: AbortSignal.timeout(5000) });
+    const r = await askData(`lang/${code}.json`, { timeout: 5000 });
     if (!r.ok) throw new Error(String(r.status));
     words = await r.json();
     [language, root.lang] = [code, code];

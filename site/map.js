@@ -13,6 +13,38 @@ const TURN = 4;         // degrees a second when the globe turns
 const VENDOR = new URL("vendor/", location.href).href;
 const DATA = new URL("data/", location.href).href;
 
+// A tile file, read through the page's queue. The library's own source asks at once and knows no
+// waiting; what it checks is checked here too.
+class QueuedTiles extends pmtiles.FetchSource {
+  async getBytes(from, length, signal, etag) {
+    const r = await askData(this.url, { signal, headers: { range: `bytes=${from}-${from + length - 1}` },
+      cache: this.mustReload ? "reload" : this.chromeWindowsNoCache ? "no-store" : "default",
+      accept: (a) => {
+        if (a.status === 200 && !(Number(a.headers.get("Content-Length") || NaN) <= length)) {
+          throw new Error("the web server sends whole files only, no ranges");
+        }
+        if (!a.ok && a.status !== 416) throw new Error(`${this.url.split("/").pop()}: ${a.status}`);
+      } });
+    let tag = r.headers.get("Etag");
+    if (tag && tag.startsWith("W/")) tag = null;
+    if (r.status === 416 || (etag && tag !== etag)) {        // the file was changed under the page
+      this.mustReload = true;
+      throw new pmtiles.EtagMismatch(`${this.url.split("/").pop()} is another file now`);
+    }
+    return { data: await r.arrayBuffer(), etag: tag || undefined, cacheControl: r.headers.get("Cache-Control") || undefined,
+      expires: r.headers.get("Expires") || undefined };
+  }
+}
+
+const tileFiles = new pmtiles.Protocol();
+
+// The address of a tile file for the map library, which then finds it here.
+function tileFile(name) {
+  const url = `${DATA}tiles/${name}`;
+  if (!tileFiles.get(url)) tileFiles.add(new pmtiles.PMTiles(new QueuedTiles(url)));
+  return `pmtiles://${url}`;
+}
+
 (async function () {
   const [meta, videos, collections] = await Promise.all(
     ["meta", "videos", "collections"].map((n) => loadData(`${n}.json`)));
@@ -108,13 +140,13 @@ const DATA = new URL("data/", location.href).href;
       background: css("--sea"), water: css("--sea"), earth: css("--panel") };
     const layers = [];
     if (photo) {
-      sources.photo = { type: "raster", url: `pmtiles://${DATA}tiles/${meta.satellite_tiles}`,
+      sources.photo = { type: "raster", url: tileFile(meta.satellite_tiles),
         tileSize: 512 };
       layers.push({ id: "photo", type: "raster", source: "photo",
         paint: { "raster-fade-duration": 0 } });
     }
     if (meta.world_tiles) {
-      sources.globe = { type: "vector", url: `pmtiles://${DATA}tiles/${meta.world_tiles}` };
+      sources.globe = { type: "vector", url: tileFile(meta.world_tiles) };
       // over the picture only the borders and names of the drawn map are left
       const seen = basemaps.layers("globe", photo ? basemaps.namedFlavor("dark") : flavor, { lang: language })
         .filter((l) => !photo || l.type === "symbol" || l.id.startsWith("boundaries"))
@@ -138,7 +170,7 @@ const DATA = new URL("data/", location.href).href;
     }
     for (const t of world ? [] : trips.filter((x) => x.tiles)) {
       const id = `tiles-${t.slug}`;
-      sources[id] = { type: "vector", url: `pmtiles://${DATA}tiles/${t.slug}.pmtiles` };
+      sources[id] = { type: "vector", url: tileFile(`${t.slug}.pmtiles`) };
       // the background would cover the globe; ids repeat per trip; below zoom 7 the globe rules
       layers.push(...basemaps.layers(id, flavor, { lang: language })
         .filter((l) => l.type !== "background")
@@ -197,7 +229,7 @@ const DATA = new URL("data/", location.href).href;
   }
 
   function makeMap() {
-    maplibregl.addProtocol("pmtiles", new pmtiles.Protocol().tile);
+    maplibregl.addProtocol("pmtiles", tileFiles.tile);
     const options = { container: "map", style: style(), attributionControl: false,
       renderWorldCopies: false, ...(view === "countries" ? { center: [20, 20], zoom: farZoom() }
         : { bounds: unionBox(trips.map((t) => t.bbox)), fitBoundsOptions: { padding: 60 } }) };
@@ -230,9 +262,25 @@ const DATA = new URL("data/", location.href).href;
       m.on("mouseenter", layer, () => { m.getCanvas().style.cursor = "pointer"; });
       m.on("mouseleave", layer, () => { m.getCanvas().style.cursor = ""; });
     }
+    // What a country is, under the mouse; the globe waits while somebody reads. A finger opens the card, which
+    // says the same and has the links.
+    const tip = countries && mapTip(byId("map-box")), finger = (e) => e.originalEvent.pointerType === "touch" || matchMedia("(hover: none)").matches;
+    const under = (e) => m.queryRenderedFeatures(e.point, { layers: ["country"] });
+    if (tip) {
+      m.on("mousemove", (e) => {
+        const lines = view === "countries" && !finger(e) && !e.originalEvent.buttons && m.getLayer("country") && countries.tip(under(e));
+        globe.wait(Boolean(lines));
+        if (lines) tip.show(lines, e.originalEvent.clientX, e.originalEvent.clientY);
+        else tip.hide();
+      });
+      m.on("mouseout", () => { globe.wait(false); tip.hide(); });
+      m.on("movestart", tip.hide);
+    }
     m.on("click", (e) => {
       if (view === "countries") {
-        const box = countries.click(m.queryRenderedFeatures(e.point, { layers: ["country"] }));
+        const page = !finger(e) && countries.page(under(e));
+        if (page) { location.href = page; return; }
+        const box = countries.click(under(e));
         if (popup) popup.remove();
         if (box) popup = new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(e.lngLat).setDOMContent(box).addTo(m);
         return;
@@ -360,7 +408,7 @@ const DATA = new URL("data/", location.href).href;
   // draws fewer than 30 frames a second.
   function mountTurning() {
     const button = byId("turn");
-    let run = 0;                              // the turn that is on; 0 = it stands still
+    let run = 0, waits = false;               // the turn that is on; 0 = it stands still
     const paint = () => {
       button.setAttribute("aria-pressed", String(run > 0));
       button.setAttribute("aria-label", say(run ? "Stop turning" : "Turn the globe"));
@@ -379,7 +427,7 @@ const DATA = new URL("data/", location.href).href;
       const frame = (now) => {
         if (run !== mine) return;
         if (!keepsUp(now)) { stop(); return; }
-        if (last !== null) {
+        if (last !== null && !waits) {
           const c = map.getCenter();
           map.jumpTo({ center: [c.lng - Math.min(now - last, 100) / 1000 * TURN, c.lat] });
         }
@@ -399,7 +447,7 @@ const DATA = new URL("data/", location.href).href;
     }
     map.getCanvas().addEventListener("keydown", stop);
     paint();
-    return { start, stop };
+    return { start, stop, wait: (on) => { waits = on; } };
   }
 
   // Put the current trip and day on the map. The style may still be loading: a source that

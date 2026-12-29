@@ -53,21 +53,22 @@ def test_update_full_chain_then_skip(env, capsys):
     yt.expect(stdout=flat("A" * 11))     # tick 2: channel unchanged
     cli.main(["-C", str(root), "update"])
     assert "export skipped" in capsys.readouterr().out
-    assert not (root / archive.LOCK_NAME).exists()
+    assert not archive.Lock(root).busy()
 
 
 @pytest.mark.parametrize("curl", [True, False])
 def test_update_gets_pictures_within_its_limit_and_exports_without_them(env, capsys, monkeypatch, curl):
     root, yt = env
     asked = []
-    monkeypatch.setattr(pictures, "_get", lambda yid, tmp, where: asked.append(yid) or 429)
+    monkeypatch.setattr(pictures, "get", lambda url, tmp, most: asked.append(url.split("/")[-2]) or 429)
+    monkeypatch.setattr(pictures, "URL", "https://i.ytimg.com/vi/{}/{}.jpg")
     if not curl:
         which = pictures.shutil.which
         monkeypatch.setattr(pictures.shutil, "which", lambda name: None if name == "curl" else which(name))
     monkeypatch.setattr(pictures, "wanted", lambda conn, root: ["A" * 11, "B" * 11])
     limits = []
     fetch = pictures.fetch
-    monkeypatch.setattr(pictures, "fetch", lambda conn, root, limit=None, waiting=(): limits.append(limit) or fetch(conn, root, limit))
+    monkeypatch.setattr(pictures, "fetch", lambda conn, root, limit=None, dry=False, waiting=(): limits.append(limit) or fetch(conn, root, limit))
     yt.expect(stdout=flat("A" * 11, "B" * 11))
     expect_video(yt, root, "A" * 11)
     cli.main(["-C", str(root), "update", "--limit", "1"])
@@ -113,7 +114,7 @@ def test_update_halt_exits_nonzero_lock_released(env, capsys):
     yt.expect(stderr="ERROR: HTTP Error 429", code=1)   # 2nd consecutive -> halt
     with pytest.raises(SystemExit, match="halting"):
         cli.main(["-C", str(root), "update"])
-    assert not (root / archive.LOCK_NAME).exists()      # lock never left behind
+    assert not archive.Lock(root).busy()      # lock never left behind
 
     # next tick resumes: discover again, both videos still pending -> fetched
     yt.expect(stdout=flat("A" * 11, "B" * 11))

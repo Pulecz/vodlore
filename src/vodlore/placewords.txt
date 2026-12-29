@@ -1,0 +1,93 @@
+# Words that name a country when people talk (D-160). One line per country: code: word word ...
+# Single words as the index holds them: small letters, no accents. The country's own name comes
+# from the list of countries. Left out are words that mean something else more often (turkey,
+# jordan, chad, won, dollars, kiwi, polish). A name of several words stands with its rarest one.
+AE: dubai dhabi emirates dirham
+AL: albanian tirana
+AM: armenian yerevan
+AR: argentinian aires
+AT: austrian vienna salzburg innsbruck hallstatt
+AU: australian australians sydney melbourne brisbane perth tasmania
+AZ: baku azerbaijani
+BA: bosnia bosnian sarajevo mostar
+BE: belgian brussels bruges antwerp ghent
+BG: bulgarian
+BN: bruneian
+BR: brazilian paulo janeiro
+CA: canadian canadians toronto vancouver montreal quebec ottawa calgary banff niagara
+CH: swiss zurich geneva interlaken lucerne zermatt
+CL: chilean santiago
+CN: china chinese beijing shanghai shenzhen guangzhou chengdu chongqing yuan
+CO: colombian bogota medellin
+CR: rica
+CU: cuban havana
+CY: cypriot nicosia
+CZ: czech prague brno czechia
+DE: german germans berlin munich hamburg cologne frankfurt dusseldorf stuttgart leipzig dresden
+DK: danish copenhagen
+EE: estonian tallinn
+EG: egyptian cairo giza
+ES: spanish barcelona madrid seville valencia mallorca ibiza tenerife granada
+FI: finnish helsinki lapland rovaniemi
+FO: faroe
+FR: french paris marseille lyon bordeaux strasbourg
+GB: british england scotland wales london edinburgh manchester liverpool glasgow uk
+GE: georgian tbilisi batumi
+GR: greek athens santorini mykonos thessaloniki
+HK: kong kowloon
+HR: croatian zagreb dubrovnik zadar
+HU: hungarian budapest forint
+ID: indonesian bali jakarta ubud rupiah
+IE: irish dublin galway
+IL: israeli aviv jerusalem
+IN: indian indians delhi mumbai rupees
+IS: icelandic reykjavik
+IT: italian italians rome milan venice florence naples sicily pisa bologna sardinia
+JP: japanese tokyo osaka kyoto hokkaido sapporo shibuya shinjuku akihabara okinawa fukuoka nagoya hiroshima yokohama kobe sendai yen shinkansen konbini
+KE: kenyan nairobi
+KH: cambodian phnom siem angkor
+KR: korea korean koreans seoul busan incheon jeju gangnam hongdae itaewon myeongdong daegu daejeon gwangju gyeongju sokcho
+KZ: kazakh almaty astana
+LA: laotian vientiane prabang
+LK: lanka lankan colombo
+LT: lithuanian vilnius kaunas
+LV: latvian riga
+MA: moroccan marrakech marrakesh casablanca
+MD: moldovan chisinau
+ME: montenegrin kotor budva
+MK: macedonia macedonian skopje ohrid
+MN: mongolian ulaanbaatar
+MO: macau macao
+MV: maldivian
+MX: mexican mexicans cancun tijuana tulum oaxaca
+MY: malaysian lumpur penang ringgit langkawi
+NL: dutch amsterdam rotterdam utrecht holland hague
+NO: norwegian norwegians oslo bergen tromso lofoten
+NP: nepali nepalese kathmandu
+NZ: zealand auckland queenstown wellington
+OM: muscat omani
+PE: peruvian picchu cusco
+PH: filipino filipinos manila cebu boracay palawan
+PL: warsaw krakow gdansk wroclaw zloty
+PT: portuguese lisbon porto algarve madeira
+QA: doha qatari
+RO: romanian bucharest transylvania brasov
+RS: serbian belgrade
+RU: russian russians moscow
+SA: saudi riyadh jeddah
+SE: swedish stockholm gothenburg malmo
+SG: singaporean singaporeans sentosa
+SI: slovenian ljubljana
+SK: slovak slovakian bratislava
+TH: thai thais bangkok phuket pattaya chiang krabi samui baht
+TN: tunisian tunis
+TR: turkish istanbul cappadocia ankara antalya lira
+TW: taiwanese taipei kaohsiung taichung tainan hualien taroko ximending
+TZ: tanzanian zanzibar
+UA: ukrainian kyiv kiev odessa lviv
+US: america american americans texas austin california angeles york vegas hollywood francisco diego seattle chicago houston dallas florida miami hawaii honolulu arizona utah colorado denver boston orleans nashville oregon manhattan brooklyn
+UZ: uzbek tashkent samarkand bukhara
+VA: vatican
+VN: vietnamese hanoi saigon
+XK: pristina kosovan
+ZA: johannesburg

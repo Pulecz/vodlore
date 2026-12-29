@@ -146,7 +146,7 @@ def test_a_failing_server_is_named_and_never_a_translation(tmp_path, reply, says
         with pytest.raises(SystemExit, match=says):
             cli.main(["-C", str(root), "translate"])
     assert not srt(root, C).exists()
-    assert not (root / ".vodlore-translate.lock").exists()
+    assert not archive.Lock(root, ".vodlore-translate.lock").busy()
 
 
 def test_a_cut_answer_counts_as_a_bad_one():
@@ -201,3 +201,7 @@ def test_lines_end_at_a_pause_a_full_stop_or_a_length_and_tags_are_left_out():
 def test_only_the_same_numbers_in_order_are_an_answer(text):
     assert translate.parse_reply(text, 2) is None
     assert translate.parse_reply("1\ta\n\n2\tb\n", 2) == {0: "a", 1: "b"}
+
+
+def test_a_raised_two_is_no_number():
+    assert translate.parse_reply("1\tone\n\u00b2\ttwo", 2) is None and translate.parse_reply("1\tone\n2\ttwo", 2) == {0: "one", 1: "two"}

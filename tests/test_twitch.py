@@ -237,3 +237,35 @@ def test_clips_on_the_desk(desk, arch):  # noqa: F811
     assert proposals.of_clips(conn, twitch.read(arch), {proposals.key(A, 300)}, [(A, 500)])[0]["clip"]["title"] == "The same"
     conn.close()
 
+
+def deaf(run, *names):
+    """vid2text ends with an error for these clips."""
+    path = run.home / "vid2text"
+    path.write_text(path.read_text().replace("words = json", f"if clip.read_bytes().decode() in {names!r}:\n    sys.exit('no speech')\nwords = json", 1))
+
+
+def test_a_clip_that_can_not_be_heard_does_not_end_every_run(run, capsys):
+    run.clips(Noise=[], Boat=SAID, Hum=[])
+    deaf(run, "Noise", "Hum")
+    assert run() == {"heard": 1, "found": 1, "why": ""}
+    assert "not heard" in capsys.readouterr().out and {i: c.get("deaf") for i, c in twitch.read(run.root).items()} == {"10": 1, "11": None, "12": 1}
+    run(), run()
+    before = len(run.asked())
+    assert run()["heard"] == 0 and len(run.asked()) == before + 1, "three times are enough"
+
+
+def test_three_in_a_row_are_the_program_and_not_the_clips(run):
+    run.clips(One=[], Two=[], Three=[], Boat=SAID)
+    deaf(run, "One", "Two", "Three", "Boat")
+    done = run()
+    assert done["heard"] == 0 and "3 clips in a row could not be heard" in done["why"] and "no speech" in done["why"]
+    assert "13" not in twitch.read(run.root), "the next ones are not even loaded"
+    good = (run.home / "vid2text").read_text().replace(", 'Boat'", "")
+    (run.home / "vid2text").write_text(good)
+    assert run()["found"] == 1, "those three do not stand before the next one again"
+
+
+def test_a_clip_that_is_too_large_is_refused(run, monkeypatch):
+    monkeypatch.setattr(twitch, "CLIP_BYTES", 3)
+    assert run()["heard"] == 0 and "3" in run.asked()[-1]
+    assert twitch.read(run.root) == {}

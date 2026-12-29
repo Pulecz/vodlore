@@ -10,15 +10,21 @@ from pathlib import Path
 
 from . import __version__, archive, collections as collections_mod, db
 from . import export as export_mod, fetch as fetch_mod, geo, indexer, ingest as ingest_mod
-from . import clips, listen, moments, nights, pictures, places, report, satellite, subs as subs_mod, supercut, takeout, tiles, translate, twitch
-from . import recap, settle
+from . import clips, frames, listen, moments, nights, pictures, places, reading, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, translate, twitch
+from . import happened, recap, sending, settle, ui
 
 
 def cmd_super(args):
     root, cfg, conn = _open_archive(args)
     _apply_cookies(args, cfg)
-    supercut.cmd_super(conn, cfg, root, args)
+    with archive.public():                 # the video is the operator's; data/ around the clips is shut
+        supercut.cmd_super(conn, cfg, root, args)
     conn.close()
+
+
+def cmd_subs(args):
+    with archive.public():
+        subs_mod.cmd_subs(args)
 
 
 def cmd_search(args):
@@ -50,7 +56,7 @@ def cmd_discover(args):
     root, cfg, conn = _open_archive(args)
     _apply_cookies(args, cfg)
     with archive.Lock(root):
-        fetch_mod.discover(conn, cfg)
+        fetch_mod.discover(conn, cfg, many=args.many_removed)
         settle.corrections(conn, cfg, root)  # new rows may match pending override entries
     conn.close()
 
@@ -88,13 +94,17 @@ def cmd_update(args):
     the checkpoint, the next tick resumes exactly where this one died."""
     root, cfg, conn = _open_archive(args)
     _apply_cookies(args, cfg)
+    for sentence in archive.git_tells(root):
+        ui.warn(sentence)
     with archive.Lock(root):
         fetch_mod.discover(conn, cfg)
+        if sending.ready(root):
+            sending.tell(conn, root)
         settle.corrections(conn, cfg, root)
         settle.files(conn, root)
         fetch_mod.fetch(conn, cfg, root, limit=args.limit)
         indexer.index(conn, cfg, root)
-        pictures.fetch(conn, root, limit=args.limit, waiting=geo.fresh(conn, geo.place_limit(cfg)))    # a refusal is told and stops nothing else
+        _pictures(conn, cfg, root, args.limit)                       # a refusal is told and stops nothing else
         (dirty,) = conn.execute(
             "SELECT (SELECT count(*) FROM videos WHERE export_dirty=1) "
             "+ (SELECT count(*) FROM dirty_words)").fetchone()
@@ -142,22 +152,35 @@ def cmd_tiles(args):
     root, cfg, conn = _open_archive(args)
     if args.satellite:               # minutes of work beside the database: no archive lock
         conn.close()
-        with archive.Lock(root, "satellite"):
+        with archive.Lock(root, ".vodlore-satellite.lock"):
             satellite.make(root, dry=args.dry_run)
         return
     with archive.Lock(root):
         settle.files(conn, root)
         tiles.cut(conn, root, slug=args.slug, world=args.world, source=args.source,
-                  dry=args.dry_run)
+                  dry=args.dry_run, hide=nights.on(cfg))
     conn.close()
 
 
 def cmd_places(args):
     root, cfg, conn = _open_archive(args)
+    if args.plcmd == "read":              # runs for hours: a lock of its own, like `translate`
+        conn.execute("PRAGMA busy_timeout=600000")
+        try:
+            with archive.Lock(root, ".vodlore-translate.lock"):
+                none = reading.read(conn, cfg, limit=args.limit, year=args.year)
+        except translate.ModelError as e:
+            raise SystemExit(f"places read: {e}")
+        except KeyboardInterrupt:
+            raise SystemExit("\nplaces read: stopped; every answer so far is kept, the same command goes on from here")
+        conn.close()
+        sys.exit(1 if none else None)
     with archive.Lock(root):
         settle.corrections(conn, cfg, root)
         if args.plcmd == "suggest":
             places.suggest(conn, root, code=args.code, alone=args.alone)
+        elif args.plcmd == "stays":
+            stays.show(conn, root, year=args.year)
         elif args.plcmd == "confirm":
             if args.single_flag == args.trips:
                 raise SystemExit("places confirm: name one of --single-flag and --trips")
@@ -204,11 +227,18 @@ def cmd_recap(args):
     conn.close()
 
 
+def _pictures(conn, cfg, root, limit, dry=False):
+    """Those of the streams, then those of a second; after a refusal nothing more is asked for."""
+    waiting = geo.fresh(conn, geo.place_limit(cfg))
+    return (pictures.fetch(conn, root, limit=limit, dry=dry, waiting=waiting)
+            and frames.fetch(conn, root, frames.spots(conn, takeout.never_random(cfg), waiting, takeout.hotel_words(cfg), sights.moved(root)), limit, dry))
+
+
 def cmd_pictures(args):
     root, cfg, conn = _open_archive(args)
     with archive.Lock(root):
         settle.corrections(conn, cfg, root)
-        done = pictures.fetch(conn, root, limit=args.limit, dry=args.dry_run, waiting=geo.fresh(conn, geo.place_limit(cfg)))
+        done = _pictures(conn, cfg, root, args.limit, args.dry_run)
     conn.close()
     if not done:
         raise SystemExit(1)
@@ -218,7 +248,7 @@ def cmd_clips(args):
     root, cfg, conn = _open_archive(args)
     with archive.Lock(root):
         settle.corrections(conn, cfg, root)
-    with archive.Lock(root, "clips"):         # minutes of work beside the database
+    with archive.Lock(root, ".vodlore-clips.lock"):         # minutes of work beside the database
         failed = clips.make(conn, cfg, root, dry=args.dry_run, limit=args.limit)
     conn.close()
     if failed:
@@ -238,6 +268,21 @@ def cmd_translate(args):
         raise SystemExit(f"translate: {e}")
     conn.close()
     sys.exit(1 if failed else None)
+
+
+def cmd_read(args):
+    """What happened in a stream (T-116); beside `update`, with the lock of the other model runs."""
+    root, cfg, conn = _open_archive(args)
+    conn.execute("PRAGMA busy_timeout=600000")
+    try:
+        with archive.Lock(root, ".vodlore-translate.lock"):
+            lost = happened.read(conn, cfg, ids=args.ids, limit=args.limit, year=args.year)
+    except translate.ModelError as e:
+        raise SystemExit(f"read: {e}")
+    except KeyboardInterrupt:
+        raise SystemExit("\nread: stopped; every stream that was done is kept, the same command goes on from here")
+    conn.close()
+    sys.exit(1 if lost else None)
 
 
 def cmd_listen(args):
@@ -269,6 +314,19 @@ def cmd_takeout_suggest(args):
     _, _, conn = _open_archive(args)
     takeout.suggest(conn, args.query)
     conn.close()
+
+
+def cmd_receive_setup(args):
+    root = archive.find_root(args.chdir)
+    print(sending.steps(root, sending.setup(root, args.site)))
+
+
+def cmd_receive_sync(args):
+    root, _, conn = _open_archive(args)
+    with archive.Lock(root):
+        done = sending.tell(conn, root)
+    conn.close()
+    sys.exit(None if done else 1)
 
 
 def cmd_suggestions_import(args):
@@ -352,7 +410,7 @@ def main(argv=None):
                     help="merge an ASR-repeated word within N seconds (0 = keep all; default 0.5)")
     sb.add_argument("--censor", default=subs_mod.CENSOR_TOKEN,
                     help='replace YouTube "[ __ ]" bleeps (default "[censored]")')
-    sb.set_defaults(func=subs_mod.cmd_subs)
+    sb.set_defaults(func=cmd_subs)
 
     c = sub.add_parser("super", help="build a supercut of a word/phrase from the "
                        "archive (fetches missing clip ranges into data/clips/)")
@@ -391,6 +449,8 @@ def main(argv=None):
                        help="yt-dlp channel scan -> upsert video rows, stamp removals")
     d.add_argument("--cookies", metavar="PATH",
                    help="Netscape cookie file for this run (overrides [ytdlp] cookies)")
+    d.add_argument("--many-removed", action="store_true",
+                   help="note videos as removed even when a tenth of the channel is gone")
     d.set_defaults(func=cmd_discover)
 
     f = sub.add_parser("fetch",
@@ -507,6 +567,14 @@ def main(argv=None):
     tw.add_argument("--dry-run", action="store_true", help="list the new clips, load nothing")
     tw.set_defaults(func=cmd_twitch)
 
+    rc = sub.add_parser("receive", help="what people send to the site with a Discord login: the program for your server, and the way from there")
+    rcsub = rc.add_subparsers(dest="rccmd", required=True)
+    rs = rcsub.add_parser("setup", help="write the program, its settings and a key into data/sending/")
+    rs.add_argument("--site", required=True, metavar="URL", help="the address of the site, https://.../")
+    rs.set_defaults(func=cmd_receive_setup)
+    ry = rcsub.add_parser("sync", help="tell the server who is on the team, take what they said yes to; `update` does it, too")
+    ry.set_defaults(func=cmd_receive_sync)
+
     tr = sub.add_parser("translate", help="translate caption tracks with a local model "
                         "into data/translated/ (the [translate] list in vodlore.toml)")
     tr.add_argument("ids", nargs="*", metavar="ID", help="only these videos (youtube ids)")
@@ -517,12 +585,24 @@ def main(argv=None):
                     help="also make again what was made from an older caption file")
     tr.set_defaults(func=cmd_translate)
 
+    rd = sub.add_parser("read", help="let the local model read what happened in a stream, for the desk alone: "
+                        "lines from which you make moments and challenges")
+    rd.add_argument("ids", nargs="*", metavar="ID", help="only these videos (youtube ids); one that was read is read again")
+    rd.add_argument("--limit", type=int, metavar="N", help="read N streams, the newest first")
+    rd.add_argument("--year", help="only streams of this year")
+    rd.set_defaults(func=cmd_read)
+
     pl = sub.add_parser("places", help="countries visited (data/diary/places.toml)")
     plsub = pl.add_subparsers(dest="plcmd", required=True)
     ps = plsub.add_parser("suggest", help="which countries the titles name; writes nothing")
     ps.add_argument("code", nargs="?", help="list the titles of this country, e.g. KR")
     ps.add_argument("--alone", action="store_true", help="list single flags with no other "
                     "stream of their country within two weeks (often a plan, not a visit)")
+    py = plsub.add_parser("stays", help="where the streamer seems to have been, from when to when; writes nothing")
+    pd = plsub.add_parser("read", help="let the local model read where each stream was; it only proposes (hours, can be stopped)")
+    pd.add_argument("--limit", type=int, metavar="N", help="stop after N streams")
+    for p in (py, pd):
+        p.add_argument("--year", metavar="YYYY", help="only this year")
     pc = plsub.add_parser("confirm", help="write many visits in one go")
     pc.add_argument("what", nargs="?", help="only this country code, or with --trips this trip")
     pc.add_argument("--single-flag", action="store_true", help="titles with exactly one flag")
@@ -619,7 +699,8 @@ def main(argv=None):
     ex.set_defaults(func=cmd_export)
 
     args = ap.parse_args(argv)
-    args.func(args)
+    with archive.private(), ui.plain_output():
+        args.func(args)
 
 
 if __name__ == "__main__":

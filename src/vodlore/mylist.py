@@ -85,7 +85,7 @@ def read(path):
 def matched(conn, path, pre, post):
     """The moments as supercut._matches gives them, one row for each, in the order of the list.
     What the site keeps to itself stays out of a video too, whoever wrote the list."""
-    out = []
+    out, blocked = [], takeout.blocked_of(conn)
     for yid, t, n, title in read(Path(path))["moments"]:
         row = conn.execute(f"SELECT {EFF_DATE}, duration, local_path, yt_removed_at IS NOT NULL, cuts, held, off_site "
                            "FROM videos WHERE youtube_id=?", (yid,)).fetchone()
@@ -102,6 +102,6 @@ def matched(conn, path, pre, post):
         elif b <= a or dur and t >= dur:
             warn(f"{at}: the stream is over before that - left out")
         else:
-            out.append((yid, date, dur, local, removed, [(a, b, title)]))
+            out.append((yid, date, dur, local, removed, [(a, b, takeout.clean(title, blocked))]))
     return out
 

@@ -276,6 +276,15 @@ test("countryRows: visited, only passed through, or still to go, by the end of a
   assert.ok(!name("CD", "Dem. Rep. Congo").includes("Rep."));
 });
 
+test("ownCount: the newest own count by the end of a year, or none", () => {
+  const own = [[12, "2022-05-06"], [19, "2023-07-08", 7, 65], [40, "2024-09-10", 9, 4321]];
+  assert.deepEqual(L.ownCount(own), { n: 40, day: "2024-09-10", v: 9, t: 4321 });
+  assert.deepEqual(L.ownCount(own, "2023"), { n: 19, day: "2023-07-08", v: 7, t: 65 });
+  assert.equal(L.ownCount(own, "2022").v, undefined);
+  assert.equal(L.ownCount(own, "2021"), null);
+  assert.equal(L.ownCount(undefined), null);
+});
+
 test("streamName: a row says the day and the part once, and never an empty name", () => {
   const cases = JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/titles.json"), "utf8"));
   for (const [title, date, name, part] of cases) {

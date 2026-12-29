@@ -8,7 +8,7 @@ successful probe (contentless_delete needs SQLite >= 3.43); consumers check
 has_fts() once per connection.
 """
 
-import hashlib, json, re, sqlite3, zlib
+import contextlib, hashlib, json, os, re, secrets, sqlite3, stat, sys, zlib
 from datetime import date as _date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -232,6 +232,50 @@ CREATE TABLE geo_beds (collection_id INTEGER NOT NULL, name TEXT NOT NULL, lat R
   lng REAL NOT NULL, bed INTEGER NOT NULL, PRIMARY KEY (collection_id, name, lat, lng)) WITHOUT ROWID;
 """
 
+# v18 (D-159): what a person checked about a stream, from data/checks/ (checks.py)
+SCHEMA_V18 = """
+CREATE TABLE checks (video_id INTEGER NOT NULL, point TEXT NOT NULL, day TEXT NOT NULL,
+  by TEXT NOT NULL, was TEXT NOT NULL, PRIMARY KEY (point, video_id)) WITHOUT ROWID;
+"""
+
+# v19 (D-160): where the local model thinks a stream was (reading.py). A proposal: no export reads it
+SCHEMA_V19 = """
+CREATE TABLE read_where (video_id INTEGER PRIMARY KEY, country TEXT NOT NULL, crossed TEXT NOT NULL,
+  certainty TEXT NOT NULL, t INTEGER, said TEXT, asked TEXT NOT NULL, maker TEXT NOT NULL);
+"""
+
+# v20 (T-116): what the local model says happened in a stream (happened.py), for the desk alone. A
+# line can name a hotel: no export reads these tables
+SCHEMA_V20 = """
+CREATE TABLE happened (video_id INTEGER NOT NULL, t INTEGER NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('happened','challenges')), what TEXT NOT NULL,
+  status TEXT NOT NULL,            -- of a challenge: done, failed or open; else ''
+  said TEXT NOT NULL,              -- the captions there
+  refused INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (video_id, t, kind, what)) WITHOUT ROWID;
+CREATE TABLE read_happened (video_id INTEGER PRIMARY KEY, day TEXT NOT NULL, parts INTEGER NOT NULL,
+  asked TEXT NOT NULL, maker TEXT NOT NULL);
+"""
+
+# v21 (D-164): the towns of each stream, from data/diary/towns.toml
+SCHEMA_V21 = """
+CREATE TABLE towns (video_id INTEGER NOT NULL, country TEXT NOT NULL, name TEXT NOT NULL,
+  lat REAL NOT NULL, lon REAL NOT NULL, PRIMARY KEY (video_id, country, name)) WITHOUT ROWID;
+"""
+
+# v22 (T-127): the lines in which somebody may say what they want to do one day (wishes.py), for the
+# desk alone, and what was read of each stream. No export reads these tables
+SCHEMA_V22 = """
+CREATE TABLE wished (video_id INTEGER NOT NULL, t INTEGER NOT NULL, country TEXT NOT NULL, text TEXT NOT NULL,
+  strong INTEGER NOT NULL, PRIMARY KEY (video_id, t)) WITHOUT ROWID;
+CREATE TABLE read_wished (video_id INTEGER PRIMARY KEY, seen TEXT NOT NULL);
+"""
+
+
+# v23 (D-170): a random value that never leaves this computer; the site's ids of counters are made with it
+def _schema_v23(conn):
+    conn.execute("CREATE TABLE site_secret (value TEXT NOT NULL)")
+    conn.execute("INSERT INTO site_secret VALUES (?)", (secrets.token_hex(16),))
+
 
 def ran(conn, what, began):
     """Note that `what` ('index' or 'export') went through; `began` = time.time() at its start."""
@@ -252,16 +296,41 @@ def _schema_v12(conn):
 # MIGRATIONS[n] takes user_version n -> n+1; a step is a SQL script or a callable(conn)
 MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, _schema_v3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
               SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
-              _schema_v12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17]
+              _schema_v12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
+              SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, _schema_v23]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 FTS_DDL = ("CREATE VIRTUAL TABLE fts USING fts5(text, content='', contentless_delete=1,"
            " tokenize = \"unicode61 tokenchars ''''\")")
 
 
+def _alone(path):
+    """The database and data/ beside it are for their owner (D-171). An archive from before has them open;
+    a link is left alone, for what it leads to may be meant for others."""
+    path, opened = Path(path), []
+    for p in (*sorted(path.parent.glob(path.name + "*")), *sorted(path.parent.glob("vodlore.toml*")), path.parent / "data"):
+        try:
+            mode = p.lstat().st_mode
+            if not stat.S_ISLNK(mode) and mode & 0o077:
+                p.chmod(mode & 0o700)
+                opened.append(p.name)
+        except OSError:                       # gone since, or another user's: then it is theirs to close
+            continue
+    if opened:
+        own = [n for n in opened if not any(n.startswith(f"{x}{c}") for x in opened for c in ".-")]
+        copies = f" and {len(opened) - len(own)} copies or side files of them" if len(own) < len(opened) else ""
+        print(f"{path.parent}: other users of this computer could read {', '.join(own)}{copies}, where every private place stands; "
+              f"now only you can", file=sys.stderr)
+
+
 def connect(path):
     """Open (and auto-migrate) an archive DB."""
+    new = not Path(path).exists()
     conn = sqlite3.connect(path)
+    if new:
+        os.chmod(path, 0o600)
+    else:
+        _alone(path)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
@@ -333,6 +402,21 @@ def write_if_changed(path, data):
 _LIVE = ("was_live", "is_live", "post_live")
 
 
+def text_of(v, most=300):
+    """A text of an info.json as one line without signs that do something; None when it is no text."""
+    return " ".join("".join(c for c in v if c.isprintable() or c.isspace() or c in "\u200c\u200d").split())[:most] if isinstance(v, str) else None
+
+
+def number_of(v, below=10 ** 6):
+    """A number of an info.json from 0 to `below`, None for all else: NaN, a word, 400 digits."""
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < below else None
+
+
+def of_info(info):
+    """(title, channel_id, channel_name, duration) of an info.json or of a line of a scan."""
+    return (text_of(info.get("title")) or None, text_of(info.get("channel_id")), text_of(info.get("channel") or info.get("uploader")), number_of(info.get("duration")))
+
+
 def stream_date_from_info(info):
     """(stream_ts, stream_date, date_source) from a yt-dlp info dict - the part of
     the date chain that needs metadata (D-038; the title date ranks above it and is
@@ -347,7 +431,7 @@ def stream_date_from_info(info):
     date_override is NOT applied here - it lives in its own column and wins at
     query/export time (COALESCE), so removing an override needs no re-derive.
     """
-    rel, ts = info.get("release_timestamp"), info.get("timestamp")
+    rel, ts = (number_of(info.get(k), below=2 ** 32) for k in ("release_timestamp", "timestamp"))      # until 2106
     if rel is not None or ts is not None:
         t = int(rel if rel is not None else ts)
         live = (rel is not None or info.get("was_live")
@@ -355,8 +439,9 @@ def stream_date_from_info(info):
         day = datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%d")
         return t, day, "stream" if live else "upload-approx"
     upload = info.get("upload_date")  # 'YYYYMMDD'
-    if upload:
-        return None, f"{upload[:4]}-{upload[4:6]}-{upload[6:8]}", "upload-approx"
+    if isinstance(upload, str) and re.fullmatch(r"[0-9]{8}", upload):
+        with contextlib.suppress(ValueError):          # no such day
+            return None, _date.fromisoformat(upload).isoformat(), "upload-approx"
     return None, None, None
 
 

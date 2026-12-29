@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from tests.helpers import A, seed_archive
-from vodlore import cli, export as export_mod, geo, tiles
+from vodlore import cli, export as export_mod, geo, nights, tiles
 
 # seed_archive(collection=True): trip1 holds A (day 1) and C (day 2)
 ROUTE = """<gpx version="1.1">
@@ -239,3 +239,43 @@ def test_tiles_world_dry_run_and_the_command_line(trip, capsys):
     for argv in (["tiles", "--dry-run"], ["tiles", "trip1", "--world"]):
         with pytest.raises(SystemExit, match="name a trip slug, or --world"):
             cli.main(["-C", str(root), *argv])
+
+
+# --- a private place and the shape of a corridor -----------------------------------------
+
+FAR = "<trkpt lat=\"48.2\" lon=\"16.2\"></trkpt>"
+
+
+def with_a_home(trip, home=(49.2, 16.2)):
+    """The second day leads to a private place 110 km off the rest."""
+    root, cfg, conn = trip
+    put(root / geo.DIR / "trip1" / "route.gpx", ROUTE.replace(FAR, FAR + f"<trkpt lat=\"{home[0]}\" lon=\"{home[1]}\"></trkpt>"))
+    put(root / nights.FILE, f"[[places]]\nname = \"Home\"\nlat = {home[0]}\nlng = {home[1]}\nradius_km = 40\n")
+    geo.import_all(conn, root)
+    nights.refresh(conn, root)
+
+
+def test_a_corridor_is_cut_from_what_the_site_shows(trip, tmp_path):
+    root, _, conn = trip
+    with_a_home(trip)
+    script, _ = fake_pmtiles(tmp_path)
+    tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script), hide=False)
+    boxes = tiles._rects(json.loads((tdir(root) / "trip1.region.geojson").read_text()))
+    assert not any(tiles._inside(16.2, 49.2, b) for b in boxes) and any(tiles._inside(16.2, 48.2, b) for b in boxes)
+    run_export(trip)
+    assert (root / "site/data/tiles/trip1.pmtiles").exists()
+
+
+def test_a_corridor_cut_before_the_place_was_named_is_not_published(trip, tmp_path, capsys):
+    root, _, conn = trip
+    with_a_home(trip)
+    script, _ = fake_pmtiles(tmp_path)
+    tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script), hide=None)
+    run_export(trip)
+    err = capsys.readouterr().err
+    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "vodlore tiles trip1" in err and "off the server" in err
+    assert "has_tiles" not in json.loads((root / "site/data/collections.json").read_text())["1"]
+    os.replace(root / nights.FILE, root / "aside")                  # nothing is private any more
+    nights.refresh(conn, root)
+    run_export(trip)
+    assert (root / "site/data/tiles/trip1.pmtiles").exists()

@@ -1,13 +1,17 @@
 """Who `vodlore serve` answers: this computer, and with --lan the network."""
 
+import functools
+import gzip
+import http.client
 import http.server
 import subprocess
 import sys
+import threading
 
 import pytest
 
 from tests.helpers import seed_archive
-from vodlore import cli, serve
+from vodlore import admin, cli, serve
 
 
 @pytest.fixture
@@ -37,3 +41,68 @@ def test_serve_answers_this_computer_unless_told_otherwise(bound, capsys):
 def test_the_module_run_by_hand_has_the_same_words():
     r = subprocess.run([sys.executable, "-m", "vodlore.serve", "--help"], capture_output=True, text=True)
     assert r.returncode == 0 and "--lan" in r.stdout
+
+
+def ask(port, name, path="/index.html", **headers):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request("GET", path, headers={"Host": name} | headers)
+    r = c.getresponse()
+    out = r.status, r.read()
+    c.close()
+    return out
+
+
+@pytest.fixture
+def served(tmp_path):
+    (tmp_path / "index.html").write_text("not out yet " * 100)
+    servers = []
+
+    def start(handler):
+        s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=str(tmp_path)))
+        servers.append(s)
+        threading.Thread(target=s.serve_forever, args=(0.02,), daemon=True).start()
+        return s.server_port
+    yield tmp_path, start
+    for s in servers:
+        s.shutdown()
+        s.server_close()
+
+
+def test_a_page_that_points_its_own_name_here_reads_nothing(served):
+    _, start = served
+    port = start(serve.RangeHandler)
+    for name in ("evil.example", f"evil.example:{port}", "", "127.0.0.1.evil.example", "[::1", "192.168.1.5"):
+        for more in ({}, {"Range": "bytes=0-9"}, {"Accept-Encoding": "gzip"}):
+            status, body = ask(port, name, **more)
+            assert status == 421 and b"not out yet" not in body, (name, more)
+    for name in (f"localhost:{port}", "localhost", "127.0.0.1", f"[::1]:{port}", "LOCALHOST:9000"):
+        assert ask(port, name)[0] == 200, name
+    assert ask(start(serve.LanHandler), "nas.home")[0] == 200
+
+
+def test_the_desk_and_the_command_use_it(tmp_path, monkeypatch):
+    assert issubclass(admin._Quiet, serve.RangeHandler) and not admin._Quiet.anybody
+    made = []
+    monkeypatch.setattr(serve.http.server, "ThreadingHTTPServer", lambda at, handler: made.append(handler.func) or pytest.skip.Exception)
+    for lan in (False, True):
+        with pytest.raises((TypeError, AttributeError)):
+            serve.run(tmp_path, 0, lan)
+    assert made == [serve.RangeHandler, serve.LanHandler]
+
+
+def test_a_file_is_packed_once(served, monkeypatch):
+    root, start = served
+    port, packed = start(serve.RangeHandler), []
+    real = serve.gzip.compress
+    monkeypatch.setattr(serve.gzip, "compress", lambda b: packed.append(len(b)) or real(b))
+    monkeypatch.setattr(serve, "packed", serve.Packed(most=300))
+    for _ in range(5):
+        assert gzip.decompress(ask(port, "localhost", **{"Accept-Encoding": "gzip"})[1]).startswith(b"not out yet")
+    assert len(packed) == 1
+    (root / "index.html").write_text("new words")
+    assert gzip.decompress(ask(port, "localhost", **{"Accept-Encoding": "gzip"})[1]) == b"new words", "a new file is packed anew"
+    for n in range(20):
+        (root / f"{n}.json").write_text(str(n) * 50)
+        ask(port, "localhost", f"/{n}.json", **{"Accept-Encoding": "gzip"})
+    assert serve.packed.size <= 300 and serve.packed.size == sum(map(len, serve.packed.files.values())) and len(serve.packed.files) < 20
+    assert serve.RangeHandler.timeout == 30

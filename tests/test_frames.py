@@ -1,0 +1,231 @@
+"""A picture of the exact second (D-172), against sheets of our own on a server of our own."""
+
+import http.server
+import json
+import re
+import shutil
+import subprocess
+import threading
+
+import pytest
+
+from tests.helpers import A, B, C, seed_archive
+from vodlore import export, frames, geo, indexer, overrides, pictures
+
+pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+
+
+@pytest.fixture(scope="module")
+def sheets(tmp_path_factory):
+    """{name: bytes}: nine frames, all grey but the fifth; the same with two rows; and nothing but grey."""
+    d = tmp_path_factory.mktemp("sheets")
+    out = {}
+    for name, rows, kind in (("full", 3, "jpg"), ("last", 2, "jpg"), ("webp", 3, "webp"), ("grey", 3, "jpg")):
+        inner = [] if name == "grey" else ["-f", "lavfi", "-i", "testsrc2=s=320x180", "-filter_complex", "overlay=320:180"]
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=gray:s=960x{rows * 180}", *inner, "-frames:v", "1", str(d / f"{name}.{kind}")], check=True)
+        out[name] = (d / f"{name}.{kind}").read_bytes()
+    return out
+
+
+@pytest.fixture
+def arch(tmp_path):
+    root, cfg, conn = seed_archive(tmp_path / "arch")
+    yield root, cfg, conn
+    conn.close()
+
+
+@pytest.fixture
+def youtube(monkeypatch, sheets):
+    """`answers` maps a path to (status, body), everything else is a good sheet; `asked`: every request."""
+    answers, asked = {}, []
+
+    class Answer(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append((self.path, self.headers.get("Cookie")))
+            status, body = answers.get(self.path, (200, sheets["full"]))
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    monkeypatch.setattr(frames, "SHEET", re.compile(re.escape(base) + "/[A-Za-z0-9_-]{11}/[0-9]+"))
+    monkeypatch.setattr(pictures, "PAUSE", (0, 0))
+    yield answers, asked, base
+    server.shutdown()
+    server.server_close()
+
+
+def info(root, conn, yid, base, sheets=60, width=320, **more):
+    path = f"data/info/{yid}.info.json"
+    board = {"format_note": "storyboard", "width": width, "height": width * 9 // 16, "rows": 3, "columns": 3, "fps": 0.1,
+             "fragments": [{"url": f"{base}/{yid}/{n}"} for n in range(sheets)]} | more
+    (root / "data/info").mkdir(exist_ok=True)
+    (root / path).write_text(json.dumps({"id": yid, "formats": [{"format_note": "storyboard", "width": 48}, board]}))
+    conn.execute("UPDATE videos SET info_path=? WHERE youtube_id=?", (path, yid))
+
+
+def place(conn, vid, t, title="Norwood Park", length=5000):
+    """A chapter that names a place, in a stream whose country is known."""
+    conn.execute("DELETE FROM chapters WHERE video_id=?", (vid,))
+    conn.executemany("INSERT INTO chapters (video_id, seq, t, title) VALUES (?,?,?,?)", [(vid, 0, t, title), (vid, 1, t + length, "Dinner")])
+    conn.execute("INSERT OR REPLACE INTO visits VALUES (?, 'NO', 'stream')", (vid,))
+    conn.commit()
+
+
+def made(root):
+    folder = root / frames.DIR
+    return {p.name: p.stat().st_size > 0 for p in folder.iterdir()} if folder.is_dir() else {}
+
+
+def test_which_sheet_and_which_frames():
+    b = {"rows": 3, "columns": 3, "step": 10.0, "sheets": ["a", "b", "c"]}
+    assert frames.on_sheet(b, 0, 30) == (0, [0, 1, 2, 3])
+    assert frames.on_sheet(b, 75, 130) == (1, [0, 1, 2, 3, 4]), "of two sheets the one with more"
+    assert frames.on_sheet(b, 11, 19) is None, "no frame between them"
+    assert frames.on_sheet(b, 260, 900) == (2, [8]) and frames.on_sheet(b, 270, 300) is None
+
+
+@pytest.mark.parametrize("change", [{"width": 160}, {"fps": 0}, {"fps": None}, {"rows": 0}, {"columns": 900}, {"fragments": [{}]}, {"fragments": [{"url": "https://example.com/x"}]},
+                                    {"fragments": [{"url": "file:///etc/passwd"}]}, {"fragments": 5}, {"fps": 0.0023}])
+def test_what_is_no_board(change):
+    good = {"format_note": "storyboard", "width": 320, "height": 180, "rows": 3, "columns": 3, "fps": 0.1,
+            "fragments": [{"url": "https://i.ytimg.com/sb/" + "a" * 11 + "/storyboard3_L3/M0.jpg?sqp=-oay&sigh=rs$AOn4"}]}
+    assert frames.board({"formats": [good]})["step"] == 10
+    assert frames.board({"formats": [good | change]}) is None and frames.board({"formats": None}) is None and frames.board({"formats": ["x"]}) is None
+
+
+def test_where_a_frame_is_looked_for(arch):
+    root, _, conn = arch
+    place(conn, 1, 1000)
+    assert frames.spots(conn) == {1: {1000: (1240, 1330)}}
+    place(conn, 1, 1000, length=290)
+    assert frames.spots(conn) == {1: {1000: (1100, 1190)}}, "the middle of a short one"
+    place(conn, 1, 1000, length=30)
+    assert frames.spots(conn) == {1: {1000: (1000, 1020)}}
+    place(conn, 1, 0)
+    assert frames.spots(conn) == {1: {0: (600, 690)}}, "not the screen that says it starts soon"
+    conn.execute("DELETE FROM visits")
+    assert frames.spots(conn) == {}, "a page of a country shows it, so the country is known"
+    conn.execute("INSERT INTO moments (video_id, t, title, tags, start) VALUES (1, 77, ?, ?, 0)", ("The duck", "[]"))
+    assert frames.spots(conn) == {1: {77: (77, 107)}}
+
+
+def test_nothing_near_a_minute_that_is_taken_out(arch):
+    root, _, conn = arch
+    place(conn, 1, 1000)
+    for cuts, there in (("[[1340, 1345]]", False), ("[[1225, 1230]]", False), ("[[1360, 1400]]", True), ("[[900, 1100]]", False), ("[[100, 1200]]", False)):
+        conn.execute("UPDATE videos SET cuts=? WHERE id=1", (cuts,))
+        assert bool(frames.spots(conn)) == there, cuts
+    conn.execute("UPDATE videos SET cuts=NULL, held=? WHERE id=1", (json.dumps({"rev": "x", "spans": [[1300, 1310]]}),))
+    assert not frames.spots(conn), "a minute that waits"
+
+
+@pytest.mark.parametrize("name", ["full", "last", "webp"])
+def test_the_frame_with_the_most_detail_is_kept(tmp_path, sheets, name):
+    (tmp_path / "s").write_bytes(sheets[name])
+    assert frames.cut(tmp_path / "s", (320, 180), [("a", [3, 4, 5]), ("b", [0, 1]), ("c", [8]), ("d", [])], tmp_path) == 1
+    assert {p.name: p.stat().st_size > 0 for p in tmp_path.glob("*.jpg")} == {"a.jpg": True, "b.jpg": False, "c.jpg": False, "d.jpg": False}
+    size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(tmp_path / "a.jpg")], capture_output=True, text=True).stdout
+    assert size.strip() == "320,180" and (tmp_path / "a.jpg").read_bytes()[:3] == b"\xff\xd8\xff" and not list(tmp_path.glob("*.part"))
+
+
+def test_what_is_no_sheet_says_so(tmp_path, sheets):
+    for n, body in enumerate((b"", b"<html>robot", b"\xff\xd8\xffbroken", sheets["webp"][:len(sheets["webp"]) // 2], b"#EXTM3U\nfile:///etc/passwd")):
+        (tmp_path / "s").write_bytes(body)
+        assert frames.cut(tmp_path / "s", (320, 180), [("a", [0])], tmp_path) is None, n
+    assert not list(tmp_path.glob("*.jpg"))
+
+
+def test_a_program_that_can_not_cut_marks_nothing(tmp_path, sheets, monkeypatch):
+    (tmp_path / "s").write_bytes(sheets["full"])
+    run = subprocess.run
+    monkeypatch.setattr(frames.subprocess, "run", lambda argv, **how: run(["false"] if argv[0] == "ffmpeg" else argv, **how))
+    assert frames.cut(tmp_path / "s", (320, 180), [("a", [4])], tmp_path) is None and not list(tmp_path.glob("*.jpg"))
+
+
+def test_each_is_asked_for_once_and_shows_on_the_site(arch, youtube):
+    root, cfg, conn = arch
+    answers, asked, base = youtube
+    for vid, yid in ((1, A), (2, B)):
+        info(root, conn, yid, base)
+        place(conn, vid, 1000)
+    conn.execute("INSERT INTO moments (video_id, t, title, tags, start) VALUES (1, 1280, ?, ?, 0)", ("The duck", "[]"))
+    conn.commit()
+    found = frames.spots(conn)
+    assert frames.fetch(conn, root, found, dry=True) and asked == [] and made(root) == {}
+    assert frames.fetch(conn, root, found, limit=1) and asked == [(f"/{B}/14", None)], "the newest stream first, no cookie"
+    assert frames.fetch(conn, root, found) and len(asked) == 2, "two places on one sheet are one request"
+    assert made(root) == {f"{A}_1000.jpg": True, f"{A}_1280.jpg": True, f"{B}_1000.jpg": True}
+    assert frames.fetch(conn, root, found) and len(asked) == 2
+    export.export(conn, cfg, root)
+    at = root / "site/data/pictures/at"
+    assert sorted(p.name for p in at.iterdir()) == ["1_1000.jpg", "1_1280.jpg", "2_1000.jpg"]
+    assert json.loads((root / "site/data/moments.json").read_text())[0]["at"] == 1
+    limit = geo.place_limit(cfg)
+    assert not export.diary_pending(conn, root / "site", limit, cfg)
+    (root / "data/overrides.toml").write_text(f"[videos.{B}]\npicture = false\n\n[videos.{A}]\ncut = \"0:21:00-0:21:30\"\n")
+    assert overrides.apply(conn, root)
+    indexer.index(conn, cfg, root)
+    export.export(conn, cfg, root)
+    assert list(at.glob("*.jpg")) == [], "a cut and `picture = false` hold for what is already here"
+    assert len(made(root)) == 3, "the archive keeps its copy"
+
+
+def test_a_stream_without_good_frames_is_not_asked_again(arch, youtube):
+    root, _, conn = arch
+    _, asked, base = youtube
+    place(conn, 1, 1000)
+    place(conn, 2, 1000)
+    place(conn, 3, 1000)
+    info(root, conn, A, base, width=160)
+    info(root, conn, B, base, sheets=3)                    # they end before that second
+    assert frames.fetch(conn, root, frames.spots(conn))
+    assert asked == [] and made(root) == {f"{x}_1000.jpg": False for x in (A, B, C)}
+
+
+@pytest.mark.parametrize("answer, requests, said", [
+    ((429, b""), 1, "YouTube refuses (429)"), ((403, b""), 3, "3 streams in a row failed (last answer: 403)"), ((500, b""), 3, "last answer: 500"),
+    ((200, b"<html>are you a robot"), 3, "last answer: 200")])
+def test_it_stops_when_youtube_refuses(arch, youtube, capsys, answer, requests, said):
+    root, _, conn = arch
+    answers, asked, base = youtube
+    for vid, yid in ((1, A), (2, B), (3, C)):
+        info(root, conn, yid, base)
+        place(conn, vid, 1000)
+        answers[f"/{yid}/14"] = answer
+    assert not frames.fetch(conn, root, frames.spots(conn))
+    assert len(asked) == requests and said in " ".join(capsys.readouterr().err.split())
+    assert made(root) == {}, "nobody is marked as without a picture"
+
+
+def test_a_failure_is_no_answer(arch, youtube):
+    root, _, conn = arch
+    answers, asked, base = youtube
+    for vid, yid in ((1, A), (2, B)):
+        info(root, conn, yid, base)
+        place(conn, vid, 1000)
+    answers[f"/{B}/14"] = (500, b"")
+    assert frames.fetch(conn, root, frames.spots(conn)) and made(root) == {f"{A}_1000.jpg": True}
+    answers.clear()
+    assert frames.fetch(conn, root, frames.spots(conn)) and len(asked) == 3, "it is asked for again"
+    assert made(root) == {f"{A}_1000.jpg": True, f"{B}_1000.jpg": True}
+
+
+def test_one_stream_with_an_old_address_stops_nothing(arch, youtube):
+    root, _, conn = arch
+    answers, asked, base = youtube
+    for vid, yid in ((1, A), (2, B)):
+        info(root, conn, yid, base)
+        place(conn, vid, 1000)
+    conn.execute("INSERT INTO moments (video_id, t, title, tags, start) VALUES (2, 3000, ?, ?, 0)", ("The duck", "[]"))
+    answers[f"/{B}/14"] = (403, b"")
+    assert frames.fetch(conn, root, frames.spots(conn))
+    assert [p for p, _ in asked] == [f"/{B}/14", f"/{A}/14"], "its other sheets have the same key"
+    assert made(root) == {f"{A}_1000.jpg": True, f"{B}_1000.jpg": False, f"{B}_3000.jpg": False}
+

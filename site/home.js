@@ -30,13 +30,15 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     home.classList.toggle("typing", Boolean(state.title));
   }
   document.getElementById("feed").hidden = !meta.feed;
-  const [stats, top, moments, yearsTold] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
-    meta.moments ? loadData("moments.json") : [], meta.years ? loadData("years.json") : {}]);
+  const [stats, top, moments, yearsTold, noted, world] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
+    meta.moments ? loadData("moments.json") : [], meta.years ? loadData("years.json") : {},
+    meta.countries ? loadData("places.json") : null, meta.countries ? loadData("world.json", null) : null]);
   setMode();
+  if (noted) theWay(document.getElementById("the-way"));
   hello();
   const { trips, land } = await loadTrips(collections, videos);
 
-  const places = meta.countries ? (await loadData("places.json")).countries : [];
+  const places = noted ? noted.countries : [];
   if (features.guess !== false) gameCard(guessRound(places, videos, dayHere()));
 
   const phone = window.matchMedia("(max-width: 640px)");
@@ -106,7 +108,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     if (state.p) p.set("p", state.p);
     if (state.l) p.set("l", state.l);
     if (state.week) p.set("w", state.week);
-    history.replaceState(null, "", p.size ? `?${p}` : location.pathname);
+    history.replaceState(null, "", p.size ? `?${p}` : location.pathname + (document.documentElement.dataset.first ? "#home" : ""));
     state.shown = firstRows();
     const before = home.classList.contains("asked");
     render();
@@ -319,6 +321,12 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       [pat && !entries.length ? say("No title and no chapter has it.") : pat ? plural(entries.length, "video has it in the title or a chapter", "videos have it in the title or a chapter")
         : filtered() ? say("{n} of {all}", { n: entries.length, all: plural(all, "video") }) : plural(all, "video, the newest first", "videos, the newest first"),
         state.week ? say("week from {day}", { day: weekStart(...state.week.split("-").map(Number)) }) : ""].filter(Boolean).join(", ");
+    const land = document.getElementById("to-country");
+    land.hidden = !state.p;
+    if (state.p) {
+      land.href = `country.html?c=${encodeURIComponent(state.p)}`;
+      land.textContent = say("All about {name}", { name: fp.selectedOptions[0].textContent });
+    }
     const whole = document.getElementById("to-year");     // the chosen year on a page of its own
     whole.hidden = !/^\d{4}$/.test(state.y);
     if (!whole.hidden) {
@@ -336,6 +344,46 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     const step = oneColumn.matches ? PHONE_STEP : ROWS;
     showMore(document.getElementById("more"), entries.length - state.shown, step,
       () => { state.shown += step; render(); });
+  }
+
+  // --- above it all: how far the way to the goal is, with a small map that opens the globe (T-126) --------
+
+  function theWay(box) {
+    const nameOf = countryNamer(), globe = "map.html?v=countries", rows = countryRows(noted.countries, videos), seen = rows.filter((r) => r.is === "visited");
+    if (!seen.length) return;
+    const own = ownCount(noted.own), n = own && own.n > seen.length ? own.n : seen.length, { goal, sure } = noted;
+    const head = elem("div", "way-head"), big = elem("p", "big-count"), text = elem("div", "way-text"), told = elem("p", "way-told");
+    big.append(elem("b", "", fmtN(n)), goal ? say("of {n} countries", { n: fmtN(goal) }) : say(n === 1 ? "country" : "countries"));
+    head.append(big, pageLink(globe, say("Open the globe")));
+    text.append(head);
+    if (goal) text.append(goalBar(n, goal));
+    const line = (what, code, name, rest) => {
+      const s = elem("span");
+      s.append(`${what} `, pageLink(`country.html?c=${encodeURIComponent(code)}`, nameOf(code, name)), rest);
+      told.append(s);
+    };
+    // "New" is a word about every stream before it, so it waits until they are checked (D-159).
+    const fresh = seen.filter((r) => r.first).sort((a, b) => b.first.localeCompare(a.first))[0];
+    if (fresh && (sure === null || sure && fresh.first < sure)) line(say("The last new one:"), fresh.code, fresh.name, `, ${dayWords(fresh.first, { day: "numeric", month: "long", year: "numeric" })}`);
+    const want = (noted.next || [])[0], land = want && rows.find((r) => r.code === want.c);
+    if (land) line(say("Most wanted:"), land.code, land.name, `, ${wantedWords(want)}`);
+    if (told.childElementCount) text.append(told);
+    if (world) {
+      const map = pageLink(globe, ""), svg = svgElem("svg", { viewBox: `0 0 ${world.w} ${world.h}`, "aria-hidden": "true" }), been = new Set(seen.map((r) => r.code)), last = [];
+      for (const [code, d] of Object.entries(world.land)) {
+        const p = svgElem("path", { d, class: been.has(code) ? "been" : "" });
+        if (been.has(code)) last.push(p); else svg.append(p);
+      }
+      for (const [code, [cx, cy]] of Object.entries(world.dots)) if (been.has(code)) last.push(svgElem("circle", { cx, cy, r: 5, class: "been" }));
+      svg.append(...last);                               // their edge lies over the neighbours
+      map.className = "way-map";
+      map.setAttribute("aria-label", say("Open the globe"));
+      map.tabIndex = -1;                                 // the words beside it have the same link
+      map.append(svg);
+      box.append(map);
+    }
+    box.append(text);
+    box.hidden = false;
   }
 
   // --- above the list: what this is, one field, the year, three moments (D-153) ---------------------

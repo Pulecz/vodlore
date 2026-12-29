@@ -134,15 +134,17 @@ class Streams:
 
     def stream(self, yid):
         with self.desk.db() as conn:
-            row = conn.execute(f"SELECT id, {EFF_TITLE}, {EFF_DATE}, title, stream_date, duration, subs_status, yt_removed_at, cuts "
+            row = conn.execute(f"SELECT id, {EFF_TITLE}, {EFF_DATE}, title, stream_date, duration, subs_status, yt_removed_at, cuts, held "
                                "FROM videos WHERE youtube_id=?", (yid,)).fetchone()
             if not row:
                 raise Refused(404, "no such stream")
-            vid, title, date, yt_title, yt_date, dur, subs, removed, cuts = row
+            vid, title, date, yt_title, yt_date, dur, subs, removed, cuts, held = row
             slugs = [s for (s,) in conn.execute("SELECT c.slug FROM video_collections m JOIN collections c ON c.id=m.collection_id "
                                                 "WHERE m.video_id=? ORDER BY c.kind DESC, c.slug", (vid,))]
             rows = conn.execute("SELECT t, title FROM chapters WHERE video_id=? ORDER BY t", (vid,)).fetchall()
-            waits = vid in geo.fresh(conn, geo.place_limit(self.desk.cfg()))
+            cfg = self.desk.cfg()
+            waits = "places" if vid in geo.fresh(conn, geo.place_limit(cfg)) else "hotels" if held else ""
+            points, who = self.desk.checklist.of(conn, vid), self.desk.checklist.last(conn)
         own = self._own(yid)
         trips = []
         for slug in slugs:
@@ -154,7 +156,7 @@ class Streams:
                "trips": trips, "by_hand": bool(self._chapters(yid)), "chapters": [{"t": int(t), "title": name} for t, name in rows],
                "moments": self._moments(yid)}
         mark = hashlib.sha1(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
-        return out | {"mark": mark, "dur": dur, "removed": bool(removed), "words": subs == "fetched", "cuts": json.loads(cuts or "[]"), "waits": waits,
+        return out | {"mark": mark, "dur": dur, "removed": bool(removed), "words": subs == "fetched", "cuts": json.loads(cuts or "[]"), "waits": waits, "checklist": points, "who": who,
                       "pic": (self.desk.root / f"data/pictures/{yid}.jpg").is_file()}
 
     def _own(self, yid):

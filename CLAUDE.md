@@ -9,8 +9,8 @@ sections 1-3 and its decisions ledger, and the newest `JOURNAL.md` entries.
 ## Project
 vodlore makes a searchable static site out of the YouTube archive of one streamer: every
 word, every trip, every day. The code is written and tested in a private repo beside a real
-archive; this repo is its public cut, copied by a script (D-136). **Status (2026-12-25):**
-first public version.
+archive; this repo is its public cut, copied by a script (D-136). **Status (2026-12-29):**
+four copies on top of the first one, no release yet.
 
 ## Self-test (before the first edit of a session)
 Answer from the docs, not from memory; a miss means re-read, not edit.
@@ -32,7 +32,8 @@ Answer from the docs, not from memory; a miss means re-read, not edit.
   (D-003).
 - Code is ASCII except the files on `[code] unicode_files` in `standard.toml`. Reason:
   D-036.
-- A session never pushes; the owner pushes. Reason: the remote and its key are the owner's.
+- A session pushes only a commit whose `.auditer-stamp` holds, never anything else. Reason:
+  D-181.
 
 ## Tests
 `make lint`, `make test`, `make test-js`; `make test-browser` and `make check-site` for the

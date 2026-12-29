@@ -11,6 +11,8 @@ Only sound, only in `data/`, never in `site/`: vodlore keeps no copy of a video 
 import datetime, json, os
 from pathlib import Path
 
+from .diary import YID_RE
+
 DIR = "data/heard/sound"
 CHECKED = "data/heard/checked.json"       # {youtube id: the day somebody said the words are right}
 TYPES = {".m4a": "audio/mp4", ".mp4": "audio/mp4", ".webm": "audio/webm", ".opus": "audio/ogg", ".ogg": "audio/ogg", ".mp3": "audio/mpeg"}
@@ -36,7 +38,7 @@ def of(root, yid):
 
 def keep(root, yid, sound, most):
     """Move a loaded sound here. `most`: bytes that all of them may take, with this one."""
-    if not most or sound.suffix not in TYPES:
+    if not most or sound.suffix not in TYPES or not YID_RE.fullmatch(yid):
         return None
     home = Path(root) / DIR
     home.mkdir(parents=True, exist_ok=True)

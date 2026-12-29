@@ -135,3 +135,41 @@ def test_ingest_missing_dir_errors(arch):
     root, conn, src = arch
     with pytest.raises(SystemExit, match="not a directory"):
         ingest.ingest(conn, root, src / "nope")
+
+
+@pytest.mark.parametrize("info, want", [
+    ({"title": "A\n\x1b[31mwalk \u202ehome", "timestamp": NOW, "was_live": True}, ("A [31mwalk home", "2023-11-14")),
+    ({"title": 7, "timestamp": 1e300, "duration": float("nan")}, ("x", None)), ({"timestamp": "soon", "upload_date": "20240230"}, ("x", None)),
+    ({"timestamp": 10 ** 400, "upload_date": "20240229"}, ("x", "2024-02-29")), ({"release_timestamp": -5, "upload_date": ["2024"]}, ("x", None)), ({"timestamp": True, "upload_date": "2024-1-1"}, ("x", None))])
+def test_what_an_info_file_says_is_checked(arch, info, want):
+    root, conn, src = arch
+    (src / f"x [{YID}].info.json").write_text(json.dumps(info | {"chapters": [
+        {"start_time": 5, "title": "good \n one"}, {"start_time": float("nan"), "title": "a"}, {"start_time": 10 ** 400, "title": "b"}, {"start_time": "9", "title": "c"},
+        {"start_time": 6, "title": ["d"]}, "e", {"start_time": -1, "title": "f"}, {"title": "from the start"}]}))
+    run(conn, root, src)
+    assert row(conn, "title, stream_date, duration") == (*want, None)
+    assert conn.execute("SELECT t, title FROM chapters ORDER BY seq").fetchall() == [(5, "good one"), (0, "from the start")]
+
+
+@pytest.mark.parametrize("text", ["[1, 2]", "[" * 100_000, "7"])
+def test_an_info_file_that_is_no_object(arch, capsys, text):
+    root, conn, src = arch
+    (src / f"x [{YID}].info.json").write_text(text)
+    run(conn, root, src)
+    assert "unreadable info.json" in capsys.readouterr().err and row(conn, "meta_fetched_at") == (None,)
+
+
+def test_the_last_id_of_a_name_counts(arch):
+    root, conn, src = arch
+    (src / f"Watching [AAAAAAAAAAA].again [{YID}].vtt").write_text("WEBVTT\n")
+    run(conn, root, src)
+    assert conn.execute("SELECT youtube_id, title, subs_path FROM videos").fetchall() == [(YID, "Watching [AAAAAAAAAAA].again", f"data/subs/{YID}.vtt")]
+
+
+def test_a_link_is_not_followed(arch, tmp_path, capsys):
+    root, conn, src = arch
+    (tmp_path / "secret").write_text("the key")
+    (src / f"x [{YID}].en.vtt").symlink_to(tmp_path / "secret")
+    run(conn, root, src)
+    assert "is a link, skipping" in capsys.readouterr().err
+    assert conn.execute("SELECT COUNT(*) FROM videos").fetchone() == (0,) and not list((root / "data/subs").iterdir())

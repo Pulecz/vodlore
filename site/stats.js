@@ -8,7 +8,7 @@
     ["meta", "videos", "collections", "stats"].map(json));
   mountPage(meta, "Stats", collections);
   const { trips, land } = await loadTrips(collections, videos);
-  const places = meta.countries ? (await json("places")).countries : null;
+  const placed = meta.countries ? await json("places") : {}, places = placed.countries, told = placed.told || [0, 0];
   const achieved = meta.achievements ? await json("achievements") : [];
 
   const byId = (id) => document.getElementById(id);
@@ -23,7 +23,8 @@
   if (stats.words) tile(say("Words said"), bigN(stats.words), say("{n} different ones", { n: stats.different }));
   if (places) {
     tile(say("Countries"), fmtN(meta.countries), `${say("of {all}", { all: places.length })} - `,
-      pageLink("map.html?v=countries", say("on the globe")));
+      pageLink("map.html?v=countries", say("on the globe")),
+      ...(told[0] < told[1] ? [elem("br"), say("{n} of {all} videos have a country so far", { n: fmtN(told[0]), all: fmtN(told[1]) })] : []));
   }
   const routed = trips.filter((t) => t.km);
   if (routed.length) {
@@ -98,11 +99,11 @@
     byId(where).appendChild(box);
   }
 
-  // Reached ones link to the stream that completed them; the others show how far it is.
-  const reached = achieved.filter((a) => videos[a.v]);
-  record(say("Achievements"), say("each opens the stream that completed it"), reached.map((a) =>
-    [videoLink(videos[a.v], 0, "", say(a.name)), videos[a.v].date || "", say("{n} of {all}", { n: a.have, all: a.of })]), "achievements");
-  const ahead = achieved.filter((a) => a.v == null);
+  // Reached ones link to the stream that completed them, where that is certain (D-159); the others show how far it is.
+  const reached = achieved.filter((a) => a.have === a.of), linked = reached.some((a) => videos[a.v]);
+  record(say("Achievements"), linked ? say("each opens the stream that completed it") : "", reached.map((a) =>
+    [videos[a.v] ? videoLink(videos[a.v], 0, "", say(a.name)) : elem("span", "", say(a.name)), videos[a.v]?.date || "", say("{n} of {all}", { n: a.have, all: a.of })]), "achievements");
+  const ahead = achieved.filter((a) => a.have < a.of);
   if (ahead.length) {
     const box = elem("section", "panel stat-box");
     box.setAttribute("aria-label", say("Still ahead"));

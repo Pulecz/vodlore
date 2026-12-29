@@ -37,7 +37,7 @@ def stray_colours(css):
 
 
 def check_site(site_dir):
-    site = Path(site_dir)
+    site = Path(site_dir).absolute()             # a page called -x.html is a path to tidy, not an option
     pages = sorted(site.glob("*.html"))
     if not pages:
         raise SystemExit(f"{site}: no .html pages found")

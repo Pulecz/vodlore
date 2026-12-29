@@ -359,7 +359,7 @@ function showDraft() {
   if (draft.kind === "day") {
     const add = () => { if (typed()) { spot.value = ""; spot.focus(); } };
     spot.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
-    const names = trip.days.find((d) => d.day === draft.day)?.videos.map((v) => v.title).join(", ");
+    const names = trip.days.find((d) => d.day === draft.day)?.videos.map((v) => v.title || v.video).join(", ");
     box.replaceChildren(panel(`Day ${draft.day}`, [], names ? el("p", { className: "small" }, names) : null, el("p", { className: "muted small", id: "measure", role: "status" }, measure()),
       el("div", { className: "row" }, doing("Save the line", saveDay, { className: "go", id: "keep", disabled: draft.points.length < 2 }), button("Take a point back", takeBack), leaveIt),
       el("div", { className: "row" }, where, button("Add the point", add)),

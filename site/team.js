@@ -1,0 +1,138 @@
+// The list of the team (T-118, D-167): everything that people sent waits here for a yes. Who is on the team is a
+// list on the computer of the site; somebody else sees the number that belongs on it, and nothing more.
+"use strict";
+
+(async function () {
+  const [meta, videos, collections] = await Promise.all(["meta", "videos", "collections"].map((n) => loadData(`${n}.json`)));
+  mountPage(meta, word("The team"), collections);
+  const page = document.getElementById("team-page"), nameOf = countryNamer(), told = toldLine();
+  const english = new Map(meta.countries ? (await loadData("places.json")).countries.map(([code, name]) => [code, name]) : []);
+  const ofYt = new Map(Object.values(videos).map((v) => [v.yt, v]));
+  const note = (...kids) => { const p = elem("section", "panel"); p.append(...kids); page.replaceChildren(p); };
+  if (features.send !== true) return note(elem("p", "", say("This site takes nothing that somebody sends.")));
+  afterLogin();
+  let who;
+  try {
+    who = await askWho();
+    if (who && who.is === "team") return await list();
+  } catch (e) {
+    if (!(e instanceof NotNow)) throw e;
+    return note(elem("p", "", e.message));
+  }
+  if (!who) return note(elem("h2", "", say("The list of the team")), elem("p", "", say("Here the team says yes or no to what people send.")), press(say("Log in with Discord"), () => toLogin(), "go"));
+  note(elem("h2", "", say("The list of the team")), elem("p", "", say("Only the team sees this list. To be on it, send this number to whoever runs the site:")), elem("p", "own-number", who.number), told, whoLine(who, told));
+
+  async function list() {
+    const said = await askTeam("waiting"), rows = elem("ul", "team-rows");
+    const head = elem("div", "side-head"), first = elem("section");
+    head.append(elem("h2", "", say("Waiting for a yes")), elem("span", "side-meta", plural(said.rows.length + said.left, "thing", "things")), asking(say("Look again"), told, list));
+    rows.append(...said.rows.map(row));
+    first.append(head, told, said.rows.length ? rows : elem("p", "panel", say("Nothing waits.")));
+    if (said.left) first.append(elem("p", "side-meta", say("{n} more come after these: answer some, then look again.", { n: fmtN(said.left) })));
+    page.replaceChildren(first, ...[said.reported.length && box(say("Reported"), said.reported.map(reported)), said.ignored.length && box(say("Ignored"), said.ignored.map(ignored))].filter(Boolean), whoLine(who, told));
+  }
+
+  function box(title, rows) {
+    const b = elem("section", ""), ul = elem("ul", "team-rows");
+    ul.append(...rows);
+    b.append(elem("h2", "", title), ul);
+    return b;
+  }
+
+  // What an answer leaves in the place of the row: a line, and the way back.
+  function answered(li, text, id, again) {
+    const old = [...li.childNodes], line = elem("p", "side-meta answered", text), near = toldLine();
+    line.append(" ", asking(say("Undo"), near, async () => {
+      await askTeam("answer", { id, yes: null });
+      li.replaceChildren(...old);
+      again.focus();
+    }));
+    li.replaceChildren(line, near);
+    line.querySelector("button").focus();
+  }
+
+  function landLink(code) {
+    return pageLink(`country.html?c=${encodeURIComponent(code)}`, nameOf(code, english.get(code) || code));
+  }
+
+  function row(r) {
+    const li = elem("li", "panel"), from = elem("p", "side-meta"), body = elem("div"), near = toldLine(), foot = elem("div", "change-row");
+    let idea = r.idea, edit = null;
+    from.append(...[elem("b", "", r.name), r.is === "new" ? elem("span", "new-here", say("new here")) : "", elem("span", "", say("on the server since {day}", { day: dayWords(r.since, { day: "numeric", month: "short", year: "numeric" }) }))].filter(Boolean));
+    const write = () => {
+      if (r.changes) return body.replaceChildren(changes(r.changes.changes));
+      const links = elem("p", "idea-links");
+      links.append(...(idea.links || []).map((href) => { const a = elem("a", "", href); Object.assign(a, { href, target: "_blank", rel: "noopener noreferrer nofollow" }); return a; }));
+      const top = elem("p", "idea-name");
+      top.append(elem("b", "", idea.name), landLink(idea.country));
+      body.replaceChildren(top, ...(idea.what ? [elem("p", "", idea.what)] : []), ...(idea.links && idea.links.length ? [links] : []));
+    };
+    const say_ = (yes, text) => asking(text, near, async () => {
+      const now = edit ? edit.read() : idea;
+      if (!now && yes && r.idea) return;
+      await askTeam("answer", { id: r.id, yes, ...(yes && r.idea ? { idea: now } : {}) });
+      if (yes && edit) { idea = now; edit = null; write(); change.hidden = false; }
+      answered(li, yes ? say("Yes to {what}.", { what: r.idea ? idea.name : say("the changes of {name}", { name: r.name }) }) : say("No to {what}.", { what: r.idea ? idea.name : say("the changes of {name}", { name: r.name }) }), r.id, yes_);
+    }, yes ? "go" : "");
+    const yes_ = say_(true, say("Yes")), no = say_(false, say("No"));
+    const change = press(say("Change the text"), () => {
+      edit = ideaFields(idea, near);
+      body.replaceChildren(edit.fields);
+      change.hidden = true;
+      body.querySelector("input").focus();
+    });
+    const ignore = press(say("Ignore this person"), () => {
+      const sure = elem("p", "side-meta");
+      sure.append(say("Everything of {name} goes, and nothing more of them comes here. They are not told.", { name: r.name }), " ", asking(say("Ignore them"), near, async () => {
+        await askTeam("ignore", { person: r.person, on: true });
+        await list();
+      }), press(say("Leave it"), () => { sure.remove(); ignore.hidden = false; ignore.focus(); }));
+      ignore.hidden = true;
+      li.append(sure);
+      sure.querySelector("button").focus();
+    }, "link");
+    foot.append(...[yes_, no, r.idea && change, ignore].filter(Boolean), near);
+    write();
+    li.append(from, body, foot);
+    return li;
+  }
+
+  // Changes of the archive in words. A yes brings them to the desk of the site, where each of them is asked about.
+  function changes(some) {
+    const all = elem("details"), ul = elem("ul");
+    all.open = some.length <= 5;
+    all.append(elem("summary", "", plural(some.length, "change of the archive", "changes of the archive")), ul);
+    ul.append(...some.map((c) => {
+      const li = elem("li"), v = ofYt.get(c.video), t = Math.floor(c.t || 0);
+      const what = c.kind === "subtitle" ? (c.now ? say("\"{was}\" is \"{now}\"", c) : say("nobody said \"{words}\"", { words: c.was }))
+        : c.kind === "place" ? `${c.of}: ${c.name}, ${c.lat}, ${c.lng}` : c.kind === "count" ? say("Once more: {name}", { name: c.counter }) : c.title;
+      li.append(what, " ");
+      if (c.note) li.append(elem("q", "", c.note), " ");
+      if (v) li.append(videoLink(v, t, "", `${streamName(v).name}, ${fmtTs(t)}`));
+      else if (c.video) {
+        const a = elem("a", "", fmtTs(t));
+        Object.assign(a, { href: ytLink(c.video, t), target: "_blank", rel: "noopener noreferrer" });
+        li.append(a);
+      }
+      return li;
+    }));
+    return all;
+  }
+
+  function reported(r) {
+    const li = elem("li", "panel"), near = toldLine(), top = elem("p", "idea-name"), foot = elem("div", "change-row");
+    top.append(elem("b", "", r.name), landLink(r.country), elem("span", "side-meta", plural(r.times, "report")));
+    const keep_ = asking(say("Keep it"), near, async () => { await askTeam("answer", { id: r.id, yes: true }); li.replaceChildren(elem("p", "side-meta", say("{name} stays.", { name: r.name }))); }, "go");
+    const away = asking(say("Take it away"), near, async () => { await askTeam("answer", { id: r.id, yes: false }); answered(li, say("{name} is taken away.", { name: r.name }), r.id, keep_); });
+    foot.append(keep_, away, near);
+    li.append(top, ...r.why.map((w) => elem("q", "", w)), foot);
+    return li;
+  }
+
+  function ignored(p) {
+    const li = elem("li", "panel change-row"), near = toldLine();
+    li.append(elem("b", "", p.name), asking(say("Listen to them again"), near, async () => { await askTeam("ignore", { person: p.person, on: false }); await list(); }), near);
+    return li;
+  }
+})();
+

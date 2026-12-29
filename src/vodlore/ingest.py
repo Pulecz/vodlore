@@ -22,9 +22,14 @@ SUB_EXT = {".srt", ".json3", ".vtt"}
 SPLIT_DASH = re.compile(r"\.f\d+\.")
 
 
+def _id_in(name):
+    """The last [id] of a file name: yt-dlp writes it behind the title, and a title can hold one, too."""
+    return next(reversed(list(YT_ID.finditer(name))), None)
+
+
 def title_from_name(name, yid):
     """Filename (minus [id] and sub/video extension) -> a human title."""
-    stem = SUB_SUFFIX.sub("", name[: name.rfind(".")] if "." in name else name)
+    stem = SUB_SUFFIX.sub("", name[: name.rfind(".")] if "." in name else name).removesuffix(".info")
     stem = stem.replace(f"[{yid}]", "")
     return re.sub(r"\s+", " ", stem).strip(" -:–") or None
 
@@ -39,7 +44,10 @@ def ingest(conn, root, src, symlink=False, now=None):
 
     by_id = {}  # yid -> {"subs": [paths], "vods": [paths], "info": path}
     for f in sorted(src.iterdir()):
-        m = YT_ID.search(f.name)
+        m = _id_in(f.name)
+        if m and f.is_symlink():               # it can lead to any file of this computer, and what it leads to is copied
+            ui.warn(f"{f.name!r} is a link, skipping; ingest the folder that it leads to")
+            continue
         if not m:
             if f.suffix.lower() in VID_EXT | SUB_EXT:
                 ui.warn(f"no [youtube_id] in {f.name!r}, skipping")
@@ -91,7 +99,7 @@ def ingest(conn, root, src, symlink=False, now=None):
             orig = info_language(slot["info"]) if slot["info"] and len(slot["subs"]) > 1 \
                 else None
             src_sub = pick_sub(slot["subs"], orig, lambda msg, y=yid: ui.warn(f"{y}: {msg}"))
-            m = YT_ID.search(src_sub.name)
+            m = _id_in(src_sub.name)
             dst = root / "data" / "subs" / (yid + src_sub.name[m.end():])
             if dst.exists() or dst.is_symlink():
                 dst.unlink()
@@ -116,7 +124,9 @@ def _apply_info(conn, root, yid, info_file, now):
     A complete yt-dlp dir leaves nothing for `fetch` to do (meta_fetched_at set)."""
     try:
         info = json.loads(info_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as e:
+        if not isinstance(info, dict):
+            raise ValueError("it is no object")
+    except (OSError, ValueError, RecursionError) as e:
         ui.warn(f"{yid}: unreadable info.json ({e}) - metadata left for `fetch`")
         return
     dst = root / "data" / "info" / f"{yid}.info.json"
@@ -129,8 +139,7 @@ def _apply_info(conn, root, yid, info_file, now):
            stream_ts=COALESCE(stream_ts, ?), stream_date=COALESCE(stream_date, ?),
            date_source=COALESCE(date_source, ?), info_path=?,
            meta_fetched_at=COALESCE(meta_fetched_at, ?), export_dirty=1 WHERE id=?""",
-        (info.get("title"), info.get("channel_id"),
-         info.get("channel") or info.get("uploader"), info.get("duration"),
+        (*db.of_info(info),
          ts, date, src_, str(dst.relative_to(root)), now, vid))
     if info.get("chapters") and not conn.execute(
             "SELECT 1 FROM chapters WHERE video_id=?", (vid,)).fetchone():

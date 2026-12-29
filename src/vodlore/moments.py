@@ -18,26 +18,26 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import diary, takeout, ui
-from .diary import Broken
+from .diary import Broken, LATEST, MAX_CLIP
 from .report import EFF_DATE, EFF_TITLE
 
 FILE = diary.DIR / "moments.toml"
 KNOWN = {"moment": {"video", "t", "title", "tags", "start", "clip"}}
 CLOCK_RE = re.compile(r"(?:(\d+):)?(\d{1,2}):(\d\d)")
 UNITS_RE = re.compile(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?")
-MAX_CLIP = 60                # D-100
 
 
 def seconds(text):
     """'1:02:45', '62:45', 3765, '3765', '3765s' or '1h2m45s' -> seconds; ValueError."""
-    if isinstance(text, int) and not isinstance(text, bool) and text >= 0:
+    if isinstance(text, int) and not isinstance(text, bool) and 0 <= text < LATEST:
         return text
     if isinstance(text, str):
         m = CLOCK_RE.fullmatch(text.strip()) or (UNITS_RE.fullmatch(text.strip()) if text.strip() else None)
         if m:
-            h, mi, s = (int(x or 0) for x in m.groups())
-            return h * 3600 + mi * 60 + s
-    raise ValueError(f'a time looks like "1:02:45", got {text!r}')
+            h, mi, s = (int((x or "0").lstrip("0")[:8] or 0) for x in m.groups())
+            if (t := h * 3600 + mi * 60 + s) < LATEST:
+                return t
+    raise ValueError(f'a time looks like "1:02:45", got {repr(text)[:60] if not isinstance(text, int) else "a number that is too large or below 0"}')
 
 
 def parse_link(text):
@@ -175,17 +175,18 @@ def clock(s):
     return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}"
 
 
-def build(conn, waiting=(), clips=None):
+def build(conn, waiting=(), clips=None, quiet=(), own=()):
     """The list behind data/moments.json, newest stream first, None without one that may
-    show. A cut minute, a blocked word and a fresh stream (D-106, D-107) stay out here too.
-    `clips` is what clips.ready says."""
+    show. A cut minute, a blocked word and a fresh stream (D-106, D-107) stay out here too, and
+    what a new stream says about hotels (`quiet`, D-162). `clips` is what clips.ready says, `own`
+    the (video, second) that have a picture of their own (frames.ready)."""
     blocked, out = takeout.blocked_of(conn), []
-    for vid, t, title, tags, start, cuts in conn.execute(
-            f"SELECT m.video_id, m.t, m.title, m.tags, m.start, v.cuts FROM moments m "
+    for vid, t, title, tags, start, cuts, held in conn.execute(
+            f"SELECT m.video_id, m.t, m.title, m.tags, m.start, v.cuts, v.held FROM moments m "
             f"JOIN videos v ON v.id=m.video_id WHERE v.off_site=0 "
             f"ORDER BY COALESCE({EFF_DATE}, '') DESC, m.video_id DESC, m.t"):
         title = takeout.clean(title, blocked)
-        if vid in waiting or not title or takeout.in_cut(t, json.loads(cuts or "[]")):
+        if vid in waiting or not title or takeout.shut(t, cuts, held, quiet, title, *json.loads(tags)):
             continue
         entry = {"v": vid, "t": t, "title": title}
         tags = [x for x in (takeout.clean(x, blocked) for x in json.loads(tags)) if x]
@@ -193,6 +194,8 @@ def build(conn, waiting=(), clips=None):
             entry["tags"] = tags
         if start:
             entry["start"] = 1
+        if (vid, t) in own:
+            entry["at"] = 1
         if clips and (vid, t) in clips:
             entry["clip"], entry["len"] = clips[vid, t]
         out.append(entry)

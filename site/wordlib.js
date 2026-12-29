@@ -352,6 +352,13 @@ function countryRows(countries, videos, year = null) {
   });
 }
 
+// How many countries it was by the streamer's own count, at the end of `year`: {n, day, v, t}, without v
+// and t where nobody can hear it, or null (D-163). `own` as in places.json, the oldest first.
+function ownCount(own, year = null) {
+  const last = (own || []).filter(([, day]) => !year || day.slice(0, 4) <= year).at(-1);
+  return last ? { n: last[0], day: last[1], v: last[2], t: last[3] } : null;
+}
+
 // The outlines' own names are English, and short for a map ("Dem. Rep. Congo"); those, and all
 // names in another language, come from the browser's list of country names.
 function countryNamer() {
@@ -560,5 +567,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, countryRows, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, lot, guessRound };
+  module.exports = { fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, countryRows, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, lot, guessRound };
 }

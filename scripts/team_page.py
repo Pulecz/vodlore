@@ -5,7 +5,9 @@ Usage: uv run python -I scripts/team_page.py ARCHIVE [--name NAME] [--contact TE
 
 Reads the finished site of ARCHIVE and takes pictures of its pages with the system's Chromium,
 from this computer only. Writes ARCHIVE/site/extra/team/: one page in English and Korean and
-its pictures. `site/extra/` is the operator's own folder, so an export leaves it alone, and the
+its pictures. `site/extra/` is the operator's own folder, so an export leaves it alone, but for
+these pictures: one that shows another state of the site is removed, since what was taken out
+stays readable in it. So this script runs the export first, and notes what the pictures show. The
 page goes to the server with the site. It names a real person, so it is never in this repo.
 """
 
@@ -19,9 +21,9 @@ import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from vodlore import nights, serve, takeout  # noqa: E402
+from vodlore import cli, db, export, nights, serve, takeout  # noqa: E402
 from vodlore.archive import load_config  # noqa: E402
-from vodlore.geo import PLACE_DELAY_DAYS  # noqa: E402
+from vodlore.geo import PLACE_DELAY_DAYS, hold_days  # noqa: E402
 
 LANGS = {"en": "English", "ko": "\ud55c\uad6d\uc5b4"}
 SHOTS = [("words", "words.html?q={word}"), ("trip", "trip.html?c={trip}"), ("map", "map.html")]
@@ -38,7 +40,7 @@ main.team { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; font-size
 """
 
 
-def texts(n, delay, name, contact):
+def texts(n, delay, hold, name, contact):
     """[(tag, English, Korean)]; `fig:` tags are pictures with a line below."""
     whose = (f"{name}'s streams", f"{name} \ubc29\uc1a1") if name else ("the streams", "\ubc29\uc1a1")
     write = contact or "whoever sent you this link"
@@ -70,12 +72,14 @@ def texts(n, delay, name, contact):
         ("h2", "Where the nights were spent", "\ubb35\uc740 \uacf3\uc740 \ub098\uc624\uc9c0 \uc54a\uc544\uc694"),
         ("p", "A map of a trip can tell a stranger where somebody sleeps. So these are built in:",
          "\uc5ec\ud589 \uc9c0\ub3c4\ub294 \ub0af\uc120 \uc0ac\ub78c\uc5d0\uac8c \uc219\uc18c\ub97c \uc54c\ub824 \uc904 \uc218 \uc788\uc5b4\uc694. \uadf8\ub798\uc11c \uc774\ub807\uac8c \ub9cc\ub4e4\uc5c8\uc5b4\uc694:"),
-        ("li", f"Routes and places appear {delay} days after the stream, never earlier.",
-         f"\uacbd\ub85c\uc640 \uc7a5\uc18c\ub294 \ubc29\uc1a1 {delay}\uc77c \ub4a4\uc5d0\uc57c \ub098\uc640\uc694."),
+        ("li", f"Routes and places appear {delay} days after the stream, never earlier." if delay else
+         f"Routes and places appear with the stream. Only what names a hotel or a room waits, {hold} days.",
+         f"\uacbd\ub85c\uc640 \uc7a5\uc18c\ub294 \ubc29\uc1a1 {delay}\uc77c \ub4a4\uc5d0\uc57c \ub098\uc640\uc694." if delay else
+         f"\uacbd\ub85c\uc640 \uc7a5\uc18c\ub294 \ubc29\uc1a1\uacfc \ud568\uaed8 \ub098\uc640\uc694. \ud638\ud154\uc774\ub098 \ubc29 \uc774\uc57c\uae30\uac00 \uc788\ub294 \uac83\ub9cc {hold}\uc77c \ub4a4\uc5d0 \ub098\uc640\uc694."),
         ("li", "The line stops up to 2 km before each place where a night was spent. Hotels, camps and rooms are left out, also later.",
          "\uacbd\ub85c\ub294 \ubb35\uc740 \uacf3\uc5d0\uc11c \ucd5c\ub300 2km \uc804\uc5d0 \ub04a\uaca8\uc694. \ud638\ud154, \ucea0\ud551\uc7a5, \ubc29\uc740 \ub098\uc911\uc5d0\ub3c4 \ub098\uc624\uc9c0 \uc54a\uc544\uc694."),
-        ("li", f"Minutes in which a hotel or a room is mentioned can not be searched for the first {delay} days.",
-         f"\ud638\ud154\uc774\ub098 \ubc29 \uc774\uc57c\uae30\uac00 \ub098\uc624\ub294 \ubd80\ubd84\uc740 \ucc98\uc74c {delay}\uc77c \ub3d9\uc548 \uac80\uc0c9\ub418\uc9c0 \uc54a\uc544\uc694."),
+        ("li", f"Minutes in which a hotel or a room is mentioned can not be searched for the first {hold} days.",
+         f"\ud638\ud154\uc774\ub098 \ubc29 \uc774\uc57c\uae30\uac00 \ub098\uc624\ub294 \ubd80\ubd84\uc740 \ucc98\uc74c {hold}\uc77c \ub3d9\uc548 \uac80\uc0c9\ub418\uc9c0 \uc54a\uc544\uc694."),
         ("li", "A minute, a word, a place or a whole stream can be taken out at any time. A video that you delete on YouTube leaves this site too.",
          "\uba87 \ubd84, \ub2e8\uc5b4, \uc7a5\uc18c, \ubc29\uc1a1 \uc804\uccb4\ub97c \uc5b8\uc81c\ub4e0 \ube84 \uc218 \uc788\uc5b4\uc694. \uc720\ud29c\ube0c\uc5d0\uc11c \uc0ad\uc81c\ud55c \uc601\uc0c1\uc740 \uc5ec\uae30\uc11c\ub3c4 \uc0ac\ub77c\uc838\uc694."),
         ("p", "What it can not do: hide what a video on YouTube shows by itself. Whoever watches the video sees what is in it.",
@@ -122,6 +126,10 @@ function speak(lang) {
   for (const b of buttons) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
 }
 for (const b of buttons) b.addEventListener("click", () => speak(b.dataset.lang));
+for (const i of document.querySelectorAll("figure img")) {
+  const gone = () => i.closest("figure").remove();     // an export took the picture away: the page is whole without it
+  if (i.complete && !i.naturalWidth) gone(); else i.addEventListener("error", gone);
+}
 speak(navigator.languages.some((l) => l.startsWith("ko")) ? "ko" : "en");
 """
 
@@ -188,7 +196,7 @@ def pictures(root, out, word):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path="/usr/lib/chromium/chromium", args=["--use-gl=angle", "--use-angle=swiftshader"])
+            browser = p.chromium.launch(executable_path="/usr/lib/chromium/chromium", chromium_sandbox=True, args=["--use-gl=angle", "--use-angle=swiftshader"])
             for lang in LANGS:
                 tab = browser.new_page(viewport={"width": 1280, "height": 800}, color_scheme="dark")
                 tab.add_init_script(f"localStorage.setItem('language', '{lang}')")
@@ -203,26 +211,35 @@ def pictures(root, out, word):
         server.shutdown()
 
 
-def main():
+def exported(root):
+    """The site as today's settings want it, before anybody takes a picture of it."""
+    cli.main(["-C", str(root), "export"])
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("archive", type=Path)
     ap.add_argument("--name", default="", help="how the streamer is called on the page")
     ap.add_argument("--contact", default="", help='who decides with them, for example "Sam on Discord"')
     ap.add_argument("--word", default="soup", help="the word of the search picture")
     ap.add_argument("--no-pictures", action="store_true", help="only the text, the pictures stay as they are")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     cfg = load_config(args.archive / "vodlore.toml")
     if not nights.on(cfg) or not cfg.site.get("hold_minutes", True) or cfg.site.get("keep_removed"):
         raise SystemExit("team_page: this archive has a protection switched off that the page promises")
     delay = cfg.site.get("place_delay_days", PLACE_DELAY_DAYS)
-    if delay < 1:
-        raise SystemExit("team_page: place_delay_days is 0, and the page promises a delay")
+    hold = hold_days(cfg)
     assert "hotel" in takeout.HOLD
     out = args.archive / "site/extra/team"
     out.mkdir(parents=True, exist_ok=True)
-    rows = texts(numbers(args.archive), delay, args.name, args.contact)
     if not args.no_pictures:
+        exported(args.archive)
+        conn = db.connect(args.archive / "archive.db")
+        shows = export.data_sum(conn)
+        conn.close()
         pictures(args.archive, out, args.word)
+        (out / export.TEAM_SUM).write_text(shows + "\n", encoding="utf-8")
+    rows = texts(numbers(args.archive), delay, hold, args.name, args.contact)
     (out / "team.js").write_text(SCRIPT, encoding="utf-8")
     (out / "index.html").write_text(page(rows, rows[0][1]), encoding="utf-8")
     print(f"{out / 'index.html'}\nserved with the site as extra/team/index.html")

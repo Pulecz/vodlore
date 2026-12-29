@@ -57,6 +57,14 @@ def test_what_the_site_hides_is_in_no_video(arch, tmp_path, capsys, sql, value):
     assert [r.split()[0] for r in said.out.splitlines()] == [A] and "does not show this minute" in said.err
 
 
+def test_a_title_of_the_list_is_cleaned(arch, tmp_path, capsys):  # noqa: F811
+    root, cfg, conn = arch
+    conn.execute("INSERT INTO blocked_words (word) VALUES ('harald')")
+    cmd_super(conn, cfg, root, of_list(saved(tmp_path, moment(B, "0:20", 4, "Dinner with HARALD")), demo=True))
+    out = capsys.readouterr().out
+    assert "Dinner with" in out and "arald" not in out.lower()
+
+
 def test_a_stream_nobody_knows_and_a_time_after_the_end(arch, tmp_path, capsys):  # noqa: F811
     root, cfg, conn = arch
     conn.execute("UPDATE videos SET duration=30")
@@ -140,3 +148,12 @@ def test_three_moments_are_one_video_in_their_order(arch, tmp_path, capsys, monk
     names = [line for line in edl.read_text().splitlines() if ".mp4" in line]
     assert [("b.mp4" in n) for n in names] == [True, False, True]
 
+
+@pytest.mark.parametrize("t, fits", [("999999", True), ("1000000", False), ("1" + "0" * 400, False), ('"' + "9" * 5000 + '"', False), ('"9999999h"', False)])
+def test_a_time_in_a_list_has_a_limit(t, fits):
+    text = json.dumps({"file": "list", "version": 1, "name": "x", "moments": [{"video": A, "t": 123454321, "seconds": 5}]}).replace("123454321", t)
+    if fits:
+        assert mylist.parse(text)["moments"][0][1] == 999999
+        return
+    with pytest.raises(mylist.Broken, match="a time that is none"):
+        mylist.parse(text)

@@ -11,7 +11,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import fetch, geo
+from . import fetch, geo, takeout
 from .supercut import clip_drift, has_video
 
 DIR = Path("data") / "own"
@@ -31,11 +31,11 @@ def wanted(conn, waiting=()):
     """[(video id, youtube id, t, seconds, duration, local path, title)] of the moments that
     ask for a clip and may show one."""
     out = []
-    for vid, yid, t, length, title, dur, local, cuts in conn.execute(
-            "SELECT m.video_id, v.youtube_id, m.t, m.clip, m.title, v.duration, v.local_path, v.cuts "
+    for vid, yid, t, length, title, dur, local, cuts, held in conn.execute(
+            "SELECT m.video_id, v.youtube_id, m.t, m.clip, m.title, v.duration, v.local_path, v.cuts, v.held "
             "FROM moments m JOIN videos v ON v.id=m.video_id WHERE m.clip IS NOT NULL "
             "AND v.off_site=0 AND v.yt_removed_at IS NULL ORDER BY m.video_id, m.t"):
-        cut = any(a < t + length and t < b for a, b in json.loads(cuts or "[]"))
+        cut = any(a < t + length and t < b for a, b in json.loads(takeout.spans(cuts, held) or "[]"))
         if vid not in waiting and not cut:
             out.append((vid, yid, t, length, dur, local, title))
     return out

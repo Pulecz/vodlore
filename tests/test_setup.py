@@ -3,10 +3,14 @@
 import http.client
 import http.server
 import json
+import re
+import socket
 import subprocess
 import sys
 import threading
 import tomllib
+import urllib.parse
+from pathlib import Path
 
 import pytest
 
@@ -82,7 +86,7 @@ def test_every_answer_lands_where_every_command_reads_it(tmp_path):
     s = setup.Settings(root)
     new = {
         "channel": {"urls": ["https://www.youtube.com/@a/streams"], "title_date": False},
-        "private": {"place_delay_days": 30, "hide_nights": True, "hold_minutes": True, "keep_removed": True,
+        "private": {"place_delay_days": 30, "hide_nights": True, "hold_minutes": True, "hold_days": 20, "keep_removed": True,
                     "blocked_words": ["Jane Doe", "Elm Street"]},
         "looks": {"title": "Trail \"Archive\"", "footer": "\u00e9t\u00e9 # not a comment", "accent": "#e0a030"},
         "visitors": {"play_here": False, "random": True, "never_random": ["storm"], "suggest": False, "on_page": True,
@@ -183,6 +187,7 @@ def test_the_site_s_own_blue_takes_the_lines_away_again(arch):
     ("private", {"place_delay_days": -1}, "place_delay_days"),
     ("private", {"place_delay_days": True}, "place_delay_days"),
     ("private", {"place_delay_days": None}, "place_delay_days"),
+    ("private", {"hold_days": 0}, "hold_days"), ("private", {"hold_days": None}, "hold_days"),
     ("private", {"blocked_words": ["..."]}, "blocked_words"),
     ("looks", {"title": "two\nlines"}, "title"),
     ("looks", {"accent": "blue"}, "accent"),
@@ -327,6 +332,33 @@ def test_undo_puts_both_files_back(arch):
     save(arch, "private", settings=s, blocked_words=["Oak", "Elm"])
     s.undo(setup.revision(arch))
     assert over.read_text(encoding="utf-8") == '# mine\nblocked_words = ["Oak"]\n'
+
+
+def test_undo_keeps_what_the_desk_wrote_in_between(arch):
+    from vodlore import edits
+    over, conf = arch / "data" / "overrides.toml", arch / "vodlore.toml"
+    s = save(arch, "private", blocked_words=["Jane Doe"])
+    edits.Edits(arch).make("A minute out", [("cut", "data/overrides.toml", [], [{"video": A, "cut": "0:10-0:20"}])])
+    save(arch, "private", settings=s, blocked_words=["Jane Doe", "Elm"])             # the wizard wrote after it, too
+    s.undo(setup.revision(arch))
+    held = tomllib.loads(over.read_text(encoding="utf-8"))
+    assert held["videos"][A]["cut"] == ["0:10-0:20"] and not held.get("blocked_words")
+    assert s.state()["changed"] == []
+
+    before = conf.read_text(encoding="utf-8")
+    save(arch, "looks", settings=s, title="Mine")
+    save(arch, "translation", settings=s, sure=True, languages=[{"lang": "ko", "trips": None}])
+    conf.write_text(conf.read_text(encoding="utf-8").replace("[ytdlp]\n", "[ytdlp]\nsleep_max = 3   # by hand\n"), encoding="utf-8")
+    s.undo(setup.revision(arch))
+    now = conf.read_text(encoding="utf-8")
+    want = before.replace("[ytdlp]\n", "[ytdlp]\nsleep_max = 3   # by hand\n")
+    assert tomllib.loads(now) == tomllib.loads(want) and now.split("[[translate")[0] == want.split("[[translate")[0]
+
+    save(arch, "private", settings=s, blocked_words=["Oak"])
+    over.write_text(over.read_text(encoding="utf-8").replace("Oak", "Ash"), encoding="utf-8")
+    with pytest.raises(setup.Refused, match="in the same lines"):
+        s.undo(setup.revision(arch))
+    assert "Ash" in over.read_text(encoding="utf-8") and not list(arch.rglob("*.part")) and not list(arch.rglob(".*setup-*"))
 
 
 def test_undo_never_takes_a_hand_edit_away(arch):
@@ -475,15 +507,44 @@ def test_it_ends_by_itself_and_says_a_broken_file_first(arch, capsys):
 
 
 def test_the_browser_opens_only_where_there_is_a_screen(arch, monkeypatch, capsys):
-    opened = []
-    monkeypatch.setattr(door_mod.webbrowser, "open", opened.append)
+    opened, held = [], []
+
+    def browser(url):                                       # what other users of the computer can read
+        page = Path(urllib.parse.unquote(url.removeprefix("file://")))
+        opened.append(url)
+        held.append((page.read_text(encoding="utf-8"), page.stat().st_mode & 0o777, page))
+    monkeypatch.setattr(door_mod.webbrowser, "open", browser)
     monkeypatch.setenv("DISPLAY", ":9")
     monkeypatch.delenv("SSH_CONNECTION", raising=False)
     setup.run(arch, idle=0.1)
-    assert len(opened) == 1 and opened[0] in capsys.readouterr().out
+    address = re.search("http://[^ \n]*/[^ \n]*/", capsys.readouterr().out)[0]
+    (page, mode, path), key = held[0], address.split("/")[3]
+    assert len(opened) == 1 and len(key) > 20 and key not in opened[0]
+    assert f"url={address}\"" in page and mode == 0o600 and not path.exists()
     monkeypatch.setenv("SSH_CONNECTION", "a b c d")
     setup.run(arch, idle=0.1)
     assert len(opened) == 1 and "ssh -L" in capsys.readouterr().out
+
+
+def test_nobody_else_answers_where_a_browser_may_ask_first(arch):
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as other:
+        try:
+            other.bind(("::1", 0))
+        except OSError:
+            pytest.skip("no ::1 on this computer")
+        other.listen()
+        with pytest.raises(SystemExit, match="can not be used"):
+            setup.run(arch, port=other.getsockname()[1], browser=False, idle=0.1)
+    server = setup.Server(arch)
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as other, pytest.raises(OSError):
+            other.bind(("::1", server.server_port))
+        with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as asks, pytest.raises(ConnectionRefusedError):
+            asks.connect(("::1", server.server_port))
+    finally:
+        server.server_close()
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as other:
+        other.bind(("::1", server.server_port))              # it is given back
 
 
 def test_the_spike_s_promise_holds_for_the_template():

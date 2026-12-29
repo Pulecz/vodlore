@@ -5,19 +5,83 @@ the Progress bar simply doesn't render off-TTY (the per-item lines printed via
 progress.console still do), so logs stay clean without any gating here.
 """
 
+import contextlib
+import sys
+
 from rich.console import Console
 from rich.markup import escape  # noqa: F401 - re-exported for callers
 from rich.progress import (BarColumn, MofNCompleteColumn, Progress, TextColumn,
                            TimeElapsedColumn, TimeRemainingColumn)
 from rich.text import Text
 
-console = Console()
-_errors = Console(stderr=True)
+# Titles, captions and answers of other programs are printed as they came, and a terminal obeys some signs: they
+# rename its window, hide a line or turn text around. A tab and a new line stay.
+SIGNS = {c: None for c in (*range(32), *range(127, 160), *range(0x202A, 0x202F), *range(0x2066, 0x206A)) if chr(c) not in "\t\n"}
+
+
+def plain(text):
+    """A text from outside without the signs that a terminal obeys."""
+    return text.translate(SIGNS)
+
+
+class Plain:
+    """stdout or stderr of a command: what `print` writes goes through `plain`. The colours of this program are written
+    by rich, which takes `raw` and gets its texts cleaned before (_Console)."""
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def write(self, text):
+        self.raw.write("\r" + plain(text) if text.startswith("\r") else plain(text))          # the line of a render is written over itself
+        return len(text)
+
+    def __getattr__(self, name):
+        return getattr(self.raw, name)
+
+
+@contextlib.contextmanager
+def plain_output():
+    out, err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = Plain(out), Plain(err)
+    try:
+        yield
+    except SystemExit as e:             # Python prints its text after this
+        if isinstance(e.code, str):
+            e.code = plain(e.code)
+            e.args = (e.code,)
+        raise
+    finally:
+        sys.stdout, sys.stderr = out, err
+
+
+class _Console(Console):
+    @property
+    def file(self):
+        f = super().file
+        return getattr(f, "raw", f) if isinstance(f, Plain) else f
+
+    @file.setter
+    def file(self, new):
+        self._file = new
+
+    def print(self, *objects, **how):
+        super().print(*(plain(o) if isinstance(o, str) else self._cleaned(o) for o in objects), **how)
+
+    @staticmethod
+    def _cleaned(o):
+        if isinstance(o, Text) and plain(o.plain) != o.plain:         # what `print` writes below a bar comes as one
+            o = o.copy()
+            o.plain = plain(o.plain)
+        return o
+
+
+console = _Console()
+_errors = _Console(stderr=True)
 
 
 def warn(msg):
     """One warning on stderr; its first word is yellow on a terminal, plain anywhere else."""
-    _errors.print(Text.assemble(("warning:", "bold yellow"), f" {msg}"), soft_wrap=True)
+    _errors.print(Text.assemble(("warning:", "bold yellow"), plain(f" {msg}")), soft_wrap=True)
 
 
 def warn_missing(where, ids, then):
@@ -30,7 +94,7 @@ def warn_missing(where, ids, then):
 
 def progress():
     return Progress(
-        TextColumn("{task.description}"),
+        TextColumn("{task.description}", markup=False),
         BarColumn(),
         MofNCompleteColumn(),
         TimeElapsedColumn(),
@@ -41,7 +105,7 @@ def progress():
 
 
 def trunc(s, n=55):
-    s = s or ""
+    s = plain(s or "")
     return s if len(s) <= n else s[: n - 3] + "..."
 
 

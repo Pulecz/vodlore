@@ -7,7 +7,7 @@ import random
 import pytest
 
 from tests.helpers import A, seed_archive, write_srt
-from vodlore import archive, export, geo, indexer, report, takeout, translated
+from vodlore import archive, export, geo, indexer, places, report, settle, takeout, translated
 
 DAY = datetime.date(2024, 3, 1)                # the stream of A
 
@@ -64,6 +64,43 @@ def test_hotel_is_in_no_file_until_the_places_may_show(arch):
     assert "Long lobby talk" in files["data/titles.json"] and "Arrived" in files["data/titles.json"]
 
 
+def test_places_at_once_and_hotels_later(arch):
+    """D-162: with no delay for places, tonight's hotel still waits, and so does what a person wrote about it."""
+    root, cfg, conn = arch
+    cfg.site["place_delay_days"] = 0
+    places.add(conn, root, "NO", [A])
+    (root / "data/diary/moments.toml").write_text("".join(f'[[moment]]\nvideo = "{A}"\nt = {t}\ntitle = "{title}"\n' for t, title in (
+        (1810, "Good night"), (3590, "Our lobby from inside"), (3580, "The fish market"))), encoding="utf-8")
+    (root / "data/diary/trips.toml").write_text(f'[[challenge]]\ntrip = "walk"\ntitle = "Find a bed"\nstatus = "done"\nvideo = "{A}"\nt = "0:30:20"\n', encoding="utf-8")
+    (root / "data/collections").mkdir(parents=True, exist_ok=True)
+    (root / "data/collections/walk.toml").write_text(f'title = "Walk"\nkind = "trip"\n[[videos]]\nyoutube_id = "{A}"\n', encoding="utf-8")
+    settle.corrections(conn, cfg, root)
+    settle.files(conn, root)
+    cfg.site["hold_words"] = ["quay"]
+    files = run(arch, DAY + datetime.timedelta(days=1))
+    assert [c[0] for c in json.loads(files["data/places.json"])["countries"] if c[4]] == ["NO"], "the country shows at once"
+    assert not {"hotel", "check"} & words(files)
+    spans = held(conn)
+    shown = [m["title"] for m in json.loads(files.get("data/moments.json", "[]"))]
+    assert "Good night" not in shown and "Our lobby from inside" not in shown
+    assert ("The fish market" in shown) != any(a <= 3580 < b for a, b in spans), "only a random minute hides that one"
+    assert "Find a bed" not in "".join(files.values())
+    files = run(arch, DAY + datetime.timedelta(days=14))
+    assert {"hotel", "check"} <= words(files) and len(json.loads(files["data/moments.json"])) == 3 and "Find a bed" in files["data/recap.json"]
+
+
+def test_the_longer_wait_holds(arch):
+    cfg = arch[1]
+    today = datetime.date(2024, 3, 31)
+    for site, days in (({}, 14), ({"place_delay_days": 0}, 14), ({"place_delay_days": 30}, 30), ({"hold_days": 5, "place_delay_days": 0}, 5), ({"hold_days": 5}, 14)):
+        cfg.site = site
+        assert geo.hold_limit(cfg, today) == (today - datetime.timedelta(days=days)).isoformat()
+    for bad in (0, -1, True, "5"):
+        cfg.site = {"hold_days": bad}
+        with pytest.raises(SystemExit, match="hold_days"):
+            geo.hold_limit(cfg)
+
+
 def test_the_same_minutes_wait_at_every_run(arch):
     root, cfg, conn = arch
     first = run(arch, DAY + datetime.timedelta(days=1))
@@ -72,9 +109,9 @@ def test_the_same_minutes_wait_at_every_run(arch):
     conn.execute("UPDATE videos SET index_dirty=1")                    # read again, for whatever reason
     conn.commit()
     assert run(arch, DAY + datetime.timedelta(days=9)) == first and held(conn) == spans
-    cfg.site["hold_words"] = [f"word{t}" for t in range(100, 3600, 500)]    # more words: the old ones stay as they are
+    cfg.site["hold_words"] = [f"word{t}" for t in range(100, 3600, 500)]    # more words: what was hidden stays hidden
     run(arch, DAY + datetime.timedelta(days=9))
-    assert [s for s in spans if s in held(conn)] == spans and len(held(conn)) >= len(spans)
+    assert all(any(c <= a and b <= d for c, d in held(conn)) for a, b in spans)
     assert all(any(a <= t < b for a, b in held(conn)) for t in range(100, 3600, 500))
 
 
@@ -138,7 +175,8 @@ def test_the_switch_and_what_it_says(arch, capsys):
 @pytest.mark.parametrize("site, says", [
     ({}, []), ({"place_delay_days": 30}, []), ({"hide_nights": False}, ["hide_nights"]), ({"place_delay_days": 0}, ["place_delay_days"]),
     ({"place_delay_days": 3}, ["place_delay_days"]), ({"hold_minutes": False}, ["hold_minutes"]),
-    ({"hide_nights": False, "place_delay_days": 0, "hold_minutes": False}, ["hide_nights", "place_delay_days"])])
+    ({"hide_nights": False, "place_delay_days": 0, "hold_minutes": False}, ["hide_nights", "place_delay_days", "hold_minutes"]),
+    ({"hold_days": 5}, []), ({"hold_days": 5, "place_delay_days": 2}, ["place_delay_days", "hold_days"])])
 def test_every_switch_has_its_sentence_in_the_export_and_in_status(arch, capsys, site, says):
     root, cfg, conn = arch
     cfg.site = site
@@ -161,4 +199,16 @@ def test_status_counts_what_waits(arch, capsys):
     capsys.readouterr()
     report.status(conn, root, cfg)
     assert "places of 3 streams wait, 1 of them keep minutes back" in capsys.readouterr().out
+
+
+
+def test_a_gap_that_grows_is_not_the_longest_one():
+    """What a later run adds beside an older gap makes one gap of both; then two random ones have its length."""
+    hold = takeout.Held(archive.Config(), {1}, rng=random.Random(5))
+    first = hold.make(1, [(0, "word"), (1800, "hotel"), (7200, "word")], 7200)
+    later = json.loads(hold.make(1, [(0, "word"), (1800, "hotel"), (1890, "lobby"), (7200, "word")], 7200, first))["spans"]
+    longest = max(b - a for a, b in later)
+    assert [1740, 1951] in later and sum(b - a == longest for a, b in later) == 1 + takeout.DECOYS
+    assert all(b < c for (_, b), (c, _) in zip(later, later[1:])), "and none touches another"
+    assert json.loads(hold.make(1, [(1800, "\x27hotel\x27"), (7200, "word")], 7200))["spans"] != [], "in quotes, too"
 

@@ -85,7 +85,7 @@ def test_words_somebody_took_out_are_nowhere_on_the_page(forty):
     top = forty.shown()
     assert "Alex" not in json.dumps(top) and "goat" in words(top)
     meta = export.dumps(forty.cfg.site)
-    assert "alex" in meta and "not_said_most" in export.SITE_PRIVATE
+    assert "alex" in meta and "not_said_most" in archive.SITE_PRIVATE
     forty.cfg.site = {"not_said_most": "alex"}
     with pytest.raises(SystemExit, match="not_said_most must be a list of words"):
         forty.shown()

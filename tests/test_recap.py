@@ -6,9 +6,9 @@ import tomllib
 
 import pytest
 
-from tests.helpers import A, B, C, seed_archive
+from tests.helpers import A, B, C, seed_archive, tick_all
 from tests.test_geo import write
-from vodlore import cli, export, indexer, overrides, recap
+from vodlore import cli, export, indexer, overrides, recap, year
 
 
 @pytest.fixture
@@ -51,6 +51,8 @@ def test_a_country_has_its_number_only_where_it_was_new(arch):
     conn = arch[2]
     conn.executemany("INSERT INTO visits VALUES (?,?,?)", [
         (2, "KR", "stream"), (2, "JP", "stream"), (3, "KR", "stream"), (1, "TW", "stream"), (1, "DE", "transit")])
+    assert [c[2] for c in recap.build(conn)["1"]["countries"]] == [-1, -1], "nobody checked the streams before"
+    tick_all(conn, arch[0])
     assert recap.build(conn)["1"]["countries"] == [["KR", "South Korea", 1], ["TW", "Taiwan", 2]]
     conn.execute("UPDATE videos SET date_override='2022-01-01' WHERE id=2")       # now before the trip
     assert recap.build(conn)["1"]["countries"] == [["KR", "South Korea", 0], ["TW", "Taiwan", 3]]
@@ -70,6 +72,22 @@ def test_challenges_as_written(arch):
     assert out["challenges"] == [
         {"title": "Ride", "status": "open", "have": 470, "of": 500, "unit": "km", "note": "Too windy."},
         {"title": "Tent", "status": "done", "v": 1, "t": 65}, {"title": "Diet", "status": "failed"}]
+
+
+def test_a_challenge_without_a_moment_needs_a_stream_that_may_be_seen(arch):
+    root, _, conn = arch
+    assert told(arch, block("Ride"))["challenges"]
+    here = [v for (v,) in conn.execute("SELECT video_id FROM video_collections WHERE collection_id=1")]
+    assert [c["title"] for c in year.build(conn)["2024"]["challenges"]] == ["Ride"]
+    assert [c["title"] for c in year.build(conn, waiting=set(here[1:]))["2024"]["challenges"]] == ["Ride"], "one stream is enough"
+    assert "challenges" not in year.build(conn, waiting=set(here)).get("2024", {}), "the trip is not told yet"
+
+
+def test_the_unit_of_a_challenge_is_cleaned_too(arch):
+    root, _, conn = arch
+    conn.execute("INSERT INTO blocked_words (word) VALUES ('harald')")
+    assert told(arch, block("Visits", "have = 1\nof = 3\nunit = \"times at Harald\""))["challenges"][0]["unit"] == "times at"
+    assert "unit" not in told(arch, block("Visits", "have = 1\nof = 3\nunit = \"Harald\""))["challenges"][0]
 
 
 def test_a_challenge_goes_with_its_moment(arch):

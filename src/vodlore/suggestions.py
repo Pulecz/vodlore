@@ -17,15 +17,17 @@ other text around. One field that is not as it should be, and the whole file is 
 suggest.js never writes such a file. Reading it changes nothing; `Desk.accept` does.
 """
 
-import hashlib, json, math, re, unicodedata
+import hashlib, json, re, unicodedata
 
-from . import counters, diary, moments, recap
+from . import diary                  # and nothing else: see diary.MAX_CLIP
 from .diary import Broken
 
 DIR = "data/suggestions"
 MAX_BYTES = 256 * 1024
 MOST = 200                       # changes in one file, as in site/suggest.js
 NAME, TEXT, NOTE = 120, 400, 300        # letters
+IDEA = {"name": 80, "what": 300}        # letters
+LINKS, ADDRESS = 5, 300
 KIND = {"subtitle": {"video", "t", "was", "now"}, "moment": {"video", "t", "title", "seconds", "tags"},
         "place": {"trip", "of", "at", "name", "lat", "lng"}, "count": {"video", "t", "counter"},
         "challenge": {"trip", "title", "status", "have", "of", "unit", "video", "t"}}
@@ -53,8 +55,11 @@ def parse(text):
     made = data.get("made", "")
     if not isinstance(made, str) or made and not DAY.fullmatch(made):
         raise Broken("its day is no day")
-    return {"from": _line(data.get("from", ""), 60, "the name", empty=True), "made": made,
-            "changes": [_change(c, f"change {i}") for i, c in enumerate(changes, 1)]}
+    out, seen = [_change(c, f"change {i}") for i, c in enumerate(changes, 1)], {}
+    for i, c in enumerate(out, 1):                 # the desk shows one of them and would write the other
+        if (other := seen.setdefault(key(c), c)) is not c and _what(other) != _what(c):
+            raise Broken(f"change {i} can not be told from another one")
+    return {"from": _line(data.get("from", ""), 60, "the name", empty=True), "made": made, "changes": out}
 
 
 def _change(c, where):
@@ -79,7 +84,7 @@ def _change(c, where):
     t = _number(c["t"], 10 ** 6, where, low=0)
     out |= {"video": c["video"], "t": round(t, 1)}
     if kind == "count":
-        if not isinstance(c["counter"], str) or not counters.ID.fullmatch(c["counter"]):
+        if not isinstance(c["counter"], str) or not diary.COUNTER_RE.fullmatch(c["counter"]):
             raise Broken(f"{where} names no counter")
         return out | {"t": int(t), "counter": c["counter"]}
     if kind == "subtitle":
@@ -90,15 +95,15 @@ def _change(c, where):
     tags, seconds = c["tags"], c["seconds"]
     if not isinstance(tags, list) or len(tags) > 8:
         raise Broken(f"{where} has more than 8 tags, or none that can be read")
-    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= moments.MAX_CLIP:
-        raise Broken(f"{where} is not 1 to {moments.MAX_CLIP} seconds long")
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= diary.MAX_CLIP:
+        raise Broken(f"{where} is not 1 to {diary.MAX_CLIP} seconds long")
     return out | {"t": int(t), "title": _line(c["title"], NAME, where), "seconds": seconds, "tags": [_line(x, 40, where) for x in tags]}
 
 
 def _challenge(c, where):
     out = {"trip": c["trip"], "title": _line(c["title"], NAME, where), "status": c["status"], "unit": _line(c["unit"], 40, where, empty=True),
            "have": None, "of": None, "video": None, "t": None}
-    if c["status"] not in recap.STATUS:
+    if c["status"] not in diary.STATUS:
         raise Broken(f"{where} is neither done, nor failed, nor open")
     if (c["have"] is None) != (c["of"] is None) or (c["video"] is None) != (c["t"] is None):
         raise Broken(f"{where} is only half there")
@@ -111,6 +116,19 @@ def _challenge(c, where):
             raise Broken(f"{where} names no stream")
         out |= {"video": c["video"], "t": int(_number(c["t"], 10 ** 6, where, low=0))}
     return out
+
+
+def idea(data):
+    """{country, name, what, links} that somebody typed on the page of a country (D-165); raises Broken."""
+    if not isinstance(data, dict):
+        raise Broken("it is no idea")
+    _only(data, {"country", "links", *IDEA}, "the idea")
+    if not isinstance(data.get("country"), str) or not re.fullmatch(r"[A-Z]{2}", data["country"]):
+        raise Broken("it names no country")
+    links = data.get("links", [])
+    if not isinstance(links, list) or len(links) > LINKS or not all(isinstance(x, str) and len(x) <= ADDRESS and x.isprintable() and diary.OUTSIDE_RE.fullmatch(x) for x in links):
+        raise Broken(f"links are at most {LINKS} addresses that begin with https://")
+    return {"country": data["country"], **{k: _line(data.get(k, ""), most, "the idea", empty=k != "name") for k, most in IDEA.items()}, "links": links}
 
 
 def _only(d, known, where):
@@ -135,13 +153,17 @@ def _line(text, most, where, empty=False):
 
 
 def _number(v, high, where, low=None):
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not (-high if low is None else low) <= v <= high:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not (-high if low is None else low) <= v <= high:
         raise Broken(f"{where} has a number that can not be")
     return v
 
 
+def _what(change):
+    return json.dumps({k: v for k, v in change.items() if k != "note"}, sort_keys=True, ensure_ascii=False)
+
+
 def key(change):
-    """What a change is known by: the same change in a later file is not asked again."""
-    what = {k: v for k, v in change.items() if k != "note"}
-    return hashlib.sha1(json.dumps(what, sort_keys=True, ensure_ascii=False).encode("utf-8", "replace")).hexdigest()[:16]
+    """What a change is known by: the same change in a later file is not asked again. The whole sum, since a short
+    one can be met on purpose, and the answer would go to another change."""
+    return hashlib.sha256(_what(change).encode("utf-8", "replace")).hexdigest()
 

@@ -12,10 +12,10 @@ from pathlib import Path
 
 from . import fixes, takeout
 from .search import occurrences
-from .subs import parse_sub, srt_cues, track_lang
+from .subs import BadSubs, parse_sub, srt_cues, track_lang
 from .tokenizer import REV, tokenize
 from .translate import DIR
-from .ui import console
+from .ui import console, warn
 
 NAME = re.compile(r"^([\w-]+)\.([A-Za-z0-9-]+)$")     # <youtube id>.<lang>
 ROUND = 0.002                                         # a cue's time is written in milliseconds
@@ -25,7 +25,7 @@ OTHER_SCRIPT = {"ar", "hi", "ja", "ko", "ru", "th", "uk", "zh"}
 
 def _state(subs_sha1, cuts, blocked, by_hand=None):
     """What a row was made from, apart from its own file; the export compares it."""
-    more = [json.loads(by_hand)["sha"]] if by_hand else []
+    more = [*([json.loads(by_hand)["sha"]] if by_hand else ()), *([takeout.RULE] if blocked else ())]
     return hashlib.sha1(json.dumps([RULES, REV, subs_sha1, cuts, blocked, *more]).encode()).hexdigest()
 
 
@@ -46,12 +46,17 @@ def import_all(conn, cfg, root):
         key, sha = (vid, m[2]), hashlib.sha1(p.read_bytes()).hexdigest()
         found.add(key)
         state = _state(subs_sha1, cuts, blocked, by_hand)
-        if have.get(key) == (sha, state) or not (root / subs_path).exists():
+        if have.get(key) == (sha, state):
             continue
-        said = parse_sub(root / subs_path, cfg.collapse_gap, cfg.censor_token)
+        try:
+            said, cues = parse_sub(root / subs_path, cfg.collapse_gap, cfg.censor_token), srt_cues(p, cfg.censor_token)
+        except (OSError, BadSubs) as e:                # nobody knows what must go from it: not on the site until it is repaired
+            found.discard(key)
+            warn(f"{p.name}: it or its original {e.strerror if isinstance(e, OSError) else e} - left out for now")
+            continue
         if by_hand:                                    # beside the translation stands what was said
             said, _ = fixes.apply(said, [fixes.Fix(*f) for f in json.loads(by_hand)["fixes"]])
-        lines = _lines(srt_cues(p, cfg.censor_token), said,
+        lines = _lines(cues, said,
                        json.loads(cuts or "[]"), blocked,
                        mixed=m[2] == "en" and track_lang(subs_path) in OTHER_SCRIPT)
         words = Counter(w for line in lines for w in set(tokenize(line[2])))

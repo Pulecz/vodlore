@@ -22,6 +22,7 @@ Parsers ported from wayword (kml2geo.py, wayword read_anchors/track), copied.
 import csv, datetime, hashlib, io, json, math, re, shutil, tempfile, tomllib, zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from xml.parsers import expat
 
 from . import diary, fanmap, nights, takeout, ui
 from .collections import DIR as COLLECTIONS_DIR, SLUG_RE, YID_RE, _day_numbers
@@ -34,6 +35,7 @@ HAND_LINES = "by-hand.geojson"     # days drawn on the admin's desk; each replac
 HAND_PLACES = "by-hand.toml"       # places added, changed or hidden there (D-129)
 HAND_KEYS = {"place": {"of", "at", "name", "lat", "lng", "hidden", "bed"}}
 ROUTE_SUFFIXES = (".gpx", ".kml", ".geojson", ".json")
+LAST_DAY = 9999
 DAY_RE = re.compile(r"\bday\s*(\d+)", re.I)  # wayword's rule: "Day 3", "DAY 10", "day3"
 DECIMALS = 6  # about 0.1 m; GPS logs carry far more digits than they measure
 
@@ -59,6 +61,13 @@ def _pos(lat, lng, where):
     return round(lat, DECIMALS), round(lng, DECIMALS)
 
 
+def _whole_day(day, where):
+    """A day as the desk knows it, 0 to 9999: it counts through all that lie between the first and the last."""
+    if not 0 <= day <= LAST_DAY:
+        raise GeoError(f"{where}: a day is a whole number from 0 to {LAST_DAY}")
+    return day
+
+
 def _seconds(text, where):
     """'1:02:03', '2:03' or '123.5' -> seconds."""
     parts = (text or "").strip().split(":")
@@ -72,6 +81,8 @@ def _seconds(text, where):
         raise GeoError(f"{where}: time {text!r} is not h:mm:ss, m:ss or seconds")
     if total < 0:
         raise GeoError(f"{where}: time {text!r} is negative")
+    if not total < diary.LATEST:
+        raise GeoError(f"{where}: time {text[:40]!r} is later than any stream is long")
     return total
 
 
@@ -88,14 +99,29 @@ class Parsed:
         self.pins = []     # (youtube_id, t, lat, lng, name): moments of a fan's map (D-146)
 
 
+class _Begun(Exception):
+    """The first element is reached."""
+
+
 def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
 
 def _xml_root(raw, name):
-    head = re.split(r"<[A-Za-z_]", re.sub(r"<!--.*?-->", "", raw, flags=re.S), maxsplit=1)[0]
-    if "<!doctype" in head.lower():                 # it can hold entities that grow without an end
+    # A DOCTYPE can hold entities that grow without an end. The parser is asked for it, not the text: a comment, an
+    # encoding or a line in another place hides it from whoever reads the text. It stands before the first element.
+    look = expat.ParserCreate()
+
+    def doctype(*_):
         raise GeoError(f"{name}: a map file has no DOCTYPE")
+
+    def element(*_):
+        raise _Begun
+    look.StartDoctypeDeclHandler, look.StartElementHandler = doctype, element
+    try:
+        look.Parse(raw, True)
+    except (_Begun, expat.ExpatError):               # what is no XML is said below
+        pass
     try:
         return ET.fromstring(raw)
     except ET.ParseError as e:
@@ -169,7 +195,10 @@ def read_kml(raw, name):
             found = True
         if not found:
             ui.warn(f"{where}: no LineString or Point (an area?) - ignored")
-    out.pins, rest = fanmap.pins(folders.values())
+    try:
+        out.pins, rest = fanmap.pins(folders.values())
+    except ValueError as e:
+        raise GeoError(f"{name}: {e}")
     if out.pins:                                     # else a map as every other: names and places
         out.points = rest
     return out
@@ -303,9 +332,9 @@ def _read_days(path):
         if not isinstance(t, dict):
             raise GeoError(f"{DAYS_FILE}: [{table}] is not a table")
         for k, v in t.items():
-            if not isinstance(v, int) or isinstance(v, bool) or v < 0:
-                raise GeoError(f"{DAYS_FILE}: [{table}] {k!r} = {v!r}, a day must be "
-                               f"a whole number")
+            if not isinstance(v, int) or isinstance(v, bool):
+                raise GeoError(f"{DAYS_FILE}: [{table}] {k!r} = {v!r}, a day must be a whole number")
+            _whole_day(v, f"{DAYS_FILE}: [{table}] {k!r}")
         out.append(dict(t))
     return out[0], out[1], shift
 
@@ -351,7 +380,7 @@ def read_trip(tdir, extra=()):
                     raise GeoError(f"{where} has no day: name it 'Day N', or give it one "
                                    f"in {DAYS_FILE} ([lines] by its name, [files] for "
                                    f"every line of the file)")
-                day = int(m.group(1))
+                day = _whole_day(int(m.group(1).lstrip("0")[:6] or 0), where)
             (drawn if fname == HAND_LINES else trip["routes"]).setdefault(day, []).append(pts)
         for pname, lat, lng in parsed.points:
             if not pname:
@@ -824,19 +853,38 @@ def _chapter_hit(name, chapters):
     return None
 
 
-PLACE_DELAY_DAYS = 14
+PLACE_DELAY_DAYS = HOLD_DAYS = 14
+
+
+def _days(cfg, key, default):
+    days = cfg.site.get(key, default)
+    if isinstance(days, bool) or not isinstance(days, int) or days < 0:
+        raise SystemExit(f"[site] {key} must be a whole number of days, got {days!r}")
+    return days
+
+
+def _limit(days, today):
+    today = today or datetime.datetime.now(datetime.timezone.utc).date()
+    return (today - datetime.timedelta(days=days)).isoformat() if days else None
 
 
 def place_limit(cfg, today=None):
     """The newest stream date whose places may show on the site, as 'YYYY-MM-DD'; None: no
     delay (D-107). A fresh route says where somebody is now."""
-    days = cfg.site.get("place_delay_days", PLACE_DELAY_DAYS)
-    if isinstance(days, bool) or not isinstance(days, int) or days < 0:
-        raise SystemExit(f"[site] place_delay_days must be a whole number of days, got {days!r}")
-    if days == 0:
-        return None
-    today = today or datetime.datetime.now(datetime.timezone.utc).date()
-    return (today - datetime.timedelta(days=days)).isoformat()
+    return _limit(_days(cfg, "place_delay_days", PLACE_DELAY_DAYS), today)
+
+
+def hold_days(cfg):
+    """How many days what a stream says about hotels waits (D-162): never less than its places."""
+    if (days := _days(cfg, "hold_days", HOLD_DAYS)) == 0:
+        raise SystemExit("[site] hold_days is 1 or more; `hold_minutes = false` turns the waiting off")
+    return max(days, _days(cfg, "place_delay_days", PLACE_DELAY_DAYS))
+
+
+def hold_limit(cfg, today=None):
+    """place_limit() for the minutes about hotels. A country may show the same day and the bed
+    of tonight still not."""
+    return _limit(hold_days(cfg), today)
 
 
 # a video without a date counts from the day the archive first saw it
@@ -846,13 +894,17 @@ def loud(cfg):
     if not nights.on(cfg):
         out.append("[site] hide_nights = false: every place where the streamer slept is on the map, as the point where "
                    "a day ends, and anybody sees which one they come back to. Strongly advised against.")
+    wait = cfg.site.get("hold_minutes", True)
     if days == 0:
-        out.append("[site] place_delay_days = 0: the map and the search say where the streamer is today. "
-                   "Strongly advised against.")
+        out.append("[site] place_delay_days = 0: the map and the search say where the streamer is today"
+                   + (f"; only what is said about hotels waits, {hold_days(cfg)} days." if wait else "."))
     elif days < 7:
         out.append(f"[site] place_delay_days = {days}: places show {days} day(s) after the last night there. "
                    f"Whoever looks is only that far behind; 14 is safer.")
-    if days and not cfg.site.get("hold_minutes", True):
+    if wait and hold_days(cfg) < 7:
+        out.append(f"[site] hold_days = {hold_days(cfg)}: what is said about a hotel is found {hold_days(cfg)} day(s) after the last "
+                   f"night there. 14 is safer.")
+    if not wait:
         out.append("[site] hold_minutes = false: \"hotel\" in the search box finds what was said about tonight's hotel. "
                    "Strongly advised against.")
     return out
@@ -945,10 +997,10 @@ def build(conn, limit=None, hide=True, only=None):
                                      "AND has_geo=1 ORDER BY id").fetchall() if only in (None, t[0])]
     waiting, blocked = fresh(conn, limit), takeout.blocked_of(conn)
     visible, cuts = set(), {}
-    for vid, c in conn.execute("SELECT id, cuts FROM videos WHERE off_site=0"):
+    for vid, c, held in conn.execute("SELECT id, cuts, held FROM videos WHERE off_site=0"):
         if vid not in waiting:
             visible.add(vid)
-            cuts[vid] = json.loads(c or "[]")
+            cuts[vid] = json.loads(takeout.spans(c, held) or "[]")
     for cid, slug, sha, by in trips:
         days = {d: json.loads(zlib.decompress(b))["coordinates"] for d, b in conn.execute(
             "SELECT day, geojson FROM geo_routes WHERE collection_id=? ORDER BY day", (cid,))}
@@ -1020,7 +1072,7 @@ def build(conn, limit=None, hide=True, only=None):
             if mk["m"]:
                 continue
             day_m = DAY_RE.search(mk["name"])
-            if day_m and int(day_m.group(1)) in day_start:  # 2. "Day N" -> its start
+            if day_m and len(day_m.group(1)) < 7 and int(day_m.group(1)) in day_start:  # 2. "Day N" -> its start
                 mk["m"].append([day_start[int(day_m.group(1))], 0.0])
                 continue
             if not chapters or not _place_tokens(mk["name"]):

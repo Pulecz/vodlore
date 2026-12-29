@@ -10,7 +10,7 @@ sync appends commented lines and never touches curated entries.
 import datetime, difflib, json, re, time, tomllib
 from pathlib import Path
 
-from . import ui
+from . import diary, ui
 from .fetch import RateLimitHalt, is_bot_challenge, run_ytdlp
 from .tokenizer import fold
 
@@ -230,7 +230,7 @@ def seed(conn, cfg, root, slug, playlist=None, date_range=None, title_match=None
                   + ("  # not in the archive yet" if yid in missing else "")]
         if day is not None:
             lines.append(f"day = {day}" + (f"\npart = {part}" if part else ""))
-        lines.append(f"# {date or 'undated'}  {(title or '')[:70]}")
+        lines.append("# " + diary.comment(date, (title or "")[:70]))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"seeded {path} with {len(cands)} video(s) - edit it, then run "
           f"`vodlore index` (or `update`) to apply")
@@ -371,11 +371,16 @@ def import_suggestions(root, file):
             continue
         try:
             r = json.loads(line)
-            rows.append((r["youtube_id"], r["collection"],
-                         r.get("confidence"), r.get("note")))
-        except (ValueError, KeyError) as e:
+            yid, col = r["youtube_id"], r["collection"]
+        except (ValueError, KeyError, TypeError, RecursionError) as e:
             raise SystemExit(f"{file}:{i + 1}: bad row ({e}) - need "
                              f'{{"youtube_id": ..., "collection": ...}} per line')
+        # both go into a path and into a file of settings: a row that is more than two names is no row (D-171)
+        if not isinstance(yid, str) or not YID_RE.fullmatch(yid):
+            raise SystemExit(f"{file}:{i + 1}: youtube_id is no id of a video (nothing written)")
+        if not isinstance(col, str) or not SLUG_RE.fullmatch(col):
+            raise SystemExit(f"{file}:{i + 1}: collection is no name of a file in {DIR}/ (small letters, digits, '-'; nothing written)")
+        rows.append((yid, col, r.get("confidence"), r.get("note")))
     added = 0
     by_col = {}
     for yid, col, conf, note in rows:
@@ -393,8 +398,8 @@ def import_suggestions(root, file):
             continue
         block = [f"\n# --- {len(fresh)} imported suggestion(s) - uncomment to adopt ---"]
         for yid, conf, note in fresh:
-            hint = " ".join(x for x in (f"confidence={conf}" if conf is not None else "",
-                                        note or "") if x)
+            hint = " ".join(x for x in (f"confidence={conf}" if conf is not None else "", str(note or "")) if x)
+            hint = "".join(c for c in hint if c.isprintable())          # one line, or its rest is no comment
             block += ["# [[videos]]", f'# youtube_id = "{yid}"']
             if hint:
                 block.append(f"# # {hint[:90]}")

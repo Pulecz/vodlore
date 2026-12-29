@@ -706,3 +706,49 @@ def test_fetch_undated_title_keeps_upload_approx(arch):
               release_timestamp=None, timestamp=NOW - 1000)
     run_fetch(arch)
     assert yrow(conn, "A" * 11, "date_source") == ("upload-approx",)
+
+
+def test_a_scan_that_lost_most_of_the_channel_removes_nothing(arch, capsys):
+    """It ended well and is empty, or short: the next export would take all of that off the site."""
+    root, cfg, conn, yt = arch
+    ids = [f"{n:011d}" for n in range(100)]
+    def scan(some, **kw):
+        yt.expect(stdout=flat(*({"id": y} for y in some)))
+        return fetch.discover(conn, cfg, ytdlp=str(yt.bin), now=2000, **kw)
+    gone = lambda: conn.execute("SELECT COUNT(*) FROM videos WHERE yt_removed_at IS NOT NULL").fetchone()[0]  # noqa: E731
+    scan(ids)
+    for some in ([], ids[:89]):
+        assert scan(some)[2] == 0 == gone()
+        err = capsys.readouterr().err
+        assert f"{100 - len(some)} of 100 videos are not in this scan" in err and "--many-removed" in err
+    assert scan(ids[:90])[2] == 10 == gone(), "a tenth can go in a week"
+    assert scan(ids[:20], many=True)[2] == 70 and gone() == 80
+    assert scan(ids)[1:] == (0, 0) and gone() == 0
+
+
+def test_one_channel_of_two_that_comes_back_empty(arch, capsys):
+    root, cfg, conn, yt = arch
+    cfg.urls = [*cfg.urls, "https://www.youtube.com/@second/streams"]
+    yt.expect(stdout=flat({"id": "A" * 11}))
+    yt.expect(stdout=flat({"id": "B" * 11}))
+    fetch.discover(conn, cfg, ytdlp=str(yt.bin), now=1000)
+    yt.expect(stdout=flat({"id": "A" * 11}))
+    yt.expect(stdout=flat())
+    assert fetch.discover(conn, cfg, ytdlp=str(yt.bin), now=2000)[2] == 0 and yrow(conn, "B" * 11, "yt_removed_at") == (None,)
+
+
+def test_a_scan_gives_ids_and_plain_titles(arch, capsys):
+    root, cfg, conn, yt = arch
+    yt.expect(stdout=flat({"id": "../../../etc", "title": "x"}, {"id": 12345678901, "title": "x"}, {"id": "A" * 11 + "\n", "title": "x"},
+                          {"id": "A" * 11, "title": "a\nyoutube_id = \"B\" \x1b]0;x\x07", "duration": 10 ** 400, "channel": ["x"]}))
+    assert fetch.discover(conn, cfg, ytdlp=str(yt.bin), now=1000)[:2] == (1, 1)
+    assert conn.execute("SELECT youtube_id, title, duration, channel_name FROM videos").fetchall() == [("A" * 11, "a youtube_id = \"B\" ]0;x", None, None)]
+    assert "is no id of a video" in capsys.readouterr().err
+
+
+def test_a_program_without_an_end_is_ended(tmp_path):
+    slow = tmp_path / "slow"
+    slow.write_text("#!/bin/sh\nexec sleep 60\n")
+    slow.chmod(0o755)
+    code, _, err = fetch.run_ytdlp([], str(slow), timeout=0.2)
+    assert code == 1 and "no end after" in err

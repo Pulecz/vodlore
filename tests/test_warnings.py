@@ -1,6 +1,8 @@
 """What a warning looks like, and that one line stands for many videos (T-055)."""
 
 import io
+import sqlite3
+import sys
 
 import pytest
 from rich.console import Console
@@ -52,3 +54,65 @@ def test_check_says_what_to_do_about_each_missing_video(arch, capsys):
     assert f"https://youtu.be/{OLD} is not in the archive. Day 1 has https://youtu.be/{A}, so this is" in out
     assert f"https://youtu.be/{OTHER} is not in the archive. Day 2 has https://youtu.be/{B}, so" in out
     assert f"https://youtu.be/{LONE} is not in the archive. Unlisted or private" in out
+
+
+@pytest.mark.parametrize("what, mine", [((0o644, 0o755), True), ((0o664, 0o755), False), ((0o646, 0o755), False), ((0o644, 0o777), False)])
+def test_a_marker_that_others_can_write_is_not_run(tmp_path, monkeypatch, what, mine):
+    from tests import test_browser
+    tool = tmp_path / "tools/marker.py"
+    tool.parent.mkdir()
+    tool.write_text("print(1)")
+    tool.chmod(what[0])
+    tool.parent.chmod(what[1])
+    assert test_browser._is_mine(tool) == mine
+    monkeypatch.setenv(test_browser.MARKER_ENV, str(tool))
+    if mine:
+        test_browser._check_bench_marker()
+    else:
+        with pytest.raises(pytest.fail.Exception, match="it is not run"):
+            test_browser._check_bench_marker()
+
+
+SAID = "\x1b]0;mine\x07\x1b[2Ka \u202ewalk\x9b1m \r[red]home[/red]"
+PLAIN = "]0;mine[2Ka walk1m [red]home[/red]"
+
+
+def test_the_terminal_obeys_no_title(arch, capsys, monkeypatch):
+    with sqlite3.connect(arch / "archive.db") as conn:
+        conn.execute("UPDATE videos SET title=? WHERE youtube_id=?", (SAID, A))
+    cli.main(["-C", str(arch), "videos"])
+    out = capsys.readouterr().out
+    assert "walk" in out and not any(ord(c) < 32 and c != "\n" or 127 <= ord(c) < 160 or c == "\u202e" for c in out)
+    assert ui.plain(SAID) == PLAIN and ui.plain("a\tb\n\ud55c\uad6d\uc5b4 \u200d") == "a\tb\n\ud55c\uad6d\uc5b4 \u200d"
+
+
+def test_the_colours_of_the_program_itself_stay(monkeypatch):
+    screen = io.StringIO()
+    screen.isatty = lambda: True
+    monkeypatch.setenv("TERM", "xterm")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(sys, "stdout", screen)
+    with ui.plain_output():
+        ui._Console(force_terminal=True, highlight=False).print(f"[red]refused[/] {ui.escape(SAID)}", soft_wrap=True)
+        print(SAID)
+        print("\r  50%", end="")
+    assert sys.stdout is screen
+    first, second = screen.getvalue().split("\n", 1)
+    assert first == f"\x1b[31mrefused\x1b[0m {PLAIN}" and second == PLAIN + "\n\r  50%"
+
+
+def test_a_bar_takes_a_title_as_it_is(monkeypatch):
+    screen = io.StringIO()
+    monkeypatch.setattr(ui, "console", ui._Console(file=screen, force_terminal=True, width=200))
+    with ui.progress() as bar:
+        bar.add_task("[bold]loud[/bold] [/nothing] " + ui.trunc("\x1b[2J" + "x" * 9), total=1)
+    assert "[bold]loud[/bold] [/nothing] [2Jxxxxxxxxx" in screen.getvalue()
+
+
+def test_the_last_words_of_a_command_are_cleaned_too():
+    with pytest.raises(SystemExit) as end, ui.plain_output():
+        raise SystemExit(SAID)
+    assert end.value.code == PLAIN and str(end.value) == PLAIN
+    with pytest.raises(SystemExit) as end, ui.plain_output():
+        raise SystemExit(3)
+    assert end.value.code == 3

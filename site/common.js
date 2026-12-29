@@ -2,6 +2,9 @@
 // (no modules) so the pages stay build-free. White-label: no product names here.
 "use strict";
 
+// The operator may let another page open first; this one stays where it is for every link with something behind it.
+if (document.documentElement.dataset.first && !location.search && !location.hash) location.replace(document.documentElement.dataset.first);
+
 // The single deep-link helper. Swap this one line for a self-hosted player later.
 function ytLink(id, t) {
   return `https://youtu.be/${id}?t=${Math.floor(t || 0)}`;
@@ -69,6 +72,119 @@ function mountThemeToggle(el) {
 
 applyTheme(); // set data-theme ASAP (before first paint of the rest)
 
+// --- the queue for the site's data files ----------------------------------------
+
+// Whatever a page reads goes through here. At most FILES_AT_ONCE files are under way, the rest waits in
+// the order it was asked for. 429: too many visitors, so the whole page pauses and then asks
+// again, the oldest question first. 503 with a Retry-After: the site was closed by hand.
+const FILES_AT_ONCE = 6;
+const queue = { asked: 0, jobs: [], running: 0, refused: 0, since: 0, until: 0, closed: false };
+
+// Seconds until the page asks again: `been` is how long it has waited so far, `said` what the
+// server asked for, `dice` 0 to 1. Who has waited longer asks more often.
+function queuePause(been, said, dice) {
+  const most = been < 6 ? 60 : been < 15 ? 2 : 1;
+  return Math.min(said > 0 ? said : 3, most) * (0.8 + 0.4 * dice);
+}
+
+// Like fetch, answered when the last byte is there. `timeout`: milliseconds for one try, without
+// the waiting. `accept(r)` sees the answer before its body is read and may throw.
+function askData(url, { signal, timeout, accept, ...options } = {}) {
+  return new Promise((done, fail) => {
+    const job = { n: queue.asked++, url, signal, timeout, accept, options, done, fail, refused: false };
+    if (signal) {
+      signal.addEventListener("abort", () => {              // nobody waits for it any more
+        const at = queue.jobs.indexOf(job);
+        if (at < 0) return;
+        queue.jobs.splice(at, 1);
+        answered(job);
+        fail(signal.reason);
+      });
+    }
+    queue.jobs.push(job);
+    askNext();
+  });
+}
+
+function askNext() {
+  if (queue.closed) for (const job of queue.jobs.splice(0)) job.fail(new Error(closedText()));
+  while (!queue.until && queue.running < FILES_AT_ONCE && queue.jobs.length) {
+    queue.running++;
+    askOne(queue.jobs.shift()).finally(() => {
+      queue.running--;
+      askNext();
+    });
+  }
+}
+
+async function askOne(job) {
+  let r, answer;
+  try {
+    r = await fetch(job.url, { ...job.options, signal: job.timeout ? AbortSignal.timeout(job.timeout) : job.signal });
+    if (r.status === 429) return waitInLine(job, Number(r.headers.get("Retry-After")));
+    if (r.status === 503 && r.headers.has("Retry-After")) {
+      queue.closed = true;
+      sayQueue(closedText());
+      throw new Error(closedText());
+    }
+    if (job.accept) job.accept(r);
+    answer = new Response(await r.arrayBuffer(), { status: r.status, headers: r.headers });
+  } catch (e) {
+    if (r && r.body && !r.bodyUsed) r.body.cancel().catch(() => {});       // the rest is not wanted
+    answered(job);
+    job.fail(r && r.ok && !job.accept ? new CutOff() : e);
+    return;
+  }
+  answered(job);
+  job.done(answer);
+}
+
+class CutOff extends Error {}        // the answer began and its end never came
+
+function waitInLine(job, said) {
+  if (!job.refused) queue.refused++;
+  job.refused = true;
+  queue.jobs.push(job);
+  queue.jobs.sort((a, b) => a.n - b.n);
+  if (queue.until || queue.closed) return;                  // asked before this pause began
+  const now = performance.now() / 1000;
+  queue.since = queue.since || now;
+  queue.until = now + queuePause(now - queue.since, said, Math.random());
+  setTimeout(() => {
+    queue.until = 0;
+    askNext();
+  }, (queue.until - now) * 1000);
+  document.documentElement.classList.remove("waiting");     // say.js hides the page until it has its words
+  sayQueue(say("Many people are here right now. You are in the queue, this page goes on by itself."));
+}
+
+function answered(job) {
+  if (!job.refused) return;
+  job.refused = false;
+  if (--queue.refused) return;
+  queue.since = 0;
+  if (!queue.closed) sayQueue("");
+}
+
+const closedText = () => say("Closed for the moment. Please come back later.");
+
+// The one line of the queue under the header; no text takes it away.
+function sayQueue(text) {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => (queue.refused || queue.closed) && sayQueue(text), { once: true });
+    return;
+  }
+  let box = document.getElementById("queue");
+  if (!text) return box && box.remove();
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "queue";
+    box.setAttribute("role", "status");
+    underHeader(box);
+  }
+  box.textContent = text;
+}
+
 // --- the site's data files ------------------------------------------------------
 
 // One file of data/, read. `none` is what a file means that is not there; without it a missing
@@ -77,8 +193,10 @@ async function loadData(path, none) {
   await wordsReady;                 // so nothing is said before the page knows its language
   let r;
   try {
-    r = await fetch(`data/${path}`);
-  } catch (_) {
+    r = await askData(`data/${path}`);
+  } catch (e) {
+    if (queue.closed) throw e;
+    if (e instanceof CutOff) throw new Error(say("{file}: broken or cut off", { file: path }));
     throw new Error(location.protocol === "file:" ? say("this page needs a web server; a browser reads no data from a folder")
       : say("no connection ({file})", { file: path }));
   }
@@ -91,15 +209,20 @@ async function loadData(path, none) {
   }
 }
 
+// A line of the page about itself. A name that was still on its way becomes the page's own.
+function underHeader(box) {
+  const name = document.getElementById("site-title");
+  if (name.textContent === "\u2026") name.textContent = document.title;
+  document.querySelector("header").after(box);
+}
+
 // Whatever a page did not expect: it says so above its content instead of staying empty.
 function showFailure(what) {
-  if (document.getElementById("failure")) return;            // the first one is the cause
+  if (document.getElementById("failure") || queue.closed) return;            // the first one is the cause
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => showFailure(what));
     return;
   }
-  const name = document.getElementById("site-title");
-  if (name.textContent === "\u2026") name.textContent = document.title;
   const box = document.createElement("div"), again = document.createElement("button");
   box.id = "failure";
   box.setAttribute("role", "alert");
@@ -110,7 +233,7 @@ function showFailure(what) {
   again.type = "button";
   again.textContent = words[1];
   again.addEventListener("click", () => location.reload());
-  document.querySelector("header").after(box);
+  underHeader(box);
 }
 window.addEventListener("unhandledrejection", (e) => showFailure(e.reason instanceof Error ? e.reason.message : String(e.reason)));
 // Our own scripts only: a browser's extensions fail on every page. `true`: a script or a style
@@ -148,6 +271,7 @@ function mountPage(meta, page, collections) {
   mountThemeToggle(document.getElementById("theme-toggle"));
   if (features.random !== false && (meta.moments || meta.chapters)) mountRandom(meta);
   document.getElementById("theme-toggle").before(languageButton());
+  if (features.send === true && new URLSearchParams(location.search).has("login")) (typeof loginFailed === "function" ? Promise.resolve() : loadLater("send.js")).then(() => loginFailed());
 }
 
 // Names the next language in that language, so whoever needs it can read it.
@@ -162,6 +286,20 @@ function languageButton() {
     location.reload();
   });
   return b;
+}
+
+// How much of the goal is done, a piece for each country.
+function goalBar(n, goal) {
+  const bar = elem("div", "goal-bar");
+  bar.setAttribute("aria-hidden", "true");                // the numbers beside it say the same
+  bar.style.setProperty("--done", Math.min(1, n / goal));
+  bar.style.setProperty("--of", Math.min(100, goal));
+  return bar;
+}
+
+// Why somebody wants to see a country: "4 ideas, said on stream once".
+function wantedWords(w) {
+  return [w.ideas ? plural(w.ideas, "idea") : "", w.said === 1 ? say("said on stream once") : w.said ? say("said on stream {n} times", { n: fmtN(w.said) }) : ""].filter(Boolean).join(", ");
 }
 
 function elem(tag, className, text) {
@@ -230,18 +368,19 @@ function videoLink(v, t, className, text) {
 }
 
 // YouTube's own small picture of a stream (D-119), its length on it. The browser asks for it
-// when it comes near the screen; a stream without one keeps the place empty.
-function streamPicture(id, v, { t = 0, length = true } = {}) {
+// when it comes near the screen; a stream without one keeps the place empty. `own`: the site has
+// a picture of second t (D-172).
+function streamPicture(id, v, { t = 0, length = true, own = false } = {}) {
   const a = videoLink(v, t, "pic", "");
   a.tabIndex = -1;                        // the title beside it is the same link
   a.setAttribute("aria-hidden", "true");
-  if (v.pic) {
+  if (v.pic || own) {
     const img = elem("img");
     img.alt = "";
     img.loading = "lazy";
     img.width = 320;
     img.height = 180;
-    img.src = `data/pictures/${id}.jpg`;
+    img.src = own ? `data/pictures/at/${id}_${t}.jpg` : `data/pictures/${id}.jpg`;
     a.append(img);
   }
   if (length && v.dur) a.append(elem("span", "clip-len", fmtTs(v.dur)));
@@ -264,8 +403,8 @@ function sizedPicture(id, v, sizes) {
 }
 
 // A chosen moment as a picture with its name on it. A press plays it here, or opens YouTube where
-// "Play here" is off.
-function momentTile({ v: id, t, title, clip }, v, sizes, more) {
+// "Play here" is off. `own`: the picture of that second, small as it is, in the place of the stream's.
+function momentTile({ v: id, t, title, clip }, v, sizes, more, own = false) {
   const plays = Boolean(clip || playButton(v, t, title)), tile = plays ? elem("button", "best-one") : videoLink(v, t, "best-one", "");
   const words = elem("span", "on-pic"), what = elem("strong");
   if (plays) {
@@ -276,7 +415,13 @@ function momentTile({ v: id, t, title, clip }, v, sizes, more) {
   }
   what.append(elem("span", "", title));
   words.append(what, elem("span", "", more));
-  if (v.pic) tile.append(sizedPicture(id, v, sizes));
+  if (own) {
+    const img = elem("img");
+    img.alt = "";
+    img.loading = "lazy";
+    img.src = `data/pictures/at/${id}_${t}.jpg`;
+    tile.append(img);
+  } else if (v.pic) tile.append(sizedPicture(id, v, sizes));
   tile.append(words);
   return tile;
 }
@@ -450,16 +595,16 @@ function mountRandom(meta) {
 // --- a helper's changes (T-074) and a fan's own list (T-076) ---------------------------
 // Both live in this browser alone. What a change needs is loaded by the first press; a site that
 // did not switch it on never loads it.
-let changing = null;
-function loadChanges() {
-  changing = changing || new Promise((done, failed) => {
+const loadedLater = {};
+function loadLater(file) {
+  loadedLater[file] = loadedLater[file] || new Promise((done, failed) => {
     const s = elem("script");
-    s.src = "suggest.js";
+    s.src = file;
     s.onload = done;
-    s.onerror = () => failed(new Error(say("{file}: not there", { file: "suggest.js" })));
+    s.onerror = () => failed(new Error(say("{file}: not there", { file })));
     document.head.append(s);
   });
-  return changing;
+  return loadedLater[file];
 }
 
 // `what`: {kind: "subtitle" | "moment" | "place" | "challenge", ...}, as suggest.js reads it. The form opens
@@ -473,7 +618,7 @@ function changeButton(text, what, host) {
   b.append(text);
   b.setAttribute("aria-expanded", "false");
   b.addEventListener("click", async () => {
-    await loadChanges();
+    await loadLater("suggest.js");
     openChange(what, b, host ? host(b) : b.parentElement);
   });
   return b;
@@ -622,12 +767,12 @@ function playButton(v, t, title, label = false) {
 
 // Put a "Show N more" button into `box`, or empty it when nothing is left. A second
 // click while the first still loads does nothing; keyboard focus stays on the button.
-function showMore(box, left, step, onClick) {
+function showMore(box, left, step, onClick, label = "") {
   const focused = box.contains(document.activeElement);
   box.textContent = "";
   if (left <= 0) return;
-  const b = elem("button", "", left > step ? say("Show {n} more of {all}", { n: step, all: left })
-    : say("Show {n} more", { n: left }));
+  const b = elem("button", "", label || (left > step ? say("Show {n} more of {all}", { n: step, all: left })
+    : say("Show {n} more", { n: left })));
   b.type = "button";
   let busy = false;
   b.addEventListener("click", () => {

@@ -10,7 +10,7 @@ else the padded range is fetched into the data/clips/ cache (fetch.fetch_clip -
 --force-keyframes-at-cuts makes clip-relative trim times exact).
 """
 
-import hashlib, shutil, subprocess, sys, tempfile, time
+import hashlib, json, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 from . import fetch as fetch_mod, tokens as tokens_mod
@@ -277,7 +277,7 @@ FETCH_PROMPT_AT = 25  # clips-to-fetch above this prompt unless --yes (rev 11)
 
 EFF_DATE = "COALESCE(v.date_override, v.stream_date)"
 COLS = (f"v.id, v.youtube_id, {EFF_DATE}, v.duration, v.local_path, "
-        f"v.yt_removed_at, v.subs_path, v.subs_sha1")
+        f"v.yt_removed_at, v.subs_path, v.subs_sha1, v.cuts, v.held, v.off_site")
 
 
 def _video_rows(conn, ids, slugs, year, date_range):
@@ -357,7 +357,7 @@ def _stale_blob_warn(root, yid, subs_path, subs_sha1):
 def _matches(conn, root, args):
     """[(yid, date, duration, local_path, removed, ranges)] for the query, in
     play order; ranges = [(cs, ce, context_text)] padded + merged."""
-    from . import mylist
+    from . import mylist, takeout
     from .search import candidates
 
     # seconds of a word drift, so it needs room around it; a moment has its own length
@@ -375,21 +375,29 @@ def _matches(conn, root, args):
         _video_rows(conn, candidates(conn, args.query), slugs, args.year, args.date),
         args.order, args.order_ids, args.order_file)
     want_text = args.captions or args.demo
-    out = []
-    for vid, yid, date, duration, local_path, removed, subs_path, subs_sha1 in rows:
+    out, hidden = [], 0
+    for vid, yid, date, duration, local_path, removed, subs_path, subs_sha1, cuts, held, off_site in rows:
         blob = conn.execute("SELECT blob FROM tokens WHERE video_id=?",
                             (vid,)).fetchone()
         if blob is None:
             continue  # candidate not indexed yet (mid-pipeline)
         words = tokens_mod.decode(blob[0])
-        padded = [(max(0.0, s - pre), e + post)
-                  for s, e in occurrences(words, args.query)]
-        if not padded:
+        # What the site keeps to itself is in no video either (D-106): two words that a cut has brought
+        # together are no phrase, and the room around a word ends where the cut begins
+        gaps = json.loads(takeout.spans(cuts, held) or "[]")
+        found = [(s, e) for s, e in occurrences(words, args.query) if not any(a < e and s < b for a, b in gaps)]
+        if not found:
+            continue
+        if off_site:
+            hidden += 1
             continue
         _stale_blob_warn(root, yid, subs_path, subs_sha1)
         ranges = [(cs, ce, context(words, cs, ce) if want_text else "")
-                  for cs, ce in merge(padded)]
+                  for cs, ce in takeout.less(merge([(max(0.0, s - pre), e + post) for s, e in found]), gaps)
+                  if any(cs <= s < ce for s, _ in found)]
         out.append((yid, date, duration, local_path, removed, ranges))
+    if hidden:
+        print(f"! {hidden} video(s) with matches are not on the site (hidden, or gone from YouTube without [site] keep_removed) - left out", file=sys.stderr)
     return out
 
 

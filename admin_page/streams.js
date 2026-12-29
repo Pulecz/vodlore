@@ -26,12 +26,14 @@ async function openStreams(video) {
   if (busySorting()) return tell(`Something about ${one.title || one.video} is not saved. Save it or leave it, then open another stream.`, true);
   one = await ask(`stream/${video}`);
   drawOne();
+  await readEvents(video);
 }
 
 async function readSorted() {
   if (!one) return readList();
   one = await ask(`stream/${one.video}`);
-  return drawParts();
+  drawParts();
+  return readEvents(one.video);
 }
 
 // --- the list --------------------------------------------------------------------------------
@@ -158,8 +160,8 @@ function drawOne() {
         el("div", { className: "row" }, button("5 seconds back", () => viewer.play(one.video, viewer.at - 5), { id: "one-back", disabled: true }), at, el("span", { className: "gap" }),
           button("A chapter begins here", () => form.chapters.here(viewer.at), { id: "chapter-here", disabled: true }),
           button("This is a moment", () => form.moment.here(viewer.at), { id: "moment-here", disabled: true, className: "go" }))),
-      el("div", { id: "one-moments" })),
-      el("div", { className: "wide" }, el("div", { id: "one-about" }), el("div", { id: "one-chapters" }))));
+      el("div", { id: "one-events" }), el("div", { id: "one-moments" })),
+      el("div", { className: "wide" }, el("div", { id: "one-checks" }), el("div", { id: "one-about" }), el("div", { id: "one-chapters" }))));
   viewer = makePlayer(screen, () => {
     if (!byId("one-at")) return;
     byId("one-at").textContent = viewer.silent ? "YouTube's player does not tell its time. Type the time below." : viewer.speaks ? `at ${clock(viewer.at)}` : "";
@@ -174,11 +176,35 @@ function drawOne() {
 
 // The three forms, each as the files have it now; one that somebody is typing in stays.
 function drawParts(saved) {
+  drawChecks();
   byId("one-title").textContent = one.title || one.video;
   byId("one-facts").textContent = `${longDay(one.date)}${one.dur ? `, ${clock(one.dur)}` : ""}`;
   for (const [name, draw] of Object.entries({ about: drawAbout, chapters: drawChapters, moment: drawMoments })) {
     if (name === saved || !form[name]?.changed()) form[name] = draw(byId({ about: "one-about", chapters: "one-chapters", moment: "one-moments" }[name]));
   }
+}
+
+// --- its checklist (T-115): seven questions, each with its own answer ---
+
+const CHECKED = { none: () => "nobody looked", checked: (c) => `checked by ${c.by} on ${longDay(c.day)}`, changed: (c) => `changed since ${c.by} looked on ${longDay(c.day)}: look again` };
+const GOES = { where: "Say where it was", subtitles: "Read them" };
+
+function drawChecks(next) {
+  const who = el("input", { type: "text", id: "check-who", maxLength: 40, value: kept(NAME, one.who), autocomplete: "off", oninput: () => keepIt(NAME, who.value) });
+  const tick = (c, off) => async () => {
+    const r = await ask("tick", { video: one.video, point: c.point, off, who: who.value });
+    one.checklist = r.checklist;
+    drawChecks(r.next && !off ? { video: r.next, page: r.page, name: c.name } : null);
+    tell(`${c.name}: ${off ? "not checked any more" : "checked"}.`, false, r.saved);
+    byId(`check-${c.point}`)?.focus();
+  };
+  byId("one-checks").replaceChildren(panel("What is checked", [el("label", { className: "row small" }, "Your name", who)],
+    el("ul", { className: "list", id: "checks" }, ...one.checklist.map((c) => el("li", { className: "row" }, el("span", { className: `sign ${c.state}`, ariaHidden: "true" }),
+      el("div", { className: "text" }, el("b", {}, c.name), el("span", { className: "muted small" }, `${c.now || "none"}; ${CHECKED[c.state](c)}`)),
+      GOES[c.page] && (c.page !== "subtitles" || one.words) ? el("a", { href: `#${c.page}/${one.video}`, className: "small" }, GOES[c.page]) : null,
+      c.page === "where" ? null : c.state === "checked" ? doing("Not checked", tick(c, true), { id: `check-${c.point}`, ariaLabel: `${c.name}: not checked` })
+        : doing(c.none ? "There is none" : "All right", tick(c, false), { id: `check-${c.point}`, className: "go", ariaLabel: `${c.name}: ${c.none ? "there is none" : "all right"}` })))),
+    next ? el("p", {}, el("a", { href: `#${next.page}/${next.video}`, id: "check-next" }, `The next stream for: ${next.name}`)) : null));
 }
 
 const field = (text, input, props = {}) => el("label", { className: "field", ...props }, el("span", { className: "muted small" }, text), input);
@@ -213,7 +239,7 @@ function drawAbout(box) {
   const now = () => ({ title: title.value.trim(), date: date.value || null, hidden: hidden.checked,
     trips: trips.map(({ t, day, part }) => ({ slug: t.slug, day: whole(day), part: whole(part) })) });
   const was = JSON.stringify(now());
-  const theirs = [one.youtube.title !== one.title ? `YouTube says: ${one.youtube.title}` : "", one.youtube.date !== one.date ? `YouTube says: ${longDay(one.youtube.date)}` : ""];
+  const theirs = [one.youtube.title && one.youtube.title !== one.title ? `YouTube says: ${one.youtube.title}` : "", one.youtube.date !== one.date ? `YouTube says: ${longDay(one.youtube.date)}` : ""];
   box.replaceChildren(panel("About this stream", [],
     field("Title", title), theirs[0] ? el("p", { className: "muted small" }, theirs[0]) : null,
     el("div", { className: "row end" }, field("Day it was streamed", date), el("label", { className: "tick-all" }, hidden, " keep it off the site")),
@@ -278,7 +304,8 @@ function drawMoments(box) {
     button("Play", () => viewer.play(one.video, m.t), { ariaLabel: `Play ${m.title}`, disabled: one.removed }), button("Change", () => edit({ ...m, t: clock(m.t) }), { ariaLabel: `Change ${m.title}` }),
     doing("Take it away", () => sendOne("moment", { ref: m.ref, away: true }, "Taken away."), { ariaLabel: `Take away ${m.title}` }))));
   box.replaceChildren(panel(one.moments.length ? plural(one.moments.length, "chosen moment") : "No chosen moments", [button("Add one", () => edit({ t: clock(viewer.at || 0), title: "", tags: [], start: false }), { id: "moment-add" })],
-    one.waits ? el("p", { className: "muted small" }, "This stream is new. Its moments go on the site when its places do, after the stay is over.") : null, one.moments.length ? list : null, at));
+    one.waits ? el("p", { className: "muted small" }, one.waits === "places" ? "This stream is new. Its moments go on the site when its places do, after the stay is over."
+      : "This stream is new. A moment beside words about a hotel, or with such a word in its name, goes on the site when the stay is over.") : null, one.moments.length ? list : null, at));
   return { changed: () => Boolean(editing && JSON.stringify(editing.now()) !== editing.was), here: (sec) => edit({ t: clock(sec), title: "", tags: [], start: false }) };
 }
 

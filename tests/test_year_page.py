@@ -2,11 +2,12 @@
 
 import datetime
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-from tests.helpers import give_pictures, seed_archive, write_srt
+from tests.helpers import give_pictures, seed_archive, tick_all, write_srt
 from tests.test_browser import _served, assert_clean, browser, goto, page  # noqa: F401  (fixtures)
 from tests.test_geo import write
 from vodlore import counters, export, indexer, moments, places, recap
@@ -51,6 +52,7 @@ def year_site(tmp_path_factory):
     counters.apply(conn, root)
     for code, yids in (("KR", ["C" * 11, "december001"]), ("JP", ["march000001", "may00000002"]), ("DE", ["march000003"])):
         places.add(conn, root, code, yids)
+    tick_all(conn, root)
     moments.add(conn, root, [("https://youtu.be/march000003?t=9", "Last wave"), ("https://youtu.be/march000001?t=99", "First wave"),
                              ("https://youtu.be/december001?t=3", "The tree falls")])
     cfg.site = {"title": "The Slow Road"}
@@ -70,7 +72,7 @@ def sums(page):  # noqa: F811
     return {d.locator("span").inner_text(): d.locator("strong").inner_text() for d in page.locator("#year-sums > div").all()}
 
 
-LIT = "() => [...document.querySelectorAll('.world path')].filter((p) => p.firstChild && p.getAttribute('class') !== 'dim').map((p) => `${p.textContent} ${p.getAttribute('class')}`).sort()"
+LIT = "() => [...document.querySelectorAll('.world path')].filter((p) => p.dataset.name && p.getAttribute('class') !== 'dim').map((p) => `${p.dataset.name} ${p.getAttribute('class')}`).sort()"
 
 
 def test_the_page_tells_the_year(page, year_site):  # noqa: F811
@@ -136,6 +138,52 @@ def test_a_year_that_is_over_and_one_without_much(page, year_site):  # noqa: F81
     assert_clean(page)
 
 
+def on_land(pg, name):
+    """A point inside a country of the map."""
+    return pg.evaluate("""(name) => { const p = [...document.querySelectorAll('.world path')].find((x) => x.dataset.name === name), m = p.getScreenCTM(), b = p.getBBox();
+        for (let i = 1; i < 40; i++) for (let j = 1; j < 40; j++) {
+          const at = new DOMPoint(b.x + b.width * i / 40, b.y + b.height * j / 40);
+          if (p.isPointInFill(at)) { const s = at.matrixTransform(m); if (document.elementFromPoint(s.x, s.y) === p) return [s.x, s.y]; }
+        } }""", name)
+
+
+def test_the_map_of_a_year_can_be_zoomed_and_says_what_is_there(page, year_site):  # noqa: F811
+    goto(page, year_site, "year.html?y=2025")
+    page.wait_for_function("document.querySelector('.world path')")
+    page.locator(".world-box").scroll_into_view_if_needed()
+    tip, name = page.locator(".world-box .map-tip"), page.locator(".world path[data-name]").first.get_attribute("data-name")
+    page.mouse.move(*on_land(page, name))
+    said = tip.inner_text().split("\n")
+    assert said[0] == name and re.fullmatch(r"\d+ streams?", said[1]) and re.fullmatch(r"\d+ hours", said[2])
+    whole = page.locator(".world").get_attribute("viewBox").split()
+    page.get_by_role("button", name="Zoom in").click()
+    near = page.locator(".world").get_attribute("viewBox").split()
+    assert float(near[2]) < float(whole[2]) / 1.6
+    page.get_by_role("button", name="Show the whole map").click()
+    assert [float(n) for n in page.locator(".world").get_attribute("viewBox").split()] == [float(n) for n in whole]
+    x, y = on_land(page, name)
+    page.mouse.click(x, y)
+    page.wait_for_url("**/country.html?c=*")
+    assert page.locator(".country-top h2").inner_text() == name
+
+
+def test_a_finger_on_the_map_of_a_year(browser, year_site):  # noqa: F811
+    ctx = browser.new_context(viewport={"width": 390, "height": 800}, has_touch=True, is_mobile=True)
+    pg = ctx.new_page()
+    pg.goto(year_site["url"] + "/year.html?y=2025")
+    pg.locator(".world-box").scroll_into_view_if_needed()
+    pg.wait_for_function("document.querySelector('.world path')")
+    name = pg.locator(".world path[data-name]").first.get_attribute("data-name")
+    pg.touchscreen.tap(*on_land(pg, name))
+    tip = pg.locator(".world-box .map-tip")
+    tip.wait_for()
+    assert "year.html" in pg.url and name in tip.inner_text()
+    assert [b.is_visible() for b in pg.locator(".world-box .zoom-bar button").all()] == [True, False, False], "they would hide a part of the map"
+    tip.get_by_role("link").tap()
+    pg.wait_for_url("**/country.html?c=*")
+    ctx.close()
+
+
 def test_the_countries_light_up_in_their_order(page, year_site):  # noqa: F811
     opened(page, year_site, "year.html?y=2025")
     where = page.get_by_role("region", name="Where it went")
@@ -157,7 +205,7 @@ def test_a_country_with_far_islands_is_drawn_whole(page, year_site):  # noqa: F8
     continent was gone from the map, and two of its islands stood there alone)."""
     world = json.loads((year_site["root"] / "site/data/countries.geojson").read_text(encoding="utf-8"))
     island = {"type": "Feature", "properties": {"c": "DE", "n": "Far islands"}, "geometry": {"type": "MultiPolygon", "coordinates": [[[[100, -10], [100.3, -10], [100.3, -10.3], [100, -10]]]]}}
-    size = "() => { const b = [...document.querySelectorAll(\".world path\")].find((p) => p.textContent === \"Germany\").getBBox(); return [b.width, b.height]; }"
+    size = "() => { const b = [...document.querySelectorAll(\".world path\")].find((p) => p.dataset.name === \"Germany\").getBBox(); return [b.width, b.height]; }"
     found = []
     page.route("**/countries.geojson", lambda r: r.fulfill(json=world))
     for more in ([], [island]):

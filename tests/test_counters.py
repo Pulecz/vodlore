@@ -108,8 +108,7 @@ def test_off_the_site_until_it_is_switched_on_and_undo_gives_the_old_files_back(
     assert files(arch) == before
 
 
-def test_what_was_counted_goes_with_its_counter_and_comes_back(desk, arch, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(edits, "LONG", 200)                 # a file too long for the log: taken back entry by entry
+def test_what_was_counted_goes_with_its_counter_and_comes_back(desk, arch):  # noqa: F811
     c = make(desk, every=False, words=[])
     for t in range(0, 600, 60):
         desk.counting.count({"id": c["id"], "video": A, "t": t, "yes": True})
@@ -119,7 +118,9 @@ def test_what_was_counted_goes_with_its_counter_and_comes_back(desk, arch, monke
         desk.counting.counter({"ref": ref, "away": True})
     r = desk.counting.counter({"ref": ref, "away": True, "sure": True})
     assert r["counters"] == [] and not (arch / counters.FILE).exists()
-    assert [f["before"] for f in desk.edits.log()[-1]["files"]][0] is False
+    log = json.loads((arch / edits.LOG).read_text())         # as an older desk wrote it for a long file: taken back entry by entry
+    log["changes"][-1]["files"][0]["before"] = False
+    (arch / edits.LOG).write_text(json.dumps(log))
     desk.undo({"ids": [r["saved"]]})
     have, was = (tuple(map(sorted, map(list, counters.parse(t)[1:]))) for t in ((arch / counters.FILE).read_text(), before[str(counters.FILE)].decode()))
     assert have == was and desk.counting.list()["counters"][0]["n"] == 10
@@ -301,13 +302,28 @@ def test_a_helper_counts_and_writes_a_challenge(desk, arch):  # noqa: F811
     assert shown["Challenge"]["after"] == [["Eat a bug", True], [", done, 3 of 5 bugs", False]] and shown["Challenge"]["where"] == "Trip One, day 1"
     for tag in ("Count", "Challenge"):
         desk.inbox.accept({"key": keys(desk)[tag]})
-    assert desk.inbox.list()["answers"][0]["text"].splitlines()[-2:] == ["- one more for \"cats petted\"", "- the challenge \"Eat a bug\""]
+    assert desk.inbox.list()["answers"][0]["text"].splitlines()[-2:] == ["- one more for \"Cats petted\"", "- the challenge \"Eat a bug\""]
     pages = exported(arch)
-    assert json.loads(pages["counters.json"])[0]["at"] == [[1, 700]] and json.loads(pages["meta.json"])["counters"] == [["cats-petted", "Cats petted", None]]
+    (one,), ((cid, *rest),) = json.loads(pages["counters.json"]), json.loads(pages["meta.json"])["counters"]
+    assert one["at"] == [[1, 700]] and rest == ["Cats petted", None] and one["id"] == cid
+    send(desk, COUNT | {"t": 2000, "counter": cid}, name="new.json")                # a helper has the id of the site
+    desk.inbox.accept({"key": keys(desk)["Count"]})
+    assert "one more for \"Cats petted\"" in desk.inbox.list()["answers"][0]["text"]
     assert json.loads(pages["recap.json"])["1"]["challenges"] == [{"title": "Eat a bug", "status": "done", "have": 3, "of": 5, "unit": "bugs", "v": 1, "t": 12}]
     send(desk, COUNT | {"t": 730}, DARE | {"status": "failed"}, name="b.json")
     why = {c["tag"]: c["why"] for f in desk.inbox.list()["files"] for c in f["changes"]}
     assert "counted already" in why["Count"] and "of this name already" in why["Challenge"]
+
+
+def test_the_id_of_a_counter_does_not_tell_its_name(desk, arch):  # noqa: F811
+    make(desk, name="Jane Doe laughs", every=False, words=[])
+    send(desk, COUNT | {"counter": "jane-doe-laughs"})
+    desk.inbox.accept({"key": keys(desk)["Count"]})
+    (arch / "data/overrides.toml").write_text("blocked_words = [\"Jane Doe\"]\n", encoding="utf-8")
+    pages = exported(arch)
+    assert not [p for p, text in pages.items() if "jane" in (p + text).lower() or "doe-" in (p + text).lower()]
+    assert [(c["name"], c["n"]) for c in json.loads(pages["counters.json"])] == [("laughs", 1)]
+    assert "- one more for \"laughs\"" in desk.inbox.list()["answers"][0]["text"], "nor does the answer to the helper"
 
 
 @pytest.mark.parametrize("change, why", [

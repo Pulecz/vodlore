@@ -6,6 +6,7 @@ import http.server
 import json
 import subprocess
 import threading
+import time
 from html import escape
 
 import pytest
@@ -187,7 +188,7 @@ def test_a_map_without_streams_reads_as_before(tmp_path):
 
 def test_a_doctype_is_refused(tmp_path):
     path = tmp_path / "m.kml"
-    for head in ('<!DOCTYPE kml [<!ENTITY a "aaaa">]>', '<!-- <a --><!DoCtYpE kml>'):
+    for head in ('<!DOCTYPE kml [<!ENTITY a "aaaa">]>', '<!-- <a --><!DOCTYPE kml>', '<!-- x - >\n--><!DOCTYPE\n kml SYSTEM "file:///etc/passwd">'):
         path.write_text(kml([pin("x", 48.1, 16.1)], head=head), encoding="utf-8")
         with pytest.raises(geo.GeoError, match="no DOCTYPE"):
             geo.read_file(path)
@@ -465,3 +466,23 @@ def test_a_trip_without_pins_has_no_dashes_and_no_credit(seeded):
     t = trips.build(conn, geo.build(conn))["trips"]["1"]
     assert not {"guess", "fan", "days"} & set(t)
 
+
+@pytest.mark.parametrize("link, clock, fits", [
+    ("&amp;t=999999s", "", True), ("&amp;t=1000000s", "", False), ("&amp;t=" + "9" * 30, "", False), ("&amp;t=" + "9" * 5000, "", False), ("&amp;t=" + "9" * 5000 + "h1m", "", False),
+    ("", "277:46:39", True), ("", "277:46:40", False)])
+def test_a_second_of_a_pin_has_a_limit(tmp_path, link, clock, fits):
+    path = tmp_path / "m.kml"
+    path.write_text(kml([pin("x", 48.1, 16.1, A + link, clock)]), encoding="utf-8")
+    if fits:
+        assert geo.read_file(path).pins[0][1] == 999999
+        return
+    with pytest.raises(geo.GeoError, match="later than any stream"):
+        geo.read_file(path)
+
+
+@pytest.mark.parametrize("piece", ["watch?", "<", "t=1", "http://", "?t=", "1:", "<a", "watch?;", "&t=1h"])
+def test_a_long_description_takes_no_long_time(piece):
+    text = piece * (300_000 // len(piece))
+    began = time.process_time()
+    fanmap.stream_of(text), fanmap.second_of(text)
+    assert time.process_time() - began < 2, "300 KB in one description"

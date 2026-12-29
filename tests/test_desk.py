@@ -521,6 +521,9 @@ def test_a_stream_without_a_name_and_one_that_left_youtube(page, desk):  # noqa:
     page.fill("#text", "old beer")
     page.keyboard.press("Enter")
     said(page, "Saved.")
+    for where, ready in (("where", "#stay-right"), (f"streams/{C}", "#checks"), ("streams", "#sorted li"), ("map", "#page-map select")):
+        page.evaluate("(h) => { location.hash = h; }", where)
+        page.locator(ready).first.wait_for()                      # `page` itself looks for the word "null"
 
 
 # --- streams ----------------------------------------------------------------------------------

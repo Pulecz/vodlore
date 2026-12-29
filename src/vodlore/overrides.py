@@ -5,7 +5,8 @@ unmentioned videos get them RESET - the toml is the single source of truth, so
 deleting an entry (or the whole file) cleanly undoes it. Exception: local_path
 is only ever SET (ingest owns it otherwise; resetting would clobber ingested
 paths). A broken file is skipped LOUDLY and applies nothing - the DB keeps the
-previous good state; you cannot break the archive by editing tomls.
+previous good state; you cannot break the archive by editing tomls. Only the export stops
+then (`check`, D-170): the file says what the site must not show.
 """
 
 import datetime, difflib, json, re, tomllib
@@ -79,6 +80,16 @@ def apply(conn, root):
     if entries or changed:
         print(f"overrides: {len(entries)} entries, {changed} videos updated")
     return True
+
+
+def check(root):
+    """The export asks this before it writes: with a mistake in the file nobody knows what is taken out."""
+    path = Path(root) / FILE
+    try:
+        if path.exists():
+            _parse(path)
+    except (_Broken, OSError) as e:
+        raise SystemExit(f"export: {FILE}: {e} - correct it first: the file says what the site must not show (nothing written)")
 
 
 class _Broken(Exception):

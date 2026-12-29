@@ -127,6 +127,90 @@ def test_a_blocked_word_is_nowhere_and_only_its_videos_are_indexed_again(arch, c
     assert tree(root) == before
 
 
+SPELLED = ["James", "James\x27s", "James\x27", "\x27James\x27", "\x27James\x27s", "James\u2019s", "James\u2019", "\u2018James\u2019", "\u201cJames\u201d", "James\u02bcs", "\u02bcJames\u02bc", "J\u00e1mes\x27", "JAMES\x27"]
+
+
+def test_a_blocked_word_goes_in_every_spelling(arch):
+    root, cfg, conn = arch
+    write_srt(root / "data" / "subs" / f"{B}.en.srt", [(5 * i, f"near {s} house") for i, s in enumerate(SPELLED)] + [(90, "jameson and st jamesian")])
+    for i, s in enumerate(SPELLED):
+        conn.execute("INSERT INTO chapters VALUES (2, ?, ?, ?)", (i, 5.0 * i, f"At {s} door"))
+    conn.execute("UPDATE videos SET title=? WHERE youtube_id=?", (" ".join(SPELLED) + " visits", B))
+    conn.commit()
+    indexer.index(conn, cfg, root)
+    before = tree(root)
+    for word in ("james", "\x27James\x27"):
+        write(root, f"blocked_words = [\"{word}\"]\n")
+        overrides.apply(conn, root)
+        assert takeout.pending(conn) == {2}, "the export asks for the index"
+        settle(conn, cfg, root)
+        found = {p: text for p, text in tree(root).items() if "james" in (p + text).lower().replace("\u00e1", "a")}
+        assert all("jameson" in p + text for p, text in found.items()) and "videos.json" not in found, "another name stays"
+        assert not [w for (w,) in conn.execute("SELECT word FROM words JOIN postings ON word_id=id") if w.strip("\x27\u02bc").startswith("james") and "ia" not in w and "on" not in w]
+        assert json.loads(tree(root)["videos.json"])["2"]["title"] == "visits"
+        write(root, "")
+        settle(conn, cfg, root)
+    assert before != tree(root)
+
+
+def test_words_taken_out_by_the_old_rule_are_looked_for_once_more(arch):
+    root, cfg, conn = arch
+    write(root, "blocked_words = [\"bear\"]\n")
+    settle(conn, cfg, root)
+    old = {vid: json.loads(t) for vid, t in conn.execute("SELECT id, taken_out FROM videos WHERE taken_out IS NOT NULL")}
+    assert {t.pop("rule") for t in old.values()} == {takeout.RULE} and takeout.pending(conn) == set()
+    words = tokens.decode(conn.execute("SELECT blob FROM tokens WHERE video_id=2").fetchone()[0]) + [(50, "\x27bear\x27")]
+    with conn:                                                       # as an archive from before looks
+        conn.executemany("UPDATE videos SET taken_out=? WHERE id=?", ((json.dumps(t), vid) for vid, t in old.items()))
+        conn.execute("UPDATE tokens SET blob=? WHERE video_id=2", (tokens.encode(words),))
+        conn.execute("INSERT INTO words (word, slug) VALUES (\"\x27bear\x27\", \"x-bear\")")
+        conn.execute("INSERT INTO postings SELECT id, 2, 1 FROM words WHERE slug=\"x-bear\"")
+    assert takeout.pending(conn) == {2}, "and no stream that is clean already"
+
+
+def test_a_mistake_in_the_file_stops_the_export_and_nothing_else(arch):
+    root, cfg, conn = arch
+    before = tree(root)
+    write(root, f"[videos.{A}]\ncut = [\"0:04-0:20\n")
+    overrides.apply(conn, root)
+    indexer.index(conn, cfg, root)
+    with pytest.raises(SystemExit, match=r"overrides.toml: invalid TOML .* \(nothing written\)"):
+        export.export(conn, cfg, root)
+    assert tree(root) == before
+    write(root, f"[videos.{A}]\ncut = [\"0:04-0:20\"]\n")
+    settle(conn, cfg, root)
+    assert not [p for p, text in tree(root).items() if "again" in text]
+
+
+@pytest.mark.parametrize("broken", [b"\xff\xfe\x00", b"[" * 100_000, b"[1, 2]", b"{\"events\": [{\"segs\": [{\"utf8\": 5}]}]}",
+                                    b"{\"events\": [{\"tStartMs\": 1e999, \"segs\": [{\"utf8\": \"hi\"}]}]}", None, "folder", "large"])
+def test_one_broken_caption_file_does_not_stop_the_others(arch, capsys, monkeypatch, broken):
+    root, cfg, conn = arch
+    bad, good = root / f"data/subs/{A}.en.srt", root / f"data/subs/{B}.en.srt"
+    conn.execute("UPDATE videos SET subs_path=? WHERE id=1", (f"data/subs/{A}.en.json3",))
+    conn.commit()
+    bad.rename(bad.with_suffix(".json3"))
+    bad = bad.with_suffix(".json3")
+    bad.unlink()
+    monkeypatch.setattr("vodlore.indexer._repick_pass", lambda conn, root: 0)
+    if broken == "folder":
+        bad.mkdir()
+    elif broken == "large":
+        bad.write_text(json.dumps({"events": [{"tStartMs": 1000 * i, "segs": [{"utf8": "hello again"}]} for i in range(40)]}), encoding="utf-8")
+        monkeypatch.setattr("vodlore.subs.MAX_BYTES", 1000)
+    elif broken is not None:
+        bad.write_bytes(broken)
+    write_srt(good, [(2, "a new word")])
+    write(root, f"blocked_words = [\"hello\"]\n[videos.{A}]\ncut = \"0:09-0:20\"\n")
+    settle(conn, cfg, root)                                          # the export goes through
+    said = " ".join(capsys.readouterr().out.split())
+    assert A in said and "keeping its existing index" in said
+    files = tree(root)
+    assert not [p for p, text in files.items() if "hello" in p + text or "again" in text], "what is taken out goes, from the words that are there"
+    assert [p for p in files if p.startswith("words/new")]
+    assert conn.execute("SELECT index_dirty FROM videos WHERE id=1").fetchone() == (1,), "it is asked again"
+
+
 def test_a_name_of_two_words_goes_only_as_a_pair_and_is_not_asked_twice(arch):
     root, cfg, conn = arch
     write_srt(root / "data" / "subs" / f"{B}.en.srt", [(2, "jane doe's bear"), (9, "doe met jane")])

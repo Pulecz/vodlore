@@ -8,16 +8,49 @@ basemap. This adds 206 Partial Content so `make serve` behaves like nginx.
     python serve.py [--port 8000] [--dir site]
 """
 
-import argparse, gzip, http.server, io, os, sys
+import argparse, gzip, http.server, io, os, sys, threading, urllib.parse
+from collections import OrderedDict
 from functools import partial
 
 # Compressible text types - gzipped when the client accepts it (tokens.json is ~15 MB
 # raw / ~4.5 MB gz). Range requests (pmtiles) skip this and stream bytes uncompressed.
 GZIP_EXTS = {".json", ".geojson", ".js", ".css", ".html", ".svg"}
+LOCAL = {"127.0.0.1", "localhost", "::1"}
+KEEP = 64 * 1024 * 1024     # bytes of packed files that stay in memory
+
+
+class Packed:
+    """Files as they go over the wire, so that each is packed once and not for every request."""
+
+    def __init__(self, most=KEEP):
+        self.most, self.size, self.files, self.lock = most, 0, OrderedDict(), threading.Lock()
+
+    def of(self, path):
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+        with self.lock:                        # one at a time: ten requests for one file pack it once
+            if (body := self.files.get(key)) is None:
+                with open(path, "rb") as f:
+                    body = self.files[key] = gzip.compress(f.read())
+                self.size += len(body)
+                while self.size > self.most and len(self.files) > 1:
+                    self.size -= len(self.files.popitem(last=False)[1])
+            self.files.move_to_end(key)
+        return body
+
+
+packed = Packed()
 
 
 class RangeHandler(http.server.SimpleHTTPRequestHandler):
+    anybody = False            # --lan: other computers call this one by names nobody knows here
+    timeout = 30               # a connection that says or takes nothing is let go
+
     def send_head(self):
+        # A page elsewhere can point its own name at 127.0.0.1 and would then read a site that is not out yet.
+        if not self.anybody and self._host() not in LOCAL:
+            self.send_error(421, "not a name of this server", "Open it as http://localhost, or start it with --lan.")
+            return None
         rng = self.headers.get("Range")
         path = self.translate_path(self.path)
         if rng is None or not os.path.isfile(path):
@@ -49,6 +82,12 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         return f
 
+    def _host(self):
+        try:
+            return urllib.parse.urlsplit("//" + self.headers.get("Host", "")).hostname
+        except ValueError:
+            return None
+
     def end_headers(self):
         # Generated data is rebuilt often (make index/build) - force the browser to
         # revalidate so a freshly-built (or previously-404'd) data file is never served
@@ -64,8 +103,7 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         if ext not in GZIP_EXTS or "gzip" not in self.headers.get("Accept-Encoding", ""):
             return None
         try:
-            with open(path, "rb") as f:
-                body = gzip.compress(f.read())
+            body = packed.of(path)
         except OSError:
             return None
         self.send_response(200)
@@ -110,12 +148,16 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         return start, end
 
 
+class LanHandler(RangeHandler):
+    anybody = True
+
+
 def run(directory, port=8000, lan=False):
     """Serve a site dir (used by `vodlore serve` and the __main__ entry): to this computer,
     or with `lan` to everybody who can reach it."""
     if not os.path.isdir(directory):
         sys.exit(f"no such directory: {directory} (run `vodlore export` first?)")
-    handler = partial(RangeHandler, directory=str(directory))
+    handler = partial(LanHandler if lan else RangeHandler, directory=str(directory))
     with http.server.ThreadingHTTPServer(("" if lan else "127.0.0.1", port), handler) as httpd:
         print(f"serving {directory}/ at http://localhost:{port} (Range-capable; "
               f"pages need HTTP, never file://)", file=sys.stderr)

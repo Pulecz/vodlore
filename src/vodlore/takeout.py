@@ -15,7 +15,7 @@ A new stream also keeps minutes back for a while, by itself (D-123): those aroun
 "check in" and the like, with random ones so that a hole does not point at them. See Held.
 """
 
-import hashlib, json, re, secrets
+import functools, hashlib, json, re, secrets
 
 from .tokenizer import tokenize
 
@@ -44,15 +44,34 @@ def parse_span(text):
     return [a, b]
 
 
+RULE = 2                     # how a word is found; with another one, texts with a blocked word are read again
+APOSTROPHES = dict.fromkeys(map(ord, "\u02b9\u02bb\u02bc\u02bd\u02ee\ua78b\ua78c"), "'")      # letters, to Unicode
+
+
+def _bare(tok):
+    """A word without the apostrophes around it. The tokenizer keeps them: the hotel in quotes and
+    the house of James are words of their own there."""
+    return tok.translate(APOSTROPHES).strip("'")
+
+
+@functools.lru_cache(maxsize=None)          # one entry per distinct word, as in the tokenizer
+def _forms(tok):
+    """What `tok` is in a list of blocked words: itself, and without its possessive "'s"."""
+    if tok.isascii() and "'" not in tok:
+        return (tok,)
+    bare = _bare(tok)
+    return tuple({f for f in (bare, bare.removesuffix("'s").rstrip("'")) if f})
+
+
 def phrases(words):
     """Blocked entries as token tuples, longest first, without empty ones."""
-    return sorted({p for p in (tuple(tokenize(w)) for w in words) if p},
+    return sorted({p for p in (tuple(filter(None, map(_bare, tokenize(w)))) for w in words) if p},
                   key=lambda p: (-len(p), p))
 
 
 def _same(tok, want):
-    """The word itself or its possessive: "jane" also takes out "jane's"."""
-    return tok == want or tok == want + "'s"
+    """The word itself, in quotes too, or its possessive: "james" also takes out "james's" and "james'"."""
+    return want in _forms(tok)
 
 
 def _hits(toks, blocked):
@@ -61,7 +80,7 @@ def _hits(toks, blocked):
     for p in blocked:
         first.setdefault(p[0], []).append(p)
     for i, tok in enumerate(toks):
-        for p in (*first.get(tok, ()), *first.get(tok.removesuffix("'s"), ())):
+        for p in (p for f in _forms(tok) for p in first.get(f, ())):
             if len(p) <= len(toks) - i and all(_same(toks[i + k], p[k]) for k in range(len(p))):
                 gone.update(range(i, i + len(p)))
                 found.add(" ".join(p))
@@ -104,8 +123,20 @@ HOLD_S = 60                  # the minute before and after such a word
 DECOYS = 2                   # random stretches for each real one
 
 
+def hotel_words(cfg=None):
+    """The `phrases` of HOLD and of `[site] hold_words`."""
+    return sorted({*phrases(HOLD), *(_listed(cfg, "hold_words", (), '["gasthof", "zimmer"]') if cfg else ())})
+
+
+def shut(t, cuts, held, quiet=(), *texts):
+    """Whether second `t` of a stream may not be on the site now: it is cut or it waits, or `texts`
+    that a person wrote about it name one of `quiet` while the stream is new (D-162). `held` is None
+    for a stream of which nothing waits any more."""
+    return in_cut(t, json.loads(spans(cuts, held) or "[]")) or held is not None and any(names(x, quiet) for x in texts)
+
+
 class Held:
-    """The minutes that wait. `fresh` = the ids of the videos whose places wait (geo.fresh);
+    """The minutes that wait. `fresh` = the ids of the videos that are new enough (geo.fresh);
     `videos.held` = {"rev": the words they were looked for with, "spans": [[from, to], ...]}.
 
     The random stretches are kept, never drawn anew: what two copies of the site had in common
@@ -115,9 +146,9 @@ class Held:
         on = cfg.site.get("hold_minutes", True)
         if not isinstance(on, bool):
             raise SystemExit(f"[site] hold_minutes must be true or false, got {on!r}")
-        self.words = sorted({*phrases(HOLD), *_listed(cfg, "hold_words", (), '["gasthof", "zimmer"]')})
+        self.words = hotel_words(cfg)
         self.fresh = set(fresh) if on else set()
-        self.rev = hashlib.sha1(json.dumps(self.words).encode()).hexdigest()[:8]
+        self.rev = hashlib.sha1(json.dumps([RULE, self.words]).encode()).hexdigest()[:8]
         self.rng = rng or secrets.SystemRandom()
 
     def due(self, conn):
@@ -136,7 +167,7 @@ class Held:
         """What `videos.held` has to say, None when nothing waits. `words` = [(seconds, raw)]."""
         if vid not in self.fresh:
             return None
-        have = json.loads(old)["spans"] if old else []
+        spans = json.loads(old)["spans"] if old else []
         flat = [(t, tok) for t, raw in words for tok in tokenize(raw)]
         gone, _ = _hits([tok for _, tok in flat], self.words)
         real = []
@@ -146,9 +177,17 @@ class Held:
                 real[-1][1] = b
             else:
                 real.append([a, b])
-        new = [r for r in real if not any(a <= r[0] and r[1] <= b for a, b in have)]
+        new = []
+        for a, b in real:
+            if any(c <= a and b <= d for c, d in spans):
+                continue
+            # one that touches an older one is one gap with it, so the random ones get that length (never two)
+            while near := [s for s in spans if s[0] <= b and a <= s[1]]:
+                a, b = min(a, *(s[0] for s in near)), max(b, *(s[1] for s in near))
+                spans, new = [s for s in spans if s not in near], [s for s in new if s not in near]
+            spans.append([a, b])
+            new.append([a, b])
         end = max(int(duration or 0), int(words[-1][0]) if words else 0)
-        spans = have + new
         for a, b in new:
             for _ in range(DECOYS):
                 for _ in range(200):                  # a full video has no room left: then fewer
@@ -163,6 +202,20 @@ def spans(cuts, held):
     """The stretches of `videos.cuts` and `videos.held` together, as stored: JSON or None."""
     wait = json.loads(held)["spans"] if held else []
     return json.dumps(sorted(json.loads(cuts or "[]") + wait), separators=(",", ":")) if wait else cuts
+
+
+def less(ranges, gaps):
+    """[(from, to)] without what lies in one of `gaps`; a range with a gap in it becomes two."""
+    out = []
+    for a, b in ranges:
+        for x, y in sorted(gaps):
+            if x < b and a < y:
+                if a < x:
+                    out.append((a, x))
+                a = max(a, y)
+        if a < b:
+            out.append((a, b))
+    return out
 
 
 def in_cut(t, cuts):
@@ -216,11 +269,11 @@ def blocked_of(conn):
 def record(cuts, blocked, found, counts):
     """The JSON kept per video: its cuts, the phrases taken out, and those whose words all
     occur without forming the phrase (so they are not looked for again on every run)."""
-    miss = [" ".join(p) for p in blocked if " ".join(p) not in found
-            and all(w in counts or w + "'s" in counts for w in p)]
+    have = {f for tok in counts for f in _forms(tok)} if blocked else ()
+    miss = [" ".join(p) for p in blocked if " ".join(p) not in found and all(w in have for w in p)]
     if not (cuts or found or miss):
         return None
-    return json.dumps({"cut": cuts, "hit": sorted(found), "miss": sorted(miss)},
+    return json.dumps({"rule": RULE, "cut": cuts, "hit": sorted(found), "miss": sorted(miss)},
                       separators=(",", ":"), ensure_ascii=False)
 
 
@@ -233,13 +286,12 @@ def pending(conn):
             "SELECT id, cuts, taken_out FROM videos WHERE indexed_at IS NOT NULL "
             "AND subs_status='fetched' AND (cuts IS NOT NULL OR taken_out IS NOT NULL)"):
         t = json.loads(taken) if taken else {"cut": [], "hit": [], "miss": []}
-        known[vid] = set(t["hit"]) | set(t["miss"])
+        known[vid] = set(t["hit"]) | set(t["miss"]) if t.get("rule") == RULE else set()
         if json.loads(cuts or "[]") != t["cut"] or set(t["hit"]) - now:
             out.add(vid)
     for p in blocked:
-        sets = [{v for (v,) in conn.execute(
-            "SELECT video_id FROM postings WHERE word_id IN "
-            "(SELECT id FROM words WHERE word IN (?, ?))", (w, w + "'s"))} for w in p]
+        sets = [{v for i, word in conn.execute("SELECT id, word FROM words WHERE instr(word, ?)", (max(w.split("'"), key=len),)).fetchall()
+                 if _same(word, w) for (v,) in conn.execute("SELECT video_id FROM postings WHERE word_id=?", (i,))} for w in p]
         out |= {v for v in set.intersection(*sets) if " ".join(p) not in known.get(v, ())}
     return out
 

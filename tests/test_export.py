@@ -183,6 +183,14 @@ def test_slug_migration_leaves_no_file_under_an_old_name(arch):
     conn.execute("ALTER TABLE videos DROP COLUMN chapters_sha1")
     conn.execute("ALTER TABLE videos DROP COLUMN fixes")
     conn.execute("DROP TABLE hidden_zones")            # and v12's (D-123)
+    conn.execute("DROP TABLE happened")                # and v20's (T-116)
+    conn.execute("DROP TABLE towns")                   # and v21's (D-164)
+    conn.execute("DROP TABLE wished")                  # and v22's (T-127)
+    conn.execute("DROP TABLE site_secret")             # and v23's (D-170)
+    conn.execute("DROP TABLE read_wished")
+    conn.execute("DROP TABLE read_happened")
+    conn.execute("DROP TABLE read_where")              # and v19's (D-160)
+    conn.execute("DROP TABLE checks")                  # and v18's (D-159)
     conn.execute("DROP TABLE geo_beds")                # and v17's (D-146)
     conn.execute("ALTER TABLE geo_anchors DROP COLUMN pin")
     conn.execute("ALTER TABLE collections DROP COLUMN marked_by")
@@ -571,3 +579,26 @@ def test_no_file_of_the_site_names_the_tool():
     files = [p for p in Path("site").iterdir() if p.suffix in (".js", ".css", ".html")]
     assert len(files) > 12
     assert [p.name for p in files if any(v in p.read_text(encoding="utf-8").lower() for v in ("vodlore", "wayword"))] == []
+
+
+def test_a_packed_file_that_a_killed_run_left_old_is_written_again(arch):
+    root, cfg, conn = arch
+    cfg.gzip = True
+    export.export(conn, cfg, root)
+    packed, plain = root / "site/data/videos.json.gz", (root / "site/data/videos.json").read_bytes()
+    packed.write_bytes(gzip.compress(b"old words"))
+    conn.execute("DELETE FROM export_state WHERE path LIKE 'data/videos.json%'")      # killed before it noted either
+    conn.commit()
+    export.export(conn, cfg, root)
+    assert gzip.decompress(packed.read_bytes()) == plain and not list((root / "site").rglob("*.part"))
+    for bad in (gzip.compress(b"old words"), b"no gz at all", packed.read_bytes()[:-9]):         # noted as right by the program of before
+        packed.write_bytes(bad)
+        export.export(conn, cfg, root, full=True)
+        assert gzip.decompress(packed.read_bytes()) == plain
+
+
+def test_only_keys_the_pages_read_are_published(arch):
+    root, cfg, conn = arch
+    cfg.site = {"title": "Mine", "footer": "Hi", "made_by": "Sam", "hold_word": ["the cabin at the lake"], "hide_nights": True}
+    export.export(conn, cfg, root)
+    assert json.loads((root / "site/data/meta.json").read_text())["site"] == {"title": "Mine", "footer": "Hi", "made_by": "Sam"}

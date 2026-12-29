@@ -11,7 +11,7 @@ file, or with no chapter in it, YouTube's are used again: they stay in data/info
 import hashlib, json
 from pathlib import Path
 
-from . import diary, moments, ui
+from . import db, diary, moments, ui
 from .diary import Broken
 
 DIR = "data/chapters"
@@ -37,8 +37,14 @@ def parse(text):
 
 
 def of_info(info):
-    """The same of YouTube's info.json."""
-    return [(ch.get("start_time", 0.0), ch.get("title", "")) for ch in info.get("chapters") or []]
+    """The same of YouTube's info.json. A chapter without a real second or a text is left out."""
+    found = info.get("chapters") if isinstance(info, dict) else None
+    out = []
+    for ch in found if isinstance(found, list) else ():
+        t, title = (ch.get("start_time", 0.0), db.text_of(ch.get("title", ""), MAX_TITLE)) if isinstance(ch, dict) else (None, None)
+        if title is not None and (t := db.number_of(t)) is not None:
+            out.append((t, title))
+    return out
 
 
 def write(conn, vid, rows):

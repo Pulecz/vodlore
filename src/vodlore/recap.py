@@ -27,8 +27,9 @@ people who came along. A broken file is skipped loudly and the last good state s
 import json
 from collections import defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
-from . import diary, places, stats, takeout, ui
+from . import checks, diary, places, stats, takeout, ui
 from .diary import Broken
 from .moments import clock, parse_link, seconds
 from .report import EFF_DATE, EFF_TITLE
@@ -38,7 +39,7 @@ FILE = diary.DIR / "trips.toml"
 FIRST = "# What the pages of the trips tell. Delete a block to undo it."
 KNOWN = {"challenge": {"trip", "title", "status", "have", "of", "unit", "note", "video", "t"},
          "words": {"trip", "year", "words"}}
-STATUS = ("done", "failed", "open")
+STATUS = diary.STATUS
 MIN_TIMES, MIN_RATIO, MIN_STREAMS, LISTED = 20, 5, 3, 40        # what `recap suggest` lists
 
 
@@ -151,7 +152,7 @@ def apply(conn, root):
 
 # --- the export ----------------------------------------------------------------------
 
-def build(conn, waiting=()):
+def build(conn, waiting=(), quiet=()):
     """The object behind data/recap.json, None without a collection that has a stream to show:
     {collection id: what its page tells}. A stream younger than the delay (D-107) is in no
     number; `later` says how many wait."""
@@ -182,7 +183,7 @@ def build(conn, waiting=()):
             entry["words"], entry["different"] = words, _different(conn, vids)
         if been := _countries(conn, vids, first_seen):
             entry["countries"] = been
-        if told := _challenges(conn, waiting, blocked, cid=cid):
+        if told := _challenges(conn, waiting, blocked, quiet, cid=cid):
             entry["challenges"] = told
         chosen = conn.execute("SELECT key, word FROM trip_words WHERE collection_id=?", (cid,)).fetchall()
         if words and (said := _said(conn, chosen, vids, words, waiting, blocked)):
@@ -200,8 +201,22 @@ def _different(conn, vids):
                         f"({_marks(vids)})").fetchone()[0]
 
 
+class First(NamedTuple):
+    """The first stream of each country, as far as anybody knows."""
+    by: dict            # {country: (its number in the order of the first visits, the video of that visit)}
+    until: str | None   # checks.sure_until
+
+    def number(self, code, vids, date):
+        """For the streams `vids`, whose first one in `code` is of `date`: the number of the country
+        when it was new, 0 when an earlier stream had been there, -1 when nobody knows, because a
+        stream before that day is not checked (D-159)."""
+        if not checks.sure(date, self.until):
+            return -1
+        n, vid = self.by[code]
+        return n if vid in vids else 0
+
+
 def _first_visits(conn, waiting):
-    """{country: (its number in the order of the first visits, the video of that visit)}."""
     out = {}
     for code, vid in conn.execute(
             f"SELECT p.country, v.id FROM visits p JOIN videos v ON v.id=p.video_id "
@@ -209,35 +224,35 @@ def _first_visits(conn, waiting):
             f"ORDER BY COALESCE({EFF_DATE}, '9999'), v.id, p.country"):
         if vid not in waiting:
             out.setdefault(code, (len(out) + 1, vid))
-    return out
+    return First(out, checks.sure_until(conn))
 
 
 def _countries(conn, vids, first_seen):
-    """[[code, name, number]] in the order of the visits; the number is 0 for a country that an
-    earlier stream had already been to."""
-    codes = {c for (c,) in conn.execute(f"SELECT DISTINCT country FROM visits WHERE kind='stream' "
-                                        f"AND video_id IN ({_marks(vids)})")}
-    found = sorted((first_seen[c][0], c) for c in codes if c in places.world())
-    return [[c, places.world()[c][0], n if first_seen[c][1] in vids else 0] for n, c in found]
+    """[[code, name, number]] in the order of the visits; the number is First.number."""
+    dates = dict(conn.execute(f"SELECT country, MIN({EFF_DATE}) FROM visits JOIN videos v ON v.id=video_id "
+                              f"WHERE kind='stream' AND video_id IN ({_marks(vids)}) GROUP BY country"))
+    found = sorted((first_seen.by[c][0], c) for c in dates if c in places.world())
+    return [[c, places.world()[c][0], first_seen.number(c, vids, dates[c])] for _, c in found]
 
 
-def _challenges(conn, waiting, blocked, cid=None, year=None):
+def _challenges(conn, waiting, blocked, quiet, cid=None, year=None):
     """Those of a trip, or of a year: the year of its moment, without one that of the trip's last
     stream. A challenge whose moment is cut, waits, or belongs to a video that left the site
-    goes with it: its title tells the same."""
+    goes with it: its title tells the same. One without a moment needs a stream of its trip that may be seen."""
     out, of_year = [], (f"substr(COALESCE({EFF_DATE}, (SELECT MAX(COALESCE(x.date_override, x.stream_date)) FROM video_collections vc "
                         "JOIN videos x ON x.id=vc.video_id WHERE vc.collection_id=c.collection_id AND x.off_site=0)), 1, 4)=?")
-    for trip, title, status, have, of, unit, note, vid, t, off, cuts in conn.execute(
-            "SELECT c.collection_id, c.title, c.status, c.have, c.target, c.unit, c.note, c.video_id, c.t, v.off_site, v.cuts "
+    seen = {trip for trip, vid in conn.execute("SELECT collection_id, video_id FROM video_collections JOIN videos ON id=video_id WHERE off_site=0") if vid not in waiting}
+    for trip, title, status, have, of, unit, note, vid, t, off, cuts, held in conn.execute(
+            "SELECT c.collection_id, c.title, c.status, c.have, c.target, c.unit, c.note, c.video_id, c.t, v.off_site, v.cuts, v.held "
             f"FROM challenges c LEFT JOIN videos v ON v.id=c.video_id WHERE {of_year if year else 'c.collection_id=?'} "
             "ORDER BY c.seq", (year or cid,)):
         title = takeout.clean(title, blocked)
-        if not title or vid and (off or vid in waiting or takeout.in_cut(t, json.loads(cuts or "[]"))):
+        if not title or not vid and trip not in seen or vid and (off or vid in waiting or takeout.shut(t, cuts, held, quiet, title, note)):
             continue
         entry = {"title": title, "status": status}
         if of:
             entry["have"], entry["of"] = have, of
-            if unit:
+            if unit := unit and takeout.clean(unit, blocked):
                 entry["unit"] = unit
         if note := note and takeout.clean(note, blocked):
             entry["note"] = note

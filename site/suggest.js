@@ -121,7 +121,7 @@ function openChange(asked, opener, host) {
       fields.append(label);
     }
   }
-  const QUIET = say("Nothing is sent. It stays in this browser until you save it.");
+  const QUIET = features.send === true ? say("Nothing is sent yet. It stays in this browser until you send it.") : say("Nothing is sent. It stays in this browser until you save it.");
   const told = elem("span", "side-meta", QUIET), row = elem("div", "change-row");
   told.setAttribute("role", "status");
   const yes = elem("button", "go", say("Keep this suggestion")), no = elem("button", "", say("Leave it"));
@@ -182,7 +182,9 @@ const KIND = { subtitle: word("Subtitle"), moment: word("Moment"), place: word("
 
 // The box beside the lists of the Words page.
 function mountSuggestions(host) {
-  let saved = "", quiet = false;
+  let saved = "", quiet = false, team = null;             // team: the button that sends them (send.js)
+  const made = () => { const day = new Date(); return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, "0")).join("-"); };
+  const file = () => { const now = suggestions(); return { file: "suggestions", version: 1, from: now.from, made: made(), changes: now.list.map((c) => { const { about: _, ...rest } = c; return rest; }) }; };
   const draw = () => {
     const { from, list } = suggestions(), focus = document.activeElement && document.activeElement.id;
     const head = elem("div", "side-head");
@@ -191,6 +193,7 @@ function mountSuggestions(host) {
     host.hidden = false;
     if (!list.length) {
       saved = "";
+      if (team && team.told.textContent) host.append(team.told);
       return host.append(elem("p", "side-meta", say("Something was heard wrong? Press \"Suggest a change\" beside it. Moments and places on the map have the same button. The team sees every change before it counts.")));
     }
     const ul = elem("ul", "change-rows");
@@ -220,13 +223,11 @@ function mountSuggestions(host) {
     save.type = "button";
     save.id = "suggest-save";
     save.addEventListener("click", () => {
-      const now = suggestions(), day = new Date();
-      const made = [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
-      const changes = now.list.map((c) => { const { about: _, ...rest } = c; return rest; });
-      saved = saveFile(`${now.from || "suggestions"} ${made}`, { file: "suggestions", version: 1, from: now.from, made, changes });
+      const what = file();
+      saved = saveFile(`${what.from || "suggestions"} ${what.made}`, what);
       draw();
     });
-    host.append(ul, label, save);
+    host.append(ul, ...(team ? [team.box, team.told] : []), label, save);
     const told = elem("p", "side-meta", saved ? `${say("Saved as {file}. Send the file to the team in the way you always write to each other.", { file: saved })} `
       : say("Send the file to the team in the way you always write to each other. They see each change before it counts."));
     if (saved) {
@@ -243,5 +244,6 @@ function mountSuggestions(host) {
   document.addEventListener("kept-changes", () => { if (!quiet) draw(); });
   window.addEventListener("storage", draw);
   draw();
+  if (features.send === true) loadLater("send.js").then(() => { team = mountSendFile(file, () => keep("changes", { ...suggestions(), list: [] })); draw(); });
   if (location.hash === "#suggestions") host.scrollIntoView({ block: "center" });
 }
