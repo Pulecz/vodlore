@@ -143,7 +143,7 @@ class Streams:
                                                 "WHERE m.video_id=? ORDER BY c.kind DESC, c.slug", (vid,))]
             rows = conn.execute("SELECT t, title FROM chapters WHERE video_id=? ORDER BY t", (vid,)).fetchall()
             cfg = self.desk.cfg()
-            waits = "places" if vid in geo.fresh(conn, geo.place_limit(cfg)) else "hotels" if held else ""
+            waits = "places" if vid in geo.fresh(conn, geo.place_limit(cfg)) else "hotels" if held and vid in geo.fresh(conn, geo.hold_limit(cfg)) and vid not in geo.returns(conn) else "again" if held else ""
             points, who = self.desk.checklist.of(conn, vid), self.desk.checklist.last(conn)
         own = self._own(yid)
         trips = []

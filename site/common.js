@@ -504,7 +504,7 @@ async function copyLine(b, line, told, label, cls = "suggest") {
     await navigator.clipboard.writeText(line);
     b.textContent = told;
   } catch (_) {
-    const field = elem("input", cls);
+    const field = elem(line.includes("\n") ? "textarea" : "input", cls);
     field.readOnly = true;
     field.value = line;
     field.setAttribute("aria-label", label);

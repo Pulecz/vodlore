@@ -6,7 +6,7 @@ zero third-party requests (the GDPR no-banner posture), no vendor string in
 anything served (white-label), on-page counts == DB counts (CLI==page), the
 `?q= &y= &c= &l=` permalink API. Run: `make test-browser`; `make test` skips the
 `browser` marker. The gate drives the system Chromium (D-053), starts only when
-the bench marker reads free (D-054), reaches no host but loopback (D-055), and
+nobody measures on this machine (D-054), reaches no host but loopback (D-055), and
 fails, never skips, when any of that is missing (D-056).
 """
 
@@ -23,18 +23,18 @@ import time
 import urllib.request
 import zlib
 from urllib.parse import urlparse
-from pathlib import Path
 
 import pytest
 
-from tests.helpers import A, B, C, german_archive, give_pictures, make_clip, raster_pmtiles, seed_archive, tick_all, write_srt
+from tests.helpers import A, B, C, german_archive, give_pictures, make_clip, raster_pmtiles, script, seed_archive, tick_all, write_srt
 from tests.test_geo import TRIP_GPX, write
 from vodlore import clips, export, geo, indexer, moments, places, recap, report, satellite, setup, subs, tiles, tokens
 
 pytestmark = pytest.mark.browser
 VENDOR = ("vodlore", "wayword")
 SYSTEM_CHROMIUM = "/usr/lib/chromium/chromium"  # Arch's binary, no launcher flags (D-053)
-MARKER_ENV = "VODLORE_BENCH_MARKER"
+busy = script("busy")
+MARKER_ENV = busy.MARKER_ENV
 LOOPBACK_BYPASS = "localhost,127.0.0.0/8,[::1]"
 TIMEOUT_MS = 10_000  # a broken page fails in 10 s, not in 30
 
@@ -173,34 +173,20 @@ def trip_site(tmp_path_factory):
         yield s
 
 
-def _bench_kit():
-    """The marker of a bench_kit checkout beside this repo, or beside the one that a worktree belongs to."""
-    root = Path(__file__).resolve().parent.parent
-    said = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
-    main = Path(said.stdout.strip()).parent if said.returncode == 0 else root
-    return next((str(m) for d in (main, root) if (m := d.parent / "bench_kit/tools/marker.py").is_file()), None)
-
-
-def _is_mine(path):
-    """Beside a checkout lies whatever somebody put there, and this file is run."""
-    real = Path(path).resolve()              # who owns a folder on the way can put another one in its place
-    return all(s.st_uid in (os.getuid(), 0) and (not s.st_mode & 0o022 or p != real and s.st_mode & 0o1000) for p, s in ((p, p.stat()) for p in (real, *real.parents)))
-
-
 def _check_bench_marker():
     """No browser starts while a bench run or plan holds the machine (D-054).
-    The marker exits 0 when free, 3 for a timed run, 4 busy, 5 a bench plan;
-    every exit but 0, and a missing script, refuses. A refusal fails the gate
-    and names the exit code; it never skips (D-056)."""
-    path = os.environ.get(MARKER_ENV) or _bench_kit()
+    The marker exits 0 when free, 4 when others only run checks, 3 for a timed run,
+    5 for a bench plan; every exit but 0 and 4, and a missing script, refuses. A refusal
+    fails the gate and names the exit code; it never skips (D-056)."""
+    path = busy.marker()
     if path is None:
         return                       # no bench_kit beside this repo: nothing is timed on this machine
-    if os.path.isfile(path) and not _is_mine(path):
+    if os.path.isfile(path) and not busy.is_mine(path):
         pytest.fail(f"bench marker {path} belongs to somebody else, or others can write it: it is not run")
     if not os.path.isfile(path):
         pytest.fail(f"bench marker not found at {path}; set {MARKER_ENV} to the marker script")
     r = subprocess.run([sys.executable, "-I", path], capture_output=True, text=True, timeout=60)
-    if r.returncode != 0:
+    if r.returncode not in (0, 4):
         pytest.fail(f"bench marker refused: exit {r.returncode} ({MARKER_ENV}={path}): "
                     f"{(r.stdout + r.stderr).strip()}")
 
@@ -2250,6 +2236,11 @@ def test_setup_walks_the_six_steps(page, wizard):
     page.get_by_label("The map leaves out where you slept").uncheck()
     page.get_by_text("Every hotel is then on the map").wait_for()
     assert page.get_by_label("What a new stream says about hotels").is_checked()
+    again = page.get_by_label("Hotel talk stays hidden in towns you come back to")
+    assert again.is_checked(), "on from the start"
+    again.uncheck()
+    page.get_by_text("everybody can then look up where you slept").wait_for()
+    again.check()
     page.get_by_label("it stays here").check()
     words = page.get_by_label("Words that never appear")
     words.fill("Jane Doe")
@@ -2322,7 +2313,7 @@ def test_setup_walks_the_six_steps(page, wizard):
         assert line in new
     assert setup.answers(root) == {
         "channel": {"urls": ["https://www.youtube.com/@one/streams", "https://www.youtube.com/@three/streams"], "title_date": True},
-        "private": {"place_delay_days": 30, "hide_nights": False, "hold_minutes": True, "hold_days": 14, "keep_removed": True,
+        "private": {"place_delay_days": 30, "hide_nights": False, "hold_minutes": True, "hold_returns": True, "hold_days": 14, "keep_removed": True,
                     "blocked_words": ["Jane Doe", "Elm Street", "Harbour"]},
         "looks": {"title": "My <b>Trail</b>", "footer": "", "accent": "#e0a030"},
         "visitors": {"play_here": False, "random": True, "never_random": [*setup.takeout.NEVER_RANDOM, "storm"],

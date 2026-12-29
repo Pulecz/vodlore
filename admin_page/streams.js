@@ -305,6 +305,7 @@ function drawMoments(box) {
     doing("Take it away", () => sendOne("moment", { ref: m.ref, away: true }, "Taken away."), { ariaLabel: `Take away ${m.title}` }))));
   box.replaceChildren(panel(one.moments.length ? plural(one.moments.length, "chosen moment") : "No chosen moments", [button("Add one", () => edit({ t: clock(viewer.at || 0), title: "", tags: [], start: false }), { id: "moment-add" })],
     one.waits ? el("p", { className: "muted small" }, one.waits === "places" ? "This stream is new. Its moments go on the site when its places do, after the stay is over."
+      : one.waits === "again" ? "A moment beside words about a hotel, or with such a word in its name, stays off the site: this is a town you came back to, or no town is written down for this stream."
       : "This stream is new. A moment beside words about a hotel, or with such a word in its name, goes on the site when the stay is over.") : null, one.moments.length ? list : null, at));
   return { changed: () => Boolean(editing && JSON.stringify(editing.now()) !== editing.was), here: (sec) => edit({ t: clock(sec), title: "", tags: [], start: false }) };
 }

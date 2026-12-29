@@ -7,7 +7,7 @@ const MOMENTS_HERE = 2;      // of one month before "Show more"
 const BEST = 5;              // moments at the top
 const PLAY_MS = 700;         // one country of "Play the year"
 const RUN = 3;               // fewer days in a row are not worth a word
-const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it never shows less than this width
+const WORLD_NEAR = 240;      // units of the map: it never shows less than this width
 
 (async function () {
   const json = (n) => loadData(`${n}.json`);
@@ -39,7 +39,6 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
     draw();
   });
   let stop = () => {}, now = null;                   // ends what runs or waits for the year on the page; that year
-  let drawnLand = null;                              // the outlines, once asked for
   draw();
   byId("show-it").hidden = false;
   savesPicture(byId("save-picture"), () => now).hidden = false;
@@ -247,11 +246,11 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
   // The world cut to where `countries` lie: {svg, light(n), lands: [[shape, code, name]]}, `n` of them lit in
   // their order. A country too small to see gets a ring.
   async function worldMap(countries) {
-    const land = await outlines(), svg = svgElem("svg", { class: "world", role: "img",
+    const land = await landShapes(), svg = svgElem("svg", { class: "world", role: "img",
       "aria-label": say("the countries on a map: {names}", { names: countries.map((c) => c.name).join(", ") }) });
     const boxes = countries.map((c) => land.get(c.code)?.box).filter(Boolean);
     let [x0, y0, x1, y1] = boxes.length ? unionBox(boxes) : [0, 0, WORLD.w, WORLD.h];
-    const width = Math.min(WORLD.w, Math.max(WORLD.near, (x1 - x0) * 1.15, (y1 - y0) * 1.15 * WORLD.w / WORLD.h)), height = width * WORLD.h / WORLD.w;
+    const width = Math.min(WORLD.w, Math.max(WORLD_NEAR, (x1 - x0) * 1.15, (y1 - y0) * 1.15 * WORLD.w / WORLD.h)), height = width * WORLD.h / WORLD.w;
     const inside = (at, size, whole) => Math.max(0, Math.min(whole - size, at));
     [x0, y0] = [inside((x0 + x1 - width) / 2, width, WORLD.w), inside((y0 + y1 - height) / 2, height, WORLD.h)];
     svg.setAttribute("viewBox", [x0, y0, width, height].map((n) => n.toFixed(1)).join(" "));
@@ -276,37 +275,6 @@ const WORLD = { w: 960, h: 440, near: 240 };      // the map's units; near: it n
     });
     light(countries.length);
     return { svg, light, lands };
-  }
-
-  // {code: {d, box of its largest part}}, drawn once. Points closer than a pixel are left out.
-  // A country may have several shapes in the file: far islands have one of their own.
-  function outlines() {
-    drawnLand = drawnLand || loadData("countries.geojson").then((geo) => {
-      const scale = WORLD.w / 2 / equalEarth([180, 0])[0], top = equalEarth([0, 84])[1], out = new Map();
-      for (const f of geo.features) {
-        let { d, box, size } = out.get(f.properties.c) || { d: "", box: null, size: -1 };
-        for (const ring of f.geometry.coordinates.flat()) {
-          let [px, py] = [Infinity, Infinity], line = "";
-          const own = [Infinity, Infinity, -Infinity, -Infinity];
-          for (const point of ring) {
-            const [ex, ey] = equalEarth(point), x = WORLD.w / 2 + ex * scale, y = (top - ey) * scale;
-            [own[0], own[1], own[2], own[3]] = [Math.min(own[0], x), Math.min(own[1], y), Math.max(own[2], x), Math.max(own[3], y)];
-            if (Math.abs(x - px) + Math.abs(y - py) < 0.4) continue;
-            line += `${line ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
-            [px, py] = [x, y];
-          }
-          d += `${line}Z`;
-          const area = (own[2] - own[0]) * (own[3] - own[1]);
-          if (area > size) [box, size] = [own, area];
-        }
-        out.set(f.properties.c, { d, box, size, name: f.properties.n });
-      }
-      return out;
-    }).catch((e) => {
-      drawnLand = null;
-      throw e;
-    });
-    return drawnLand;
   }
 
   // --- month by month ------------------------------------------------------------------------

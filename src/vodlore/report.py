@@ -75,9 +75,9 @@ def _safety(conn, cfg):
     """What the site keeps back now, and what it does not because somebody switched it off."""
     zones = dict(conn.execute("SELECT kind, count(*) FROM hidden_zones WHERE used=1 GROUP BY kind"))
     waiting = geo.fresh(conn, geo.place_limit(cfg))
-    held = sum(len(json.loads(h)["spans"]) > 0 for (h,) in conn.execute("SELECT held FROM videos WHERE held IS NOT NULL"))
+    hold, held = geo.held(conn, cfg), {vid for vid, h in conn.execute("SELECT id, held FROM videos WHERE held IS NOT NULL") if json.loads(h)["spans"]}
     print(f"safety: {zones.get('night', 0) if nights.on(cfg) else 0} nights and {zones.get('private', 0)} private places "
-          f"hidden; places of {len(waiting)} streams wait, {held} of them keep minutes back")
+          f"hidden; places of {len(waiting)} streams wait; what is said about hotels waits in {len(held - hold.stay)} and stays hidden in {len(held & hold.stay)}")
     for sentence in geo.loud(cfg):
         warn(sentence)
 

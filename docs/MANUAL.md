@@ -699,12 +699,16 @@ browser and is sent to nobody, you neither. `my_list = false` under `[features]`
 **On this day**: the first page names up to four streams of today's day and month, one of each
 other year. `on_this_day = false` under `[features]` removes the line.
 
-**Which country is this?** is a game: ten pictures of streams, four countries each. Keys 1
-to 4 answer. After each answer comes the stream with its title, and at the end one line to
-copy into a chat. Everybody gets the same ten on one day, and new ones the next; **Another ten**
-draws more. The first page leads to it, as soon as ten streams with a picture have a country
-and there are four countries. A stream whose place still waits is never asked. After a new
-export the ten of that day are others, so export before you post your result.
+**Which country is this?** is a game: ten pictures of streams a day, the same for everybody.
+Tap on the map where each one was, zoom in for a small country, then **This is my answer**.
+With the keyboard the arrow keys move the pin and Enter answers. In the country it is 100
+points, outside it fewer with the distance to its border: about 95 at 100 km, 60 at 1,000 km.
+At the end **Copy the result** gives a few lines for a chat, without the answers, and the ten
+pictures have numbers to talk about. New ones come at midnight UTC, for everybody at once.
+The first page leads to it, as soon as ten streams with a picture have a country and there
+are four countries. A stream whose place still waits is never asked. An export draws 30 days
+ahead and never changes a day it has drawn. The answers stand in a file of the site: who
+looks there spoils their own game.
 `guess = false` under `[features]` removes it.
 
 The address bar always holds the current search and filters (`?q=`, `y=`, `c=`, `l=`, `p=`
@@ -1218,6 +1222,15 @@ Rules, all deliberate:
   it also holds when places show at once. More words, for another
   language: `hold_words = ["gasthof", "zimmer"]` under `[site]`. `hold_minutes = false`
   turns it off, and "hotel" in the search box then finds tonight's hotel: **leave it on.**
+- **Hotels of towns the streamer comes back to:** there these minutes stay hidden for good,
+  because the same bed may be booked again. A town counts when more than 30 days lie between
+  two streams in it, or within 10 km of it. The first visit is hidden with the later ones. A
+  stream without a town stays hidden as well, until you write one down: `vodlore admin`,
+  "Where", "No town yet". `vodlore index` says how many streams it is, and how many moments
+  that you chose lie beside such talk. The tick stands on the page of `vodlore setup`, step
+  "Private"; in the file it is `hold_returns = false` under `[site]`. After a change:
+  `vodlore index`, then `vodlore export`. The first index with this rule reads every such
+  stream again, 12 minutes for 1,600 streams.
 
 `vodlore status` says how much is kept back now. It and every export also say, in yellow,
 which of these protections is switched off and what a visitor sees then.
@@ -1302,6 +1315,14 @@ days, a picture, some titles, its towns. Take the tick away where a row is wrong
 another country; towns without a tick are guesses. **These are right** confirms every row
 that has a tick. Below the list, "Take it back" undoes a single one. What is not clear stands
 at the end of the page and is answered one by one:
+
+**No town yet.** `vodlore admin`, then "Where", then "No town yet": every stay whose country is
+known and whose town is not. What such a stream says about hotels stays hidden (see "What
+should not be on the site"). Press a town, or write another one and press **Look it up**; each
+says before the press whether hotel talk shows again or stays hidden. **Only some of them** picks
+single streams. The town with the bed is the one that counts: with only the town of a day
+trip written down, the hotel shows. Countries seen once stand first, there every town opens
+its streams. Nothing has to be done here; without a town a stream is on the safe side.
 
 `vodlore admin`, then "Where". It opens with the oldest stay that nobody checked: its days,
 pictures, and what was said about it. Write your name once; every answer carries it.

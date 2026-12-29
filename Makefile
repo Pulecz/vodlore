@@ -24,7 +24,7 @@ help: ## list targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[1m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 test: ## run the python test suite
-	uv run pytest -q
+	@python3 -I scripts/busy.py uv run pytest -q
 
 # deno/node are dev-only parity-test runners - the site itself needs no JS runtime,
 # no build step, no npm (libs vendored).
@@ -38,10 +38,10 @@ test-js: ## run the JS wordlib tests (deno, falling back to node)
 	fi
 
 # The system Chromium (D-053) against a served export: the GDPR (no third-party
-# request), white-label and CLI==page gates. Starts only when the bench marker reads
-# free (D-054, VODLORE_BENCH_MARKER); reaches loopback only (D-055); fails, never skips.
+# request), white-label and CLI==page gates. Starts beside the checks of other projects and
+# never beside a measurement (D-054, VODLORE_BENCH_MARKER); reaches loopback only (D-055); fails, never skips.
 test-browser: ## real-browser site tests (playwright, system chromium), file beside file
-	@$(MAKE) --no-print-directory -j4 --output-sync=target $(patsubst tests/%.py,browser-%,$(shell grep -l "mark\.browser" tests/test_*.py))
+	@python3 -I scripts/busy.py $(MAKE) --no-print-directory -j4 --output-sync=target $(patsubst tests/%.py,browser-%,$(shell grep -l "mark\.browser" tests/test_*.py))
 
 browser-%:
 	@uv run pytest -q -m browser tests/$*.py

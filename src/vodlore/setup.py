@@ -44,6 +44,7 @@ SETTINGS = {
     "channel": {"urls": (("channel", "urls"), []), "title_date": (("channel", "title_date"), True)},
     "private": {"place_delay_days": (("site", "place_delay_days"), 14),
                 "hide_nights": (("site", "hide_nights"), True), "hold_minutes": (("site", "hold_minutes"), True), "hold_days": (("site", "hold_days"), 14),
+                "hold_returns": (("site", "hold_returns"), True),
                 "keep_removed": (("site", "keep_removed"), False)},
     "looks": {"title": (("site", "title"), ""), "footer": (("site", "footer"), "")},
     "visitors": {"play_here": (("features", "play_here"), True), "random": (("features", "random"), True),

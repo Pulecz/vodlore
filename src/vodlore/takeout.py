@@ -12,7 +12,8 @@ agree; the caption file itself is never changed. Titles and chapter names pass t
 videos that a changed entry touches are indexed again.
 
 A new stream also keeps minutes back for a while, by itself (D-123): those around "hotel",
-"check in" and the like, with random ones so that a hole does not point at them. See Held.
+"check in" and the like, with random ones so that a hole does not point at them. In a town that
+somebody comes back to they stay hidden (D-196, geo.returns). See Held.
 """
 
 import functools, hashlib, json, re, secrets
@@ -130,6 +131,7 @@ HOLD = ("hotel", "hotels", "motel", "motels", "hostel", "hostels", "airbnb", "ai
         "room number", "guest house", "guesthouse", "ryokan", "apartment", "landlord")
 HOLD_S = 60                  # the minute before and after such a word
 DECOYS = 2                   # random stretches for each real one
+CLEAR_S = 60                 # so far a random one stays from what a person chose
 NOT_LOOKED = '{"rev":"","spans":[]}'      # videos.held of a new stream before anybody read its words
 
 
@@ -145,23 +147,48 @@ def shut(t, cuts, held, quiet=(), *texts):
     return in_cut(t, json.loads(spans(cuts, held) or "[]")) or held is not None and any(names(x, quiet) for x in texts)
 
 
+def chosen(conn):
+    """{video id: [(from, to)]} of what a person picked: moments with their clip, challenges, confirmed counts."""
+    out = {}
+    for vid, t, length in conn.execute("SELECT video_id, t, COALESCE(clip, 0) FROM moments UNION SELECT video_id, t, 0 FROM challenges "
+                                       "WHERE video_id IS NOT NULL AND t IS NOT NULL UNION SELECT video_id, t, 0 FROM counts ORDER BY 1, 2, 3"):
+        out.setdefault(vid, []).append((t, t + length))
+    return out
+
+
+def _apart(a, b, others):
+    return all(b < c or d < a for c, d in others)
+
+
 class Held:
-    """The minutes that wait. `fresh` = the ids of the videos that are new enough (geo.fresh);
+    """The minutes that wait. `fresh` = the ids of the videos that are new enough (geo.fresh), `stay` = those
+    whose minutes stay hidden (geo.returns), new or not; `picked` = what no random stretch may cover (chosen).
     `videos.held` = {"rev": the words they were looked for with, "spans": [[from, to], ...]}. Every
     new stream has one, also without captions: its chapters and moments wait by it (D-182). Its
     `rev` is "" until its words were looked through.
 
     The random stretches are kept, never drawn anew: what two copies of the site had in common
-    would be the real ones. So nothing in the row says which are which, either."""
+    would be the real ones. So nothing in the row says which are which, either. One of them moves in one
+    case: a person chose a moment in it. For two weeks that moment could wait, for good it can not."""
 
-    def __init__(self, cfg, fresh, rng=None):
+    def __init__(self, cfg, fresh, stay=(), picked=None, rng=None):
         on = cfg.site.get("hold_minutes", True)
         if not isinstance(on, bool):
             raise SystemExit(f"[site] hold_minutes must be true or false, got {on!r}")
         self.words = hotel_words(cfg)
-        self.fresh = set(fresh) if on else set()
+        self.stay = set(stay) if on else set()
+        self.fresh = set(fresh) | self.stay if on else set()
+        self.picked = picked or {}
         self.rev = hashlib.sha1(json.dumps([RULE, self.words]).encode()).hexdigest()[:8]
         self.rng = rng or secrets.SystemRandom()
+
+    def _rev(self, vid, spans):
+        """What `held` of this video was made with: the words, and what was chosen in one of its stretches."""
+        near = [p for p in self._clear(vid) if not _apart(*p, spans)]
+        return f"{self.rev}.{hashlib.sha1(json.dumps(near).encode()).hexdigest()[:6]}" if near else self.rev
+
+    def _clear(self, vid):
+        return [(a - CLEAR_S, b + CLEAR_S) for a, b in self.picked.get(vid, ())]
 
     def unmarked(self, conn):
         """The new streams that nothing calls new yet."""
@@ -175,15 +202,16 @@ class Held:
                                                   "NOT (indexed_at IS NOT NULL AND subs_status IS 'fetched')") if vid not in self.fresh]
         conn.executemany("UPDATE videos SET held=NULL, export_dirty=1 WHERE id=?", past)
 
-    def due(self, conn):
-        """(ids to look through, ids whose minutes may show again) among the indexed videos."""
+    def due(self, conn, shows=False):
+        """(ids to look through, ids whose minutes may show again) among the indexed videos. `shows`: only
+        those that show what they should not; a new moment in a random stretch is no reason to stop."""
         look, free = set(), set()
         for vid, held in conn.execute("SELECT id, held FROM videos WHERE indexed_at IS NOT NULL "
                                       "AND subs_status='fetched'").fetchall():
             if vid not in self.fresh:
                 if held is not None:
                     free.add(vid)
-            elif held is None or json.loads(held)["rev"] != self.rev:
+            elif held is None or (was := json.loads(held))["rev"] != self._rev(vid, was["spans"]) and not (shows and was["rev"].split(".")[0] == self.rev):
                 look.add(vid)
         return look, free
 
@@ -201,7 +229,9 @@ class Held:
                 real[-1][1] = b
             else:
                 real.append([a, b])
-        new = []
+        picked = self._clear(vid)
+        moved = [s for s in spans if not _apart(*s, picked) and _apart(*s, real)]
+        spans, new = [s for s in spans if s not in moved], []
         for a, b in real:
             if any(c <= a and b <= d for c, d in spans):
                 continue
@@ -212,14 +242,13 @@ class Held:
             spans.append([a, b])
             new.append([a, b])
         end = max(int(duration or 0), int(words[-1][0]) if words else 0)
-        for a, b in new:
-            for _ in range(DECOYS):
-                for _ in range(200):                  # a full video has no room left: then fewer
-                    x = self.rng.randint(0, max(0, end - (b - a)))
-                    if all(x + b - a < c or d < x for c, d in spans):
-                        spans.append([x, x + b - a])
-                        break
-        return json.dumps({"rev": self.rev, "spans": sorted(spans)}, separators=(",", ":"))
+        for a, b in [*new * DECOYS, *moved]:
+            for _ in range(200):                  # a full video has no room left: then fewer
+                x = self.rng.randint(0, max(0, end - (b - a)))
+                if _apart(x, x + b - a, [*spans, *picked]):
+                    spans.append([x, x + b - a])
+                    break
+        return json.dumps({"rev": self._rev(vid, spans), "spans": sorted(spans)}, separators=(",", ":"))
 
 
 def spans(cuts, held):

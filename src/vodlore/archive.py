@@ -144,6 +144,7 @@ title = ""
 #                         # "Nights and private places" for what false gives away
 # hold_minutes = true     # what a new stream says about hotels is found only after hold_days
 # hold_days = 14          # never less than place_delay_days, so countries may show at once and beds not
+# hold_returns = true     # in a town you come back to, and where no town is known, it is never found
 # hold_words = ["gasthof", "zimmer"]  # more words like "hotel", for another language
 # never_random = ["stalker", "break in"]  # replaces the built-in words, see MANUAL "Chosen moments"
 # not_said_most = ["alex"]  # words that "Said most" on the Words page leaves out, a first name for example
@@ -177,7 +178,7 @@ error_attempts = 5      # consecutive failures before 'unavailable'
 # [site]: what the pages read, and what only the programs do. A key that is on neither list is not published: it
 # may be one of the second list, written wrong.
 SITE_SHOWN = {"title", "footer", "made_by"}
-SITE_PRIVATE = {"address", "colors", "first_page", "hide_nights", "hold_days", "hold_minutes", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview"}
+SITE_PRIVATE = {"address", "colors", "first_page", "hide_nights", "hold_days", "hold_minutes", "hold_returns", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview"}
 KNOWN_KEYS = {
     "site": SITE_SHOWN | SITE_PRIVATE,
     "channel": {"urls", "sub_lang", "title_date"},

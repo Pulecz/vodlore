@@ -1,7 +1,9 @@
 """What a warning looks like, and that one line stands for many videos (T-055)."""
 
+import contextlib
 import io
 import sqlite3
+import subprocess
 import sys
 
 import pytest
@@ -64,22 +66,48 @@ def test_a_marker_that_others_can_write_is_not_run(tmp_path, monkeypatch, what, 
     tool.write_text("print(1)")
     tool.chmod(what[0])
     tool.parent.chmod(what[1])
-    assert test_browser._is_mine(tool) == mine
+    assert test_browser.busy.is_mine(tool) == mine
     if mine:                                                    # a folder further up, and a link to a tool of somebody else
         tmp_path.chmod(0o777)
-        assert not test_browser._is_mine(tool)
+        assert not test_browser.busy.is_mine(tool)
         tmp_path.chmod(0o755)
         (tmp_path / "open").mkdir()
         (tmp_path / "open/marker.py").write_text("print(1)")
         (tmp_path / "open").chmod(0o777)
         (tmp_path / "link.py").symlink_to(tmp_path / "open/marker.py")
-        assert not test_browser._is_mine(tmp_path / "link.py")
+        assert not test_browser.busy.is_mine(tmp_path / "link.py")
     monkeypatch.setenv(test_browser.MARKER_ENV, str(tool))
     if mine:
         test_browser._check_bench_marker()
     else:
         with pytest.raises(pytest.fail.Exception, match="it is not run"):
             test_browser._check_bench_marker()
+
+
+@pytest.mark.parametrize("code,runs", [(0, True), (4, True), (3, False), (5, False), (1, False)])
+def test_browsers_run_beside_checks_and_never_beside_a_measurement(tmp_path, monkeypatch, code, runs):
+    """D-054: 4 says that other projects only build or test."""
+    from tests import test_browser
+    (tmp_path / "tools").mkdir(mode=0o755)
+    (tool := tmp_path / "tools/marker.py").write_text(f"raise SystemExit({code})")
+    monkeypatch.setenv(test_browser.MARKER_ENV, str(tool))
+    with contextlib.nullcontext() if runs else pytest.raises(pytest.fail.Exception, match=f"exit {code}"):
+        test_browser._check_bench_marker()
+
+
+def test_a_suite_runs_under_the_mark_of_the_kit_where_there_is_one(tmp_path, monkeypatch):
+    from tests import test_browser
+    busy = test_browser.busy
+    (tmp_path / "tools").mkdir(mode=0o755)
+    monkeypatch.setenv(busy.MARKER_ENV, str(tmp_path / "tools/marker.py"))
+    assert busy.command(["make", "x"]) == ["make", "x"], "no kit there"
+    (tool := tmp_path / "tools/busy.py").write_text("import sys; print(sys.argv[1:]); raise SystemExit(3)")
+    tool.chmod(0o644)
+    r = subprocess.run([sys.executable, "-I", busy.__file__, "make", "x"], capture_output=True, text=True)
+    assert (r.returncode, r.stdout.strip()) == (3, "['--project', 'vodlore', '--', 'make', 'x']"), "its refusal is ours"
+    tool.chmod(0o666)
+    with pytest.raises(SystemExit, match="it is not run"):
+        busy.command(["make", "x"])
 
 
 SAID = "\x1b]0;mine\x07\x1b[2Ka \u202ewalk\x9b1m \r[red]home[/red]"

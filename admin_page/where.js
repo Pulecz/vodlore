@@ -23,6 +23,7 @@ const span = (a, b) => (a === b ? longDay(a) : `${longDay(a)} to ${longDay(b)}`)
 
 async function openWhere(video) {
   if (/^[0-9]{4}$/.test(video || "")) return openSheet(video);
+  if (video === "towns") return openTownless();
   if (!whereNow) byId("page-where").replaceChildren(panel("Where", [], el("p", { className: "muted", role: "status" }, "Reading titles, routes and words, some seconds ...")));
   whereNow = await ask("where");
   const next = whereNow.stays.find(waitsFor) || whereNow.stays.find(lacksTowns) || whereNow.stays.at(-1);
@@ -35,7 +36,7 @@ async function openWhere(video) {
 
 const readWhere = () => {
   if (sheetYear()) whereNow = null;            // a change elsewhere may have moved a stay
-  return openWhere(sheetYear() || stay?.video);
+  return openWhere(onTownless() ? "towns" : sheetYear() || stay?.video);
 };
 
 // Nothing of a stay is half written: it is read when it is opened and written by one press.
@@ -130,6 +131,7 @@ function howFar() {
     whereNow.sheets?.length ? el("div", { className: "row", id: "sheets" }, el("span", { className: "small" }, el("b", {}, "Quicker: "), "all clear stays of a year on one sheet"),
       ...whereNow.sheets.toReversed().map(([y, n]) => el("a", { href: `#where/${y}`, className: "kind", ariaLabel: `The sheet of ${y}: ${plural(n, "stay")}` }, `${y} (${n})`))) : null,
     bare.length ? el("p", { className: "small", id: "bare" }, `${plural(bare.length, "stay")} ${bare.length === 1 ? "has" : "have"} a checked country, and nobody checked the towns. `, button("Go to the first one", () => go(bare[0].video), { id: "bare-first" })) : null,
+    whereNow.bare ? el("p", { className: "small", id: "no-town" }, `${plural(whereNow.bare, "stream")} ${whereNow.bare === 1 ? "has" : "have"} no town, so what they say about hotels stays hidden. `, el("a", { href: "#where/towns" }, "No town yet")) : null,
     undated ? el("p", { className: "small bad" }, `${plural(undated, "stream")} ${undated === 1 ? "has" : "have"} no date and ${undated === 1 ? "stands" : "stand"} in no stay.`) : null,
     read ? null : el("p", { className: "muted small" }, "The model on this computer has read nothing yet, so these stays are rough. In the terminal: ", el("code", {}, `${desk?.command || "vodlore"} places read`)));
 }

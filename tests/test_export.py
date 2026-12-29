@@ -162,6 +162,7 @@ def test_slug_migration_leaves_no_file_under_an_old_name(arch):
     # schema v2 -> v3 (D-046): slugs recomputed, every word re-exported under its
     # new name, and the orphan rule deletes the files of the old names
     root, cfg, conn = arch
+    cfg.site["hold_returns"] = False                   # videos.held is of a later version
     run(arch)
     words_dir = root / "site" / "data" / "words"
     for wid, word, slug in conn.execute("SELECT id, word, slug FROM words").fetchall():
@@ -188,6 +189,8 @@ def test_slug_migration_leaves_no_file_under_an_old_name(arch):
     conn.execute("DROP TABLE wished")                  # and v22's (T-127)
     conn.execute("DROP TABLE site_secret")             # and v23's (D-170)
     conn.execute("ALTER TABLE videos DROP COLUMN missed")   # and v24's (D-191)
+    conn.execute("DROP TABLE guess_days")              # and v25's (D-197, D-198)
+    conn.execute("DROP TABLE team_pictures")
     conn.execute("DROP TABLE read_wished")
     conn.execute("DROP TABLE read_happened")
     conn.execute("DROP TABLE read_where")              # and v19's (D-160)

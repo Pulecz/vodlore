@@ -11,9 +11,9 @@ import time
 
 import pytest
 
-from tests.helpers import A, B, C, seed_archive
+from tests.helpers import A, B, C, in_towns, seed_archive
 from tests.test_geo import TRIP_GPX
-from vodlore import admin, archive, db, edits, export, fixes, geo, indexer, nights, search, sounds
+from vodlore import admin, archive, db, edits, export, fixes, geo, indexer, nights, search, settle, sounds
 from vodlore.door import Refused
 
 
@@ -272,6 +272,32 @@ def test_new_streams_are_named_with_the_trip_they_follow(desk, arch):
     row = rows(desk)["new"]
     assert row["head"] == "1 new stream belongs to no trip yet" and "1 of them began on days that belong to Trip One" in row["text"]
     assert row["go"] == "#streams"
+
+
+def test_the_list_of_what_waits_has_no_old_stream_that_stays_hidden(desk, arch):
+    """D-196: with two thousand of them nobody would find the one that is new."""
+    today, conn = datetime.date.today(), db.connect(arch / "archive.db")
+    for yid, days in ((A, 200), (B, 100), (C, 1)):
+        (arch / f"data/subs/{yid}.{'ko' if yid == C else 'en'}.srt").write_text("1\n00:20:00,000 --> 00:20:02,000\nour hotel\n", encoding="utf-8")
+        conn.execute("UPDATE videos SET stream_date=?, index_dirty=1 WHERE youtube_id=?", ((today - datetime.timedelta(days=days)).isoformat(), yid))
+    conn.commit()
+
+    def look(*towns):
+        in_towns(arch, *towns)
+        settle.corrections(conn, archive.load_config(arch / "vodlore.toml"), arch)
+        pages(arch, "index")
+        state = desk.state()
+        rule = next(p for p in state["protected"] if p["name"].startswith("Hotels of towns"))
+        return next(w for w in state["waiting"] if w["key"] == "held"), rule
+    row, rule = look(("Oslo", 59.9, 10.7, A, B))
+    assert row["head"] == "Minutes of 2 new streams wait" and {x["video"] for x in row["list"]} == {A, C}, "A is part of a trip that goes on"
+    assert all("which stay hidden" in x["text"] for x in row["list"])
+    assert rule["on"] and rule["text"] == "3 streams, 1 of them because no town is written down"
+    row, rule = look(("Oslo", 59.9, 10.7, A), ("Bergen", 60.4, 5.3, B), ("Alta", 70.0, 23.3, C))
+    assert "wait until" in row["head"] and rule["text"] == "0 streams"
+    (arch / "vodlore.toml").write_text("[site]\nhold_returns = false\n", encoding="utf-8")
+    assert not look(("Oslo", 59.9, 10.7, A, B))[1]["on"]
+    conn.close()
 
 
 def test_what_fits_no_more_is_named_and_forgotten(desk, arch):

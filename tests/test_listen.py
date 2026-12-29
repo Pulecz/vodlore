@@ -138,6 +138,7 @@ def test_the_second_run_goes_on_where_the_first_ended(arch):
 
 def test_heard_words_are_found_and_the_site_says_who_heard_them(arch, tmp_path):
     arch(lang="en")
+    arch.cfg.site["hold_returns"] = False                    # nobody wrote down where these streams were
     indexer.index(arch.conn, arch.cfg, arch.root, now=NOW)
     export.export(arch.conn, arch.cfg, arch.root)
     videos = {v["yt"]: v for v in json.loads((arch.root / "site/data/videos.json").read_text()).values()}

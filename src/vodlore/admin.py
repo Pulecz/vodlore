@@ -9,7 +9,7 @@ presses "Put them on the site", which runs `vodlore index` and `vodlore export`.
 import contextlib, datetime, functools, hashlib, io, json, math, os, re, sqlite3, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import archive, chapters, checklist, checks, collections, counters, counting, db, door, edits, fanlist, fixes, geo, goal, happened, idealist, ideas, inbox, moments, nights, overrides, placelist, places, proposals, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, trips, twitch, where, wishes, wishlist, yearly
+from . import archive, chapters, checklist, checks, collections, counters, counting, db, door, edits, fanlist, fixes, geo, goal, happened, idealist, ideas, inbox, moments, nights, overrides, placelist, places, proposals, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, townless, trips, twitch, where, wishes, wishlist, yearly
 from .door import Refused
 from .export import data_dir_resolver
 from .listen import HEARD, is_heard
@@ -37,6 +37,7 @@ class Desk:
         self.counting = counting.Counting(self)
         self.years = yearly.Years(self)
         self.where = where.Where(self)
+        self.townless = townless.Townless(self)
         self.wishlist = wishlist.Wishlist(self)
         self.placelist = placelist.Placelist(self)
         self.idealist = idealist.IdeaList(self)
@@ -94,12 +95,13 @@ class Desk:
                                   "text": f"\"{f.was}\" was \"{f.now}\"", "forget": {"at": f.at, "was": f.was}}
                                  for yid, title, date, f in lost[:LIST]]})
         if held := self._held(conn, cfg):
-            last = max((h["until"] or "9999") for h in held)
-            out.append({"key": "held", "head": f"Minutes of {_n(len(held), 'stream')} wait"
-                        + (f" until {_day(last)}" if last != "9999" else " until the stay is over"),
+            last = max((h["until"] or "9999" for h in held if not h["stays"]), default=None)
+            out.append({"key": "held", "head": f"Minutes of {_n(len(held), 'new stream')} wait"
+                        + (f" until {_day(last)}" if last and last != "9999" else " until the stay is over" if last else ""),
                         "text": "Somebody said hotel, lobby or check in. The stay may still go on.", "button": "Read what waits",
                         "list": [{"title": h["title"], "meta": _day(h["date"]), "video": h["video"], "t": 0,
-                                  "text": f"{_n(h['minutes'], 'minute')}, until " + (_day(h["until"]) if h["until"] else "the next place is known")}
+                                  "text": f"{_n(h['minutes'], 'minute')}, " + ("which stay hidden: a town you came back to, or none is written down" if h["stays"]
+                                                                                       else "until " + (_day(h["until"]) if h["until"] else "the next place is known"))}
                                  for h in held[:LIST]]})
         none = conn.execute(f"SELECT youtube_id, {EFF_TITLE}, {EFF_DATE} d FROM videos WHERE subs_status='none' "
                             "AND off_site=0 ORDER BY d IS NULL, d DESC").fetchall()
@@ -122,18 +124,20 @@ class Desk:
 
     @staticmethod
     def _held(conn, cfg):
-        """The streams that keep minutes back, and the first day on which each may show."""
+        """The new streams that keep minutes back, and the first day on which each may show; None for one that
+        stays hidden (geo.returns). Older ones that do are no news: `protected` says how many they are."""
         rows = {vid: (yid, title, date, json.loads(held)["spans"]) for vid, yid, title, date, held in conn.execute(
             f"SELECT id, youtube_id, {EFF_TITLE}, {EFF_DATE} d, held FROM videos WHERE held IS NOT NULL ORDER BY d DESC")}
-        rows = {vid: r for vid, r in rows.items() if r[3]}
-        until, today = {}, datetime.date.today()
+        hold, today = geo.held(conn, cfg), datetime.date.today()
+        new = geo.fresh(conn, geo.hold_limit(cfg)) | (rows.keys() - hold.fresh)
+        rows, until = {vid: r for vid, r in rows.items() if r[3] and vid in new}, {}
         for n in range(geo.hold_days(cfg) + 2):
-            if not (left := rows.keys() - until.keys()):
+            if not (left := rows.keys() - until.keys() - hold.stay):
                 break
             day = today + datetime.timedelta(days=n)
             for vid in left - geo.fresh(conn, geo.hold_limit(cfg, day)):
                 until[vid] = day.isoformat()
-        return [{"video": yid, "title": title, "date": date, "until": until.get(vid),
+        return [{"video": yid, "title": title, "date": date, "until": until.get(vid), "stays": vid in hold.stay,
                  "minutes": max(1, round(sum(b - a for a, b in spans) / 60))} for vid, (yid, title, date, spans) in rows.items()]
 
     def asked(self):
@@ -605,18 +609,26 @@ def _parsed(path, stamp, gap, censor):
     return _cache[key]
 
 
+def _returned(conn):
+    """How many streams keep what they say about hotels for good, and how many of them for want of a town."""
+    stay = geo.returns(conn)
+    (bare,) = conn.execute("SELECT count(*) FROM videos WHERE id NOT IN (SELECT video_id FROM towns)").fetchone()
+    return f"{_n(len(stay), 'stream')}" + (f", {bare:,} of them because no town is written down" if bare else "")
+
+
 def protected(conn, cfg):
     """[{on, name, text}]: what the site keeps to itself, and what an operator switched off."""
     zones = dict(conn.execute("SELECT kind, count(*) FROM hidden_zones WHERE used=1 GROUP BY kind"))
     (days,) = conn.execute("SELECT count(*) FROM geo_routes").fetchone()
     (words,) = conn.execute("SELECT count(*) FROM blocked_words").fetchone()
     delay = cfg.site.get("place_delay_days", geo.PLACE_DELAY_DAYS)
-    loud = {k: s.split(": ", 1)[1] for s in geo.loud(cfg) for k in ("hide_nights", "hold_minutes") if k in s.split(":")[0]}
+    loud = {k: s.split(": ", 1)[1] for s in geo.loud(cfg) for k in ("hide_nights", "hold_minutes", "hold_returns") if k in s.split(":")[0]}
 
     def row(key, name, text):
         return {"on": key not in loud, "name": name, "text": loud.get(key, text)}
     return [row("hide_nights", "Nights are not on the map", f"{_n(days, 'day')} of the routes, {_n(zones.get('night', 0), 'hidden zone')}"),
             row("hold_minutes", "Minutes about hotels wait", f"{_n(geo.hold_days(cfg), 'day')}, with others by chance"),
+            *([row("hold_returns", "Hotels of towns you come back to stay hidden", _returned(conn))] if cfg.site.get("hold_minutes", True) else []),
             row("place_delay_days", "Places wait until a stay is over", _n(delay, "day")) if delay else
             row("place_delay_days", "Places show at once", f"what is said about hotels still waits {_n(geo.hold_days(cfg), 'day')}" if cfg.site.get("hold_minutes", True) else "0 days"),
             {"on": bool(zones.get("private")), "none": not zones.get("private"), "name": "Private places",
@@ -711,7 +723,7 @@ def _line_of(text):
 FILES = {"": ("admin_page/index.html", "text/html"), "door.js": ("setup_page/door.js", "text/javascript"),
          "player.js": ("site/player.js", "text/javascript"),
          "app.css": ("site/app.css", "text/css"), "admin.css": ("admin_page/admin.css", "text/css"),
-         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "where", "sheet", "happened", "wishes", "ideas", "team", "placelist")}}
+         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "where", "sheet", "townless", "happened", "wishes", "ideas", "team", "placelist")}}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
          ".pbf": "application/x-protobuf"}
 
@@ -766,6 +778,8 @@ class Handler(door.Handler):
             return lambda: d.checklist.overview(query), False
         if name == "where":
             return d.where.list, True
+        if name == "townless":
+            return d.townless.list, True
         if kind == "sheet" and re.fullmatch(r"[0-9]{4}", rest):
             return lambda: d.where.sheet(rest), True
         if name == "sort":
@@ -797,6 +811,7 @@ class Handler(door.Handler):
         do = do or {n: getattr(d.counting, n) for n in ("counter", "count", "challenge")}.get(name)
         do = do or {n: getattr(d.years, n) for n in ("pick", "word")}.get(name)
         do = do or {n: getattr(d.where, n) for n in ("right", "rights", "aside", "goal", "own", "never", "nobody", "towns")}.get(name)
+        do = do or {"named": d.townless.named, "town": d.townless.put}.get(name)
         do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "person": d.teamlist.person, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away}.get(name)
         do = do or {"tick": d.checklist.tick, "letread": d.happened.start, "noline": d.happened.refuse}.get(name)
         return do and (lambda: do(asked))

@@ -25,8 +25,8 @@ from pathlib import Path
 
 from . import archive, db, geo as geo_mod, theme, tiles as tiles_mod, tokens as tokens_mod
 from . import achievements as achievements_mod, clips as clips_mod, counters as counters_mod, landing, listen
-from . import country as country_mod, feed, frames, goal as goal_mod, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
-from . import overrides, sights, stats as stats_mod, takeout, team, ui
+from . import country as country_mod, feed, frames, goal as goal_mod, guess, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
+from . import overrides, shots, sights, stats as stats_mod, takeout, team, ui
 from . import translated, trips as trips_mod, world, year as year_mod
 from .search import Around, read_stopwords, slugify
 from .subs import track_lang
@@ -242,9 +242,9 @@ def _written(conn, cfg, root, full, gz, dry, today):
         raise SystemExit(f"export: {len(waiting)} video(s) still show what overrides.toml takes "
                          f"out - run `vodlore index` first (nothing written)")
     limit = geo_mod.place_limit(cfg, today)
-    hold = takeout.Held(cfg, geo_mod.fresh(conn, geo_mod.hold_limit(cfg, today)))
-    if look := hold.due(conn)[0] | hold.unmarked(conn):
-        raise SystemExit(f"export: {len(look)} new video(s) still show what is said about hotels "
+    hold = geo_mod.held(conn, cfg, today)
+    if look := hold.due(conn, shows=True)[0] | hold.unmarked(conn):
+        raise SystemExit(f"export: {len(look)} video(s) still show what is said about hotels "
                          f"- run `vodlore index` first (nothing written)")
     if n := translated.pending(conn):
         raise SystemExit(f"export: {n} translated track(s) are older than overrides.toml or "
@@ -252,59 +252,16 @@ def _written(conn, cfg, root, full, gz, dry, today):
     site = root / "site"
     w = Writer(conn, site, gz=cfg.gzip if gz is None else gz, dry=dry, verify=full)
     try:
-        stale = _export(conn, cfg, root, w, full, dry, limit, hold)
+        stale = _export(conn, cfg, root, w, full, dry, limit, hold, today)
     finally:
         w.flush()  # a crashed run still records the files it wrote
     if not dry:
-        for old in outdated(conn, root):
-            console.print(f"export: site/{old} showed the site as it was before, removed (scripts/team_page.py makes a new one)", soft_wrap=True)
+        for old in shots.outdated(conn, root):
+            console.print(f"export: site/{old} still showed what was taken out since, removed (scripts/team_page.py makes a new one)", soft_wrap=True)
         db.ran(conn, "export", began)
     for sentence in geo_mod.loud(cfg):
         warn(sentence)
     return stale
-
-
-TEAM = "site/extra/team"                      # the page for the people around a streamer, scripts/team_page.py
-TEAM_SUM = "made-from.txt"                    # beside its pictures: the sum of the data they show
-TEAM_PICTURES = ("home", "words", "trip", "country", "map")     # the script takes these and no other: what is not here, no export removes
-TEAM_PICTURE = re.compile(rf"(?:{'|'.join(TEAM_PICTURES)})-[a-z]{{2}}\.png")
-TEAM_FIGURE = re.compile(r"<figure\b.*?</figure>\n?", re.S)
-
-
-def data_sum(conn):
-    """One sum of all that the site says, as the last export wrote it."""
-    h = hashlib.sha256()
-    for row in conn.execute("SELECT path, sha1 FROM export_state WHERE path LIKE 'data/%' AND path NOT LIKE '%.gz' ORDER BY path"):
-        h.update(repr(row).encode())
-    return h.hexdigest()
-
-
-def outdated(conn, root):
-    """Remove the pictures of the team page that show another state of the site: whatever was taken
-    out since stays readable in them. -> their paths, for the server has to lose them too."""
-    folder = Path(root) / TEAM
-    old = sorted(p for p in folder.glob("*.png") if TEAM_PICTURE.fullmatch(p.name)) if folder.is_dir() else []
-    try:
-        if old and (folder / TEAM_SUM).read_text(encoding="utf-8").strip() == data_sum(conn):
-            without_gone(folder)
-            return []
-    except OSError:
-        pass                                  # made before there was a sum
-    for p in old:
-        p.unlink()
-    without_gone(folder)
-    return [str(p.relative_to(Path(root) / "site")) for p in old]
-
-
-def without_gone(folder):
-    """Take every picture out of the team page whose file is not there, so that it never shows an empty frame."""
-    page = folder / "index.html"
-    if not page.is_file():
-        return
-    text = page.read_text(encoding="utf-8")
-    there = TEAM_FIGURE.sub(lambda f: f[0] if all((folder / n).is_file() for n in TEAM_PICTURE.findall(f[0])) else "", text)
-    if there != text:
-        page.write_text(there, encoding="utf-8")
 
 
 def stopwords(cfg, root):
@@ -312,7 +269,7 @@ def stopwords(cfg, root):
                               else data_dir_resolver("stopwords.txt")))
 
 
-def _export(conn, cfg, root, w, full, dry, limit, hold):
+def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     trips = geo_mod.build(conn, limit, nights.on(cfg))  # rebuilt every run: a few sha-gated files per trip
     tiles = tiles_mod.coverage(root, trips, conn, nights.on(cfg))  # fails before anything is written
     colours = site_colours(cfg)  # so does a bad [site.colors]
@@ -352,6 +309,10 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
         for code, page in country_mod.build(conn, root, diary["data/places.json"], trips, never, geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), own).items():
             w.emit(f"{country_mod.FOLDER}/{code}.json", dumps(page))
 
+    game = guess.build(conn, diary["data/places.json"]["countries"], set(shown), set(large), today, dry) if "data/places.json" in diary and cfg.features.get("guess") is not False else None
+    if game:
+        w.emit(guess.NAME, dumps(game))
+
     totals, spread = _nonhidden_totals(conn)
     # a word that entered or left the stopword list gains or loses its files
     flipped = stopset ^ _exported_stopwords(w.site, stopset)
@@ -387,6 +348,8 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
         meta["diary_rev"] = _diary_rev(diary)
     if "data/places.json" in diary:
         meta["countries"] = sum(1 for c in diary["data/places.json"]["countries"] if c[4])
+    if game:
+        meta["guess"] = len(game["days"])         # there is a game: the first page leads to it
     if "data/moments.json" in diary:
         meta["moments"] = len(diary["data/moments.json"])
     if "data/recap.json" in diary:
@@ -779,6 +742,6 @@ def _scope_matcher(conn, dirty_words, dirty_vids):
         return base in ("data/meta.json", "data/videos.json", "data/timeline.json",
                         "data/titles.json", "data/collections.json", "data/trips.json",
                         "data/places.json", "data/countries.geojson", world.NAME, "data/stats.json",
-                        "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME,
+                        "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME, guess.NAME,
                         "data/ngrams.json")  # no longer written (D-085): goes away
     return in_scope

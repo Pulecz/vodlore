@@ -138,11 +138,12 @@ const STEPS = [{
 }, {
   id: "private", name: "Private", what: "what never appears, and what appears later", head: "What stays private?",
   lead: "Set before anything is on the site. Everything here can be taken back later.",
-  writes: () => ["Writes ", code("place_delay_days"), ", ", code("hide_nights"), ", ", code("hold_minutes"), ", ", code("hold_days"), " and ",
+  writes: () => ["Writes ", code("place_delay_days"), ", ", code("hide_nights"), ", ", code("hold_minutes"), ", ", code("hold_days"), ", ", code("hold_returns"), " and ",
     code("keep_removed"), " in vodlore.toml, ", code("blocked_words"),
     " in data/overrides.toml."],
   short: (a) => [a.place_delay_days ? plural(a.place_delay_days, "day") : "places at once",
     a.hide_nights ? "" : "nights on the map", a.hold_minutes ? a.place_delay_days < a.hold_days ? `hotel talk after ${plural(a.hold_days, "day")}` : "" : "hotel talk at once",
+    a.hold_minutes && !a.hold_returns ? "hotel talk of towns you come back to" : "",
     `deleted streams ${a.keep_removed ? "stay" : "leave"}`,
     a.blocked_words.length ? `${plural(a.blocked_words.length, "word")} never appear${a.blocked_words.length === 1 ? "s" : ""}` : "",
   ].filter(Boolean).join(", "),
@@ -164,6 +165,9 @@ const STEPS = [{
     const minutes = guard("hold_minutes", a.hold_minutes, "What a new stream says about hotels waits",
       "The minute around \"hotel\", \"check in\" and the like can not be searched before that, and some random minutes with it.",
       "The word \"hotel\" in the search box then finds tonight's hotel. Please leave this on.");
+    const again = guard("hold_returns", a.hold_returns, "Hotel talk stays hidden in towns you come back to, and where no town is known",
+      "Next time it may be the same hotel. A town counts as visited once when no two of your streams there are more than 30 days apart. You write the towns down in vodlore admin, under \"Where\".",
+      "Two weeks after a stay everybody can then look up where you slept, also in a town you will be in again. Please leave this on.");
     const removed = eitherOr("keep_removed", "When you delete a stream on YouTube", false, a.keep_removed,
       ["it leaves this site too", "Title, words, places and moments go at the next update. The captions stay on this computer."],
       ["it stays here", "Its text stays searchable; the video is gone."]);
@@ -171,11 +175,11 @@ const STEPS = [{
     return { parts: [el("div", {}, el("label", { className: "inline" }, "Places and routes appear ", days, " days after the stream"),
       small("A fresh route says where you are now. Days in one place appear together, after you left."), soon),
     nights.box, minutes.box, el("div", {}, el("label", { className: "inline" }, "Hotel talk can be found after ", beds, " days"),
-      small("Also when places show at once. Never sooner than the places.")), removed.box,
+      small("Also when places show at once. Never sooner than the places.")), again.box, removed.box,
     el("div", { className: "field" }, el("label", { htmlFor: "blocked_words" }, "Words that never appear"), words.box,
       small("Gone from search, pages and suggestions. An own clip can still let a name be heard."))],
     read: () => ({ place_delay_days: days.value === "" ? null : Number(days.value), hide_nights: nights.read(),
-      hold_minutes: minutes.read(), hold_days: beds.value === "" ? null : Number(beds.value), keep_removed: removed.read(),
+      hold_minutes: minutes.read(), hold_days: beds.value === "" ? null : Number(beds.value), hold_returns: again.read(), keep_removed: removed.read(),
       blocked_words: words.read() }) };
   },
 }, {

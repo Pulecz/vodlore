@@ -6,8 +6,9 @@ const ZOOM_MOST = 16, ZOOM_STEP = 1.7, A_PRESS = 5;      // pixels: a pointer th
 
 // Buttons, dragging and two fingers move `svg`, which fills `host`; the wheel stays with the page. `--px` is
 // the size of a pixel on it, so that marks and letters are as large on a phone and when it is zoomed in;
-// `drawn` is called when it has changed. -> {reset}
-function zoomable(svg, host, drawn = null) {
+// `drawn` is called when it has changed. `mark()` may give a point [x, y] that the buttons zoom to.
+// -> {reset, see: a box [x0, y0, x1, y1] with some room around it, hold: a point that has to be in sight}
+function zoomable(svg, host, drawn = null, mark = null) {
   const [x0, y0, w0, h0] = svg.getAttribute("viewBox").split(" ").map(Number), whole = { x: x0, y: y0, k: 1 };
   let view = whole, moved = false;
   const at = new Map();                                  // the fingers that are down: id -> the last event
@@ -46,9 +47,24 @@ function zoomable(svg, host, drawn = null) {
   const point = (x, y) => new DOMPoint(x, y).matrixTransform(svg.getScreenCTM().inverse());
 
   // The point `p` of the map stays where it is.
-  function zoom(by, p = { x: view.x + w0 / view.k / 2, y: view.y + h0 / view.k / 2 }) {
+  function zoom(by, p = middle()) {
     const k = Math.min(ZOOM_MOST, Math.max(1, view.k * by)), r = view.k / k;
     show({ k, x: p.x - (p.x - view.x) * r, y: p.y - (p.y - view.y) * r });
+  }
+
+  function middle() {
+    const at = mark && mark();
+    return at ? { x: at[0], y: at[1] } : { x: view.x + w0 / view.k / 2, y: view.y + h0 / view.k / 2 };
+  }
+
+  function see([ax, ay, bx, by]) {
+    const k = Math.min(w0 / (bx - ax) / 1.4, h0 / (by - ay) / 1.4, ZOOM_MOST / 2);
+    show({ k, x: (ax + bx - w0 / Math.max(1, k)) / 2, y: (ay + by - h0 / Math.max(1, k)) / 2 });
+  }
+
+  function hold([x, y]) {
+    const w = w0 / view.k, h = h0 / view.k;
+    if (x < view.x || x > view.x + w || y < view.y || y > view.y + h) show({ ...view, x: x - w / 2, y: y - h / 2 });
   }
 
   svg.addEventListener("pointerdown", (e) => {
@@ -84,7 +100,7 @@ function zoomable(svg, host, drawn = null) {
   }, true);
   show(whole);
   new ResizeObserver(size).observe(svg);
-  return { reset: () => show(whole) };
+  return { reset: () => show(whole), see, hold };
 }
 
 // One tooltip in `host`. `on(element, lines, href)`: the lines that it says, the first one in bold; under a

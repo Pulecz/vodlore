@@ -40,7 +40,7 @@ def index(conn, cfg, root, limit=None, now=None):
     blocked = takeout.blocked_of(conn)
     changed = takeout.pending(conn)
     today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
-    hold = takeout.Held(cfg, geo.fresh(conn, geo.hold_limit(cfg, today)))
+    hold = geo.held(conn, cfg, today)
     with conn:
         hold.mark(conn)
         look, free = hold.due(conn)
@@ -57,7 +57,7 @@ def index(conn, cfg, root, limit=None, now=None):
     use_fts = db.has_fts(conn)
     console.print(f"index: {len(rows)} video(s) to (re)index"
                   + ("" if use_fts else " (no FTS accelerator)"), soft_wrap=True)
-    n_tokens_total = waiting = 0
+    n_tokens_total = waiting = staying = 0
     with progress() as prog:
         task = prog.add_task("index", total=len(rows))
         for vid, yid, subs_path, title, cuts, held, duration in rows:
@@ -91,7 +91,8 @@ def index(conn, cfg, root, limit=None, now=None):
                 for f in lost:
                     warn(f"{fixes.DIR}/{yid}.toml: \"{f.was}\" does not stand at {fixes.clock(f.at)} any more - not corrected")
             held = hold.make(vid, words, duration, held)
-            waiting += held is not None
+            if held and json.loads(held)["spans"]:
+                waiting, staying = waiting + (vid not in hold.stay), staying + (vid in hold.stay)
             words, found = takeout.apply(words, json.loads(takeout.spans(json.dumps(cuts), held)), blocked)
             stream = [tok for _, raw in words for tok in tokenize(raw)]
             counts = Counter(stream)
@@ -132,6 +133,11 @@ def index(conn, cfg, root, limit=None, now=None):
     if waiting:
         console.print(f"index: {waiting} new video(s) keep back the minutes around \"hotel\" and the like, and twice as "
                       f"many random ones, until the stay is over", soft_wrap=True)
+    if staying:
+        console.print(f"index: what {staying} video(s) say about hotels stays hidden: the streamer came back to these towns, or no "
+                      f"town is written down (\"Where\" in `vodlore admin`). [site] hold_returns = false turns it off", soft_wrap=True, markup=False)
+        if lost := sum(takeout.in_cut(t, json.loads(held)["spans"]) for t, held in conn.execute("SELECT m.t, v.held FROM moments m JOIN videos v ON v.id=m.video_id WHERE v.held IS NOT NULL")):
+            console.print(f"index: {lost} moment(s) that you chose lie less than a minute from such talk and stay off the site with it", soft_wrap=True)
     translated.import_all(conn, cfg, root)
     wishes.refresh(conn)
     if not limit:

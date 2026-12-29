@@ -11,6 +11,9 @@
 <script src="common.js"></script>
 <script src="say.js"></script>
 <script src="wordlib.js" defer></script>
+<script src="trips.js" defer></script>
+<script src="zoom.js" defer></script>
+<script src="land.js" defer></script>
 <script src="guess.js" defer></script>
 </head>
 <body>
@@ -24,23 +27,24 @@
 </header>
 <noscript><p class="panel">This page needs JavaScript. All of it comes from this site itself.</p></noscript>
 <main id="guess-page">
-  <div id="guess-head" hidden><h2>Which country is this?</h2><span id="guess-when" class="side-meta"></span><span id="guess-marks" class="guess-marks" role="img"></span></div>
+  <div id="guess-head" hidden><h2>Which country is this?</h2><span id="guess-when" class="side-meta"></span><b id="guess-sum"></b><span id="guess-marks" class="guess-marks" role="img"></span></div>
   <p id="guess-said" class="sr-only" role="status"></p>
   <div id="guess-box" hidden>
     <div id="guess-picture"></div>
     <div id="guess-side">
-      <div id="guess-answers" tabindex="-1" role="group" aria-label="four countries"></div>
-      <p id="guess-hint" class="side-meta">The title of the stream comes after your answer. Keys 1 to 4 work, too.</p>
+      <div id="guess-map" class="world-box" tabindex="0" role="application" aria-label="the world without names: the arrow keys move your pin, Enter is your answer"></div>
+      <div id="guess-ask"><p class="side-meta">Tap on the map where this was. The nearer, the more points.</p><button id="guess-sure" class="do-it" type="button" disabled>This is my answer</button></div>
       <section id="guess-told" class="panel" aria-label="the stream" hidden></section>
     </div>
   </div>
   <section id="guess-end" aria-label="the result" hidden>
     <p id="guess-day" class="side-meta"></p>
-    <h2 id="guess-score"></h2>
+    <h2><span id="guess-score"></span> <span id="guess-of" class="side-meta"></span></h2>
     <span id="guess-all" class="guess-marks" role="img"></span>
+    <ol id="guess-ten"></ol>
     <p id="guess-line" class="panel"></p>
-    <div id="guess-again"></div>
-    <p class="side-meta">Tomorrow there are ten new ones.</p>
+    <button id="guess-copy" class="do-it" type="button">Copy the result</button>
+    <p id="guess-next" class="side-meta"></p>
   </section>
   <p id="guess-note" class="panel" hidden></p>
 </main>

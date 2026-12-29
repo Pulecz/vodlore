@@ -1,12 +1,14 @@
 """Importable test helpers (conftest fixtures can't be imported; these can)."""
 
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
 import struct
 import subprocess
 import zlib
+from pathlib import Path
 
 import pytest
 
@@ -225,3 +227,18 @@ def tick_all(conn, root, point="countries", but=()):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(checks.changed("", point, ticks, {}), encoding="utf-8")
     checks.apply(conn, root)
+
+
+def in_towns(root, *rows):
+    """data/diary/towns.toml: `rows` = (name, latitude, longitude, *youtube ids)."""
+    (root / "data/diary").mkdir(parents=True, exist_ok=True)
+    (root / "data/diary/towns.toml").write_text("".join(
+        f'[[town]]\nname = "{name}"\ncountry = "NO"\nat = [{lat}, {lon}]\nvideos = {json.dumps(yids)}\n' for name, lat, lon, *yids in rows), encoding="utf-8")
+
+
+def script(name):
+    """A file of `scripts/` as a module."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent.parent / f"scripts/{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod

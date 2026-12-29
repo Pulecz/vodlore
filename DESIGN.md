@@ -1095,8 +1095,39 @@ stands. The longer of the two holds. What a person writes by hand waits as well:
 a challenge, a clip or a counted "yes" inside such a minute, and a title that names a hotel
 (`takeout.shut`). Before, the whole stream waited, so nothing had to look for that.
 
+**For good where somebody comes back (D-196)** `[built 2026-12-29: T-146]`. Fourteen days
+protect a bed that is left. They do not protect one that is booked again next year. So the
+minutes stay hidden in every stream of a town with two visits, and two visits are streams
+with more than 30 days between them; places within 10 km are one town. The first visit is
+hidden with the second one. A stream whose town nobody wrote down stays hidden too, because
+nobody can say that it was the only visit. "Where" has a list of them, "No town yet"
+(section 28).
+
+- `geo.returns` says which streams these are, from the days and the towns alone, and
+  `geo.held` hands them to the same code that keeps the new ones. A town that is written
+  down, corrected or visited again changes it with the next index.
+- A random stretch never covers what a person chose: a moment, a challenge, a confirmed
+  count. One that did moves away. A moment beside a real word about a hotel stays hidden,
+  and the index says how many there are.
+- `[site] hold_returns = false`, or the tick on the setup page, turns it off for old
+  streams, and every export says so. It is on in every archive, an older one included.
+
+**The cost,** measured on a copy of the practice archive: about 1,500 of 2,800 streams have
+such minutes, 1,300 hours of 17,300 with the random ones. A tenth of the words, one in
+thirteen chapters and a fifth of the small pictures of places are gone from the site. Most
+of it is streams without a town, and each of them that gets one that was visited once comes
+back whole.
+
 **What it can not do:** YouTube shows its own transcript of the same video. The aim is that
 this site is never the easy way.
+
+**The pictures on the page for the team (D-198)** `[built 2026-12-29: T-149]`. A picture of
+the site keeps showing what was taken out since, so an export removes it. Before, any change
+of the site did that, and the first new stream left the page without pictures. Now
+`shots.noted` writes down what the site shows when they are made, one number for each title,
+chapter, moment, place, day of a route and so on, and what it keeps back. An export removes
+the pictures when one of the first is gone, or when a stream of that day keeps back more.
+What is new leaves them alone. The numbers stay in the database, never beside the pictures.
 
 ## 16. Client search
 
@@ -1192,7 +1223,7 @@ this site is never the easy way.
   test-browser` = playwright driving the system Chromium (D-053) against a served export:
   zero third-party requests (the GDPR gate), no `vodlore`/`wayword` string in anything
   served (white-label gate), on-page counts == DB counts (CLI==page in a real browser),
-  URL params round-trip. It starts only when the bench marker reads free (D-054), reaches
+  URL params round-trip. It never starts beside a timed run (D-054), reaches
   no host but loopback (D-055) and fails, never skips, on a missing browser or marker
   (D-056). The shell carries an empty inline icon (`data:,`) and the export puts
   `icon.svg` there (D-118), so a real browser asks for no `/favicon.ico`. Occasional full
@@ -1382,21 +1413,29 @@ file; nothing is sent. It leaves the login for good, so:
 - One photo a month, from the first month to the last: a chosen moment, else the first
   stream in a new country, else the longest. A photo that does not come is left out.
 
-*Which country is this? (D-155).* A game on a page of its own, `guess.html`: ten pictures of
-streams, four countries each, then the stream with its title and "Play here". The first
-page leads to it; it has no tab, "Map" is marked there. `guessRound` in `wordlib.js` draws
-the ten from `places.json`, so the page knows no more than the map: a stream whose place
-still waits is no question.
+*Which country is this? (D-155, D-197).* A game on a page of its own, `guess.html`: ten
+pictures of streams, and for each a tap on a map without names. Then the country lights up,
+with the distance, the stream with its title and "Play here". The first page leads to it; it
+has no tab, "Map" is marked there.
 
-- Everybody gets the same ten on one day. The day is the seed, a hash of it and of each
-  stream draws the lots, and no server is asked. The day is the visitor's own, and an
-  export changes the ten. The answers so far stay in the browser.
-- No question from a stream in two countries, from one without a picture, or from one that
-  went from YouTube.
-- A country with many streams comes more often, but not in proportion. Two of the three
-  wrong ones are from the same part of the world.
-- The title is not in the page before the answer, because many titles carry the flag. It is
-  in `videos.json`; who looks there spoils only their own game.
+- **Ten a day, the same for everybody.** The export draws them (`guess.py`) for the next 30
+  days and keeps them in the table `guess_days`. A day that was drawn stays as it is; only a
+  picture that can not be asked any more is replaced, and only that one. Before, the page
+  drew them itself, so every export changed the ten in the middle of a day.
+- A day is one of UTC: the new ones come at the same moment everywhere. Who played sees the
+  result and how long it is until then. There is no second round.
+- A site without an export for 30 days shows its days again from the first one.
+- No stream comes twice within 90 days, where the archive has enough of them. None from two
+  countries, none without a picture, none that went from YouTube. A country with many
+  streams comes more often, but not in proportion.
+- **Points:** 100 in the country, else 100 e^(-km / 2000) to its border: 95 at 100 km, 61
+  at 1,000 km. A country that a finger covers counts from 30 km. `landGap` in `wordlib.js`
+  measures to the outlines of the globe.
+- The result is text for a chat: the day, ten squares, the points, the link, and no
+  country. The ten pictures stand below it with numbers, so people can say "number 4".
+- The title is not in the page before the answer, because many titles carry the flag. The
+  answers are in `guess.json`; who looks there spoils only their own game, and a server
+  that keeps them would be another kind of site (D-011).
 - It needs ten such streams and four countries. Otherwise the first page has no card.
   `[features] guess = false` removes it.
 
@@ -2620,6 +2659,15 @@ and one press answers the rest. All rows are checked before the first is written
 is a change of its own. The archive is read once for the whole sheet, 2 s for about 60
 stays. A stay that is not clear is never on it.
 
+**No town yet (T-147, D-196)** `[built 2026-12-29]`. What a stream without a town says
+about hotels stays hidden (section 15), so "Where" lists the stays whose country is known
+and whose town is not: days, a picture, titles, the towns that titles and chapters name and
+those used most in that country. One press writes the town for the whole stay or for some
+of its streams, as one change with one Undo; the country is not touched. Each town says
+before the press what follows from it, and the page asks nobody for that: the program sends
+the first and the last day in the town, which is enough while there was one visit. Countries
+seen once come first, then the longest stays.
+
 ### The checklist (T-115) `[built 2026-12-29]`
 
 Seven points for every stream, each with a tick of its own: countries; towns; date, day
@@ -3174,16 +3222,11 @@ decision ever leans on it.
 ## Open questions ledger (LIVING)
 
 Owner questions:
-
-- **Q-9 OPEN** Do minutes with hotel talk stay out for good in towns that the streamer came
-  back to? Today they wait 14 days. In one large archive that is a fifth of the towns with
-  700 of 2,500 streams, and about 180 hours around such words; with the random stretches
-  that hide which gaps are real, up to three times that. For it: the same motel may be
-  booked again. Against it: these minutes are lost for the search, and the video still has
-  them. Nothing changes before the answer.
-- **Q-10 OPEN** May the browser tests run while another project runs a check, but no timed
-  run? D-054 lets them start only on a free machine, so they often wait for somebody
-  else's checks. The shared marker allows several checks at once.
+- **Q-9 RESOLVED 2026-12-29** Minutes with hotel talk stay out for good in towns that the
+  streamer came back to, and in streams without a town. On from the start, with a tick on
+  the setup page (D-196).
+- **Q-10 RESOLVED 2026-12-29** Browser tests run while another project only runs checks,
+  never beside a timed run (D-054).
 
 Design questions:
 
@@ -3313,7 +3356,7 @@ the dates of the revision that locked them.
 | D-051 | 2026-11-10 | Every place count is "x of y" against a pinned list file it names; the country count uses Natural Earth's countries (public domain, outlines, continent fields, Taiwan and Kosovo included); a separate achievement counts UN members, x of 193 | 19 | owner ruling, `RESEARCH_travel_trackers.md` sections 1 and 6 |
 | D-052 | 2026-11-10 | Places taken from titles are suggestions only: the operator confirms them into `data/diary/places.toml` (single-flag titles may be confirmed in bulk); nothing from a title reaches the site unconfirmed | 19 | owner ruling; more than a third of the titles name a country, one in nine two or more |
 | D-053 | 2026-12-12 | The browser test gate launches the system Chromium binary `/usr/lib/chromium/chromium` (Arch package, Chromium 159 on this date), not Playwright's downloaded build and not the `/usr/bin/chromium` launcher, which reads the owner's flags file; Playwright stays a dev dependency (D-018) at the version `uv.lock` pins (1.62.0) | 17 | owner ruling |
-| D-054 | 2026-12-12 | The browser test gate runs the bench marker (`python -I`, path from `VODLORE_BENCH_MARKER`, default `tools/marker.py` of a `bench_kit` checkout beside this repo) before any browser starts and starts one only on exit 0; any other exit fails the gate with the exit code. Changed 2026-12-25: where the variable is not set and no bench_kit lies beside the repo, nothing is timed on that machine and the tests run | 17 | owner ruling |
+| D-054 | 2026-12-12 | The browser test gate runs the bench marker (`python -I`, path from `VODLORE_BENCH_MARKER`, default `tools/marker.py` of a `bench_kit` checkout beside this repo) before any browser starts and starts one only on exit 0; any other exit fails the gate with the exit code. Changed 2026-12-25: where the variable is not set and no bench_kit lies beside the repo, nothing is timed on that machine and the tests run. Changed 2026-12-29 (Q-10): exit 4, other projects only run checks, starts them too, and `make test` and `make test-browser` set the kit's own mark for others (`scripts/busy.py`) | 17 | owner ruling |
 | D-055 | 2026-12-12 | The browser test gate reaches loopback only: Playwright's proxy is a socket bound on 127.0.0.1 that never listens, bypass `localhost,127.0.0.0/8,[::1]`; a test proves a TEST-NET-1 address fails with `net::ERR_PROXY_CONNECTION_FAILED` | 17 | a proxy that never listens needs no rule in a firewall |
 | D-056 | 2026-12-12 | The browser test gate fails, never skips: a missing browser, a launch error or a refused marker is a failure with its reason | 17 | a gate that skips in silence was found in another project |
 | D-057 | 2026-12-12 | Geo is files-canonical: `geo import` checks a file and copies it into `data/geo/<slug>/`; every `update`/`index` re-reads those files into the geo tables, a broken file keeps its trip's previous geo; `data/geo/` joins the backup matrix | 21, 7, 8 | the collection TOML pattern (section 8); a DB-only import would lose the operator's route files |
@@ -3414,7 +3457,7 @@ the dates of the revision that locked them.
 | D-152 | 2026-12-28 | The page of a year begins with its best moments, and its months are cards of one height (section 17). Changes the order of D-144 and its picture for each week | 17 | Owner, 2026-12-28, accepted the drawings of T-102. The moments began after 900 pixels, and two months without one left holes. Ruled out: months without moments left out, because a year has twelve. Against it: four of five pictures of a week are gone; the show and the list of streams have them |
 | D-153 | 2026-12-28 | The first page says what the site is and has one field for titles and for what was said. The year is a picture there, the calendar stands beside the list (section 17). Changes the place of the calendar of D-079 | 17 | Owner, 2026-12-28, accepted the drawings of T-102. A visitor saw a calendar and a list; nothing said that every word can be searched, and that search was a tab further. Ruled out: results of the words on the first page itself, a second Words page to keep; a number for a sentence, up to 4 MB for one key press. Against it: the first stream begins lower than before, on a desktop at the lower edge of the first screen |
 | D-154 | 2026-12-28 | A year is saved as one picture to post, made by the browser, and a moment is copied as title and link (section 17) | 17 | Owner, 2026-12-28, chose both and accepted the drawing. The site stands behind a login; a picture and a link go where people talk. Ruled out: a picture made by the export, one more file for each year and language; sharing buttons of other sites (D-004). Against it: what is posted cannot be taken back, so it holds less than the page does |
-| D-155 | 2026-12-28 | A game on the site: which country is this? Ten pictures a day, the same for everybody (section 17) | 17 | Owner, 2026-12-28, chose it and accepted the drawing. It gives somebody who does not know the streamer something to do, and people in a chat something to compare. Ruled out: a table of the best, which needs a server and names; a question written by hand each day. Against it: the ten change when the site is exported in the middle of a day, and a photo may show a sign with the name of the place |
+| D-155 | 2026-12-28 | A game on the site: which country is this? Ten pictures a day, the same for everybody (section 17). Changed by D-197: who draws them, and how one answers | 17 | Owner, 2026-12-28, chose it and accepted the drawing. It gives somebody who does not know the streamer something to do, and people in a chat something to compare. Ruled out: a table of the best, which needs a server and names; a question written by hand each day. Against it: the ten change when the site is exported in the middle of a day, and a photo may show a sign with the name of the place |
 | D-156 | 2026-12-28 | The public copy is searched for the names of private projects and for the names in the archive, too, and so are the files that are written there by hand. Its three commits are rewritten once, before a stranger has them, and it goes to GitHub as a private repo first. Changes D-145, "never renewed" | 2 | Owner, 2026-12-28: the privacy checks first, then private, then public; the name out of the history, too. The name of a private project stood in this ledger, and the list of private words knew no project and no new trip. Ruled out: a new commit on top, which leaves the name readable below it; a longer list, which nobody keeps. Against it: who cloned the copy clones it again, and everybody invited to a private repo of a personal GitHub account can write to it |
 | D-157 | 2026-12-28 | The public copy is searched for the title and the YouTube id of every stream in the archive, too. Examples in code, tests and papers are made up, and a count of the real archive is written round where the exact one proves nothing more. The README of the copy has a logo; a generated site does not (D-003) | 2 | Owner, 2026-12-28, after the reading: two titles of real streams stood in tests and in the manual, and one title typed into YouTube finds the channel. Ruled out: searching for the names of places, which are ordinary words too often. Against it: a title of fewer than four words is not searched for, and a reader of the numbers has to take some of them on trust |
 | D-158 | 2026-12-28 | A page asks for at most six data files at a time and waits when the server says 429, with one line that says so; 503 with `Retry-After` is a closed site | 17 | Owner, 2026-12-28: a queue, and a page that goes on by itself. Ruled out: a queue on the server, which would hold a connection for each person who waits; a place in the queue as a number, which nobody can know without a program on the server. Against it: a page with many small files loads them in more rounds, and a server that answers 429 for another reason makes visitors wait who could be told |
@@ -3455,6 +3498,9 @@ the dates of the revision that locked them.
 | D-193 | 2026-12-29 | A street map whose shape has cells only because of a hidden night is left out like one with a private place; without a region file its bounds are asked | 21 | Security review, 2026-12-29. Ruled out: cutting it again by itself, which needs a map of the planet and minutes. Against it: one cell of 14 km says little about a bed, and the map of that trip is gone until somebody cuts it |
 | D-194 | 2026-12-29 | A change on the desk may write and take back only the files of its kind, by a list in the program; rows of the export that lead out of `site/` are never deleted | 9, 23 | Security review, 2026-12-29: both lists lie in the archive, and an archive can come from somebody else. Ruled out: asking only whether a path stays below the archive, which still lets a log rewrite the settings and with them the arguments for the downloader |
 | D-195 | 2026-12-29 | An Arch package, built from the checkout with the system's Python, its tests run on the installed program; version 0.6.0.dev1 until 0.6.0 is published | 29 | Owner, 2026-12-29. Ruled out: uv inside of the package (a missing file would stay hidden); the version 0.6.0 now (two different programs would have one number) |
+| D-196 | 2026-12-29 | What is said about hotels stays hidden for good in towns that the streamer came back to (more than 30 days between two streams within 10 km), and in streams whose town nobody wrote down. `[site] hold_returns`, on from the start | 15 | Owner, 2026-12-29 (Q-9): the same bed may be booked again, and a town that nobody knows can not be called safe. Against it: a tenth of the words leave the search, and the video on YouTube still has them. Ruled out: hiding only the later visits, since the first one names the same place; a list of towns kept by hand |
+| D-197 | 2026-12-29 | The game draws its ten in the export, for 30 days ahead, and a day once drawn never changes; one answers by a tap on a map, with points by distance, once a day | 17 | Owner, 2026-12-29: one set for everybody, people compare results, no endless game, and the tap. Ruled out: drawing in the page, because every export changed the ten; a table of the best, which needs a server; four names to choose from, which leaves nothing to compare but right and wrong. Against it: the answers of 30 days lie in a file that anybody can open |
+| D-198 | 2026-12-29 | An export removes the pictures on the page for the team only when something was taken out since they were made; the record of what they show is numbers in the database | 15 | With one sum over the whole site the first new stream removed them. Ruled out: a list beside the pictures, where a guess could be proved; keeping them for a number of days, which shows what was taken out |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

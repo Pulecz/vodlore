@@ -134,14 +134,20 @@
 #stay-towns .kind { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; background: var(--panel); }
 #stay-towns .kind input { margin: 0; }
 #stay-towns > .row { margin-top: 12px; }
+#no-town a { text-decoration: underline; }
 #sheets a { padding: 4px 10px; font-size: 13px; }
-#sheet-rows > li { display: grid; grid-template-columns: 18px 128px minmax(0, 1fr); gap: 4px 14px; align-items: start; padding: 12px 0; }
+:is(#sheet-rows, #bare-rows) > li { display: grid; grid-template-columns: 18px 128px minmax(0, 1fr); gap: 4px 14px; align-items: start; padding: 12px 0; }
 #sheet-rows > li > input { margin-top: 6px; }
 #sheet-rows > .outside .about { color: var(--muted); }
 #sheet-rows > .outside img { opacity: .5; }
-#sheet-rows img, .no-picture { width: 128px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: var(--field); }
-#sheet-rows .about { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#sheet-rows img, #bare-rows img, .no-picture { width: 128px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: var(--field); }
+:is(#sheet-rows, #bare-rows) .about { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 #sheet-rows input[type=text] { width: 200px; padding: 5px 10px; font-size: 14px; font-weight: 600; }
+#bare-rows > li { grid-template-columns: 128px minmax(0, 1fr); }
+#bare-rows .town { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0; min-height: 44px; padding: 5px 12px; text-align: left; }
+#bare-rows .town .small { font-weight: 400; }
+#bare-rows input[type=text] { width: 180px; }
+#bare-who { width: 140px; }
 .titles { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .towns { gap: 6px; }
 .towns .kind { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; }
@@ -150,7 +156,8 @@
 #sheet-right { min-height: 40px; padding: 6px 22px; font-size: 15px; font-weight: 600; }
 @media (max-width: 700px) {
   #sheet-rows > li { grid-template-columns: 18px minmax(0, 1fr); }
-  #sheet-rows img, .no-picture { display: none; }
+  #bare-rows > li { grid-template-columns: minmax(0, 1fr); }
+  #sheet-rows img, #bare-rows img, .no-picture { display: none; }
 }
 #stay-streams { max-height: 60vh; overflow-y: auto; }
 #stay-streams li { content-visibility: auto; contain-intrinsic-size: auto 56px; padding: 6px 8px; }

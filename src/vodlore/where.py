@@ -56,11 +56,13 @@ class Where:
             who = self.desk.checklist.last(conn)
             (read,) = conn.execute("SELECT count(*) FROM read_where").fetchone()
             count, held = self._count(conn, found, aside), checks.holding(conn, "towns")
+            (bare,) = conn.execute("SELECT count(*) FROM videos v WHERE off_site=0 AND EXISTS (SELECT 1 FROM visits p WHERE p.video_id=v.id AND p.kind='stream') "
+                                   "AND NOT EXISTS (SELECT 1 FROM towns t WHERE t.video_id=v.id)").fetchone()
         rows = [{"video": yid[s["videos"][0]], "code": s["code"], "name": _name(s["code"]), "from": s["from"], "to": s["to"], "n": len(s["videos"]), "towns": all(vid in held for vid in s["videos"]),
                  "state": _state(s, yid, aside)} for s in found]
         sheets = Counter(r["from"][:4] for r in rows if _on_sheet(r))
         return {"stays": rows, "sheets": sorted(sheets.items()), "all": sum(r["n"] for r in rows), "checked": sum(r["n"] for r in rows if r["state"] == "checked"), "undated": undated, "count": count,
-                "until": until, "read": read, "who": who, "world": [[c, n] for c, (n, _) in sorted(places.world().items(), key=lambda x: x[1][0])]}
+                "until": until, "bare": bare, "read": read, "who": who, "world": [[c, n] for c, (n, _) in sorted(places.world().items(), key=lambda x: x[1][0])]}
 
     def find(self, query):
         """Streams that lie in a stay, by words of their title, by their date, their id or a link to them: the newest first."""

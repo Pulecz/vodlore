@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import seed_archive
-from vodlore import archive, export, indexer, overrides
+from tests.helpers import give_pictures, seed_archive
+from vodlore import archive, export, indexer, overrides, places, shots as shots_mod
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts/team_page.py"
 
@@ -104,13 +104,14 @@ def test_an_export_takes_the_pictures_of_an_older_site_away(tmp_path, capsys):
     capsys.readouterr()
     export.export(conn, archive.load_config(conf), root)
     assert names() == ["mine.png"], "a picture of the operator is not the script's"
-    assert "site/extra/team/words-en.png showed the site as it was before" in " ".join(capsys.readouterr().out.split())
+    assert "site/extra/team/words-en.png still showed what was taken out since" in " ".join(capsys.readouterr().out.split())
     page = lambda: re.findall(r"<img src=\"([^\"]+)\"", (team / "index.html").read_text(encoding="utf-8"))  # noqa: E731
     assert page() == [], "and the page has no frame for a picture that is gone"
     (team / "trip-en.png").write_bytes(b"png")
-    (team / export.TEAM_SUM).unlink()
+    with conn:
+        conn.execute("DELETE FROM team_pictures")
     export.export(conn, archive.load_config(conf), root)
-    assert names() == ["mine.png"], "one from before there was a sum"
+    assert names() == ["mine.png"], "one from before anybody wrote down what it shows"
     conn.close()
 
 
@@ -124,8 +125,8 @@ def test_the_picture_of_a_trip_shows_one_with_a_route():
 
 def test_an_export_knows_every_picture_that_the_script_takes():
     shots = runpy.run_path(str(SCRIPT))["SHOTS"]
-    assert {name for name, _ in shots} == set(export.TEAM_PICTURES), "a picture that no export removes keeps what was taken out"
-    assert all(export.TEAM_PICTURE.fullmatch(f"{name}-ko.png") for name, _ in shots)
+    assert {name for name, _ in shots} == set(shots_mod.PICTURES), "a picture that no export removes keeps what was taken out"
+    assert all(shots_mod.PICTURE.fullmatch(f"{name}-ko.png") for name, _ in shots)
 
 
 def test_a_new_stream_that_nobody_read_yet_stops_nothing(tmp_path):
@@ -139,3 +140,81 @@ def test_a_new_stream_that_nobody_read_yet_stops_nothing(tmp_path):
     script.__globals__["pictures"] = lambda root, out, word: None
     script([str(root)])
     assert (root / "site/extra/team/index.html").is_file() and (root / "site/data/meta.json").is_file()
+
+
+@pytest.fixture
+def taken(tmp_path):
+    """An archive whose pictures were just made: (root, cfg, conn, what is left of them after `export`)."""
+    root, cfg, conn = seed_archive(tmp_path / "arch", collection=True)
+    yids = [y for (y,) in conn.execute("SELECT youtube_id FROM videos ORDER BY id")]
+    places.add(conn, root, "NO", yids[:1])
+    give_pictures(root, *yids[:2])
+    indexer.index(conn, cfg, root)
+    export.export(conn, cfg, root)
+    picture = root / shots_mod.TEAM / "home-en.png"
+    picture.parent.mkdir(parents=True)
+    picture.write_bytes(b"png")
+    shots_mod.noted(conn, root)
+
+    def after(read=True):
+        if read:
+            indexer.index(conn, cfg, root)
+        export.export(conn, cfg, root)
+        return picture.exists()
+    yield root, cfg, conn, after
+    conn.close()
+
+
+def test_what_is_new_leaves_the_pictures_alone(taken):
+    root, cfg, conn, after = taken
+    assert after()
+    conn.execute("INSERT INTO videos (youtube_id, title, duration, stream_date, subs_status) VALUES ('newone00001', 'A new stream', 60, date('now'), 'none')")
+    conn.commit()
+    places.add(conn, root, "CH", ["newone00001", conn.execute("SELECT youtube_id FROM videos WHERE id=2").fetchone()[0]])
+    give_pictures(root, "newone00001")
+    assert after() and "A new stream" in (root / "site/data/videos.json").read_text()
+    (vid,) = conn.execute("SELECT id FROM videos WHERE youtube_id='newone00001'").fetchone()
+    conn.execute("UPDATE videos SET cuts='[[1,5]]' WHERE id=?", (vid,))
+    conn.commit()
+    assert after(read=False), "a cut in a stream that no picture shows"
+
+
+@pytest.mark.parametrize("what", [
+    "blocked_words = [\"bear\"]", "[videos.vid00000001]\ncut = [\"0:00:01-0:00:02\"]", "[videos.vid00000001]\nhidden = true",
+    "[videos.vid00000001]\npicture = false", "[videos.vid00000001]\ntitle = \"Another title\""])
+def test_what_is_taken_out_takes_the_pictures_with_it(taken, what):
+    root, cfg, conn, after = taken
+    first = conn.execute("SELECT youtube_id FROM videos WHERE id=1").fetchone()[0]
+    (root / "data/overrides.toml").write_text(what.replace("vid00000001", first) + "\n", encoding="utf-8")
+    overrides.apply(conn, root)
+    assert not after()
+
+
+def test_a_hotel_that_is_hidden_now_and_a_country_that_was_wrong(taken):
+    root, cfg, conn, after = taken
+    conn.execute("UPDATE videos SET held=json_set(held, '$.spans', json('[[1,2]]')) WHERE held IS NOT NULL")
+    if not conn.total_changes:
+        conn.execute("UPDATE videos SET held='{\"rev\":\"\",\"spans\":[[1,2]]}' WHERE id=1")
+    assert shots_mod._taken_out(conn, root / "site"), "minutes that were on the site are kept back"
+    conn.rollback()
+    conn.execute("DELETE FROM visits")
+    conn.commit()
+    assert not after(read=False), "the country page is gone"
+
+
+def test_what_the_pictures_showed_is_written_down_without_a_word_of_it(taken):
+    conn = taken[2]
+    assert {type(x) for row in conn.execute("SELECT * FROM team_pictures") for x in row} == {int}
+
+
+def test_the_page_says_what_stays_hidden(root):
+    conf, page = root / "vodlore.toml", root / "site/extra/team/index.html"
+    before = conf.read_text(encoding="utf-8")
+    try:
+        assert run(root).returncode == 0
+        assert "In a town you came back to they stay hidden for good" in page.read_text(encoding="utf-8")
+        conf.write_text(re.sub(r"(?m)^\[site\].*$", "[site]\nhold_returns = false", before), encoding="utf-8")
+        assert run(root).returncode == 0
+        assert "stay hidden for good" not in page.read_text(encoding="utf-8")
+    finally:
+        conf.write_text(before, encoding="utf-8")

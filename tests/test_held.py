@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from tests.helpers import A, seed_archive, write_srt
+from tests.helpers import A, B, C, in_towns, seed_archive, write_srt
 from vodlore import archive, export, geo, indexer, places, report, settle, takeout, translated
 
 DAY = datetime.date(2024, 3, 1)                # the stream of A
@@ -19,7 +19,8 @@ def stamp(day):
 @pytest.fixture
 def arch(tmp_path):
     """Video A, an hour long: one word every ten seconds, "hotel" after 30 minutes and "check
-    in" a minute later; a chapter names the lobby, another one lies in a waiting minute."""
+    in" a minute later; a chapter names the lobby, another one lies in a waiting minute. Each
+    stream is in a town of its own, seen once."""
     root, cfg, conn = seed_archive(tmp_path / "arch")
     said = [(t, f"word{t}") for t in range(0, 3600, 10)]
     said[180] = (1800, "the Hotel")
@@ -28,6 +29,8 @@ def arch(tmp_path):
     conn.executemany("INSERT INTO chapters (video_id, seq, t, title) VALUES (1,?,?,?)",
                      [(1, 600.0, "Long lobby talk"), (2, 1810.0, "Arrived"), (3, 3500.0, "Late walk")])
     conn.commit()
+    in_towns(root, ("Oslo", 59.9, 10.7, A), ("Bergen", 60.4, 5.3, B), ("Alta", 70.0, 23.3, C))
+    settle.corrections(conn, cfg, root)
     yield root, cfg, conn
     conn.close()
 
@@ -83,7 +86,7 @@ def test_places_at_once_and_hotels_later(arch):
     spans = held(conn)
     shown = [m["title"] for m in json.loads(files.get("data/moments.json", "[]"))]
     assert "Good night" not in shown and "Our lobby from inside" not in shown
-    assert ("The fish market" in shown) != any(a <= 3580 < b for a, b in spans), "only a random minute hides that one"
+    assert "The fish market" in shown and not any(a <= 3580 < b for a, b in spans), "no random minute lies on a moment"
     assert "Find a bed" not in "".join(files.values())
     files = run(arch, DAY + datetime.timedelta(days=14))
     assert {"hotel", "check"} <= words(files) and len(json.loads(files["data/moments.json"])) == 3 and "Find a bed" in files["data/recap.json"]
@@ -102,7 +105,7 @@ def test_a_new_stream_without_captions_is_new_too(arch):
     (root / "data/diary").mkdir(exist_ok=True)
     (root / "data/diary/moments.toml").write_text(f"[[moment]]\nvideo = \"{A}\"\nt = 1810\ntitle = \"Our hotel lobby\"\n", encoding="utf-8")
     settle.corrections(conn, cfg, root)
-    with pytest.raises(SystemExit, match="1 new video.s. still show"):
+    with pytest.raises(SystemExit, match="1 video.s. still show"):
         export.export(conn, cfg, root, today=DAY)
     files = run(arch, DAY + datetime.timedelta(days=1))
     assert held(conn) == [] and not any("lobby" in t for t in files.values())
@@ -204,7 +207,7 @@ def test_the_switch_and_what_it_says(arch, capsys):
 
 @pytest.mark.parametrize("site, says", [
     ({}, []), ({"place_delay_days": 30}, []), ({"hide_nights": False}, ["hide_nights"]), ({"place_delay_days": 0}, []),
-    ({"hold_minutes": False}, ["hold_minutes"]),
+    ({"hold_minutes": False}, ["hold_minutes"]), ({"hold_returns": False}, ["hold_returns"]), ({"hold_minutes": False, "hold_returns": False}, ["hold_minutes"]),
     ({"hide_nights": False, "place_delay_days": 0, "hold_minutes": False}, ["hide_nights", "hold_minutes"]),
     ({"hold_days": 5}, []), ({"hold_days": 5, "place_delay_days": 2}, ["hold_days"])])
 def test_every_switch_has_its_sentence_in_the_export_and_in_status(arch, capsys, site, says):
@@ -228,7 +231,7 @@ def test_status_counts_what_waits(arch, capsys):
     indexer.index(conn, cfg, root)
     capsys.readouterr()
     report.status(conn, root, cfg)
-    assert "places of 3 streams wait, 1 of them keep minutes back" in capsys.readouterr().out
+    assert "places of 3 streams wait; what is said about hotels waits in 1 and stays hidden in 0" in capsys.readouterr().out
 
 
 
@@ -242,3 +245,83 @@ def test_a_gap_that_grows_is_not_the_longest_one():
     assert all(b < c for (_, b), (c, _) in zip(later, later[1:])), "and none touches another"
     assert json.loads(hold.make(1, [(1800, "\x27hotel\x27"), (7200, "word")], 7200))["spans"] != [], "in quotes, too"
 
+
+# --- a town that somebody comes back to (D-196) ----------------------------------------------
+
+LATER = DAY + datetime.timedelta(days=300)
+
+
+def dated(arch, days, *rows):
+    """The streams A, B, C so many days after DAY, and the towns they are in."""
+    root, cfg, conn = arch
+    conn.executemany("UPDATE videos SET stream_date=? WHERE youtube_id=?", [((DAY + datetime.timedelta(days=n)).isoformat(), y) for y, n in zip((A, B, C), days)])
+    conn.commit()
+    in_towns(root, *rows)
+    settle.corrections(conn, cfg, root)
+
+
+@pytest.mark.parametrize("days, rows, hidden", [
+    ((0, 29, 60), [("Oslo", 59.9, 10.7, A, B), ("Alta", 70.0, 23.3, C)], False),
+    ((0, 30, 60), [("Oslo", 59.9, 10.7, A, B), ("Alta", 70.0, 23.3, C)], False),
+    ((0, 31, 60), [("Oslo", 59.9, 10.7, A, B), ("Alta", 70.0, 23.3, C)], True),
+    ((90, 0, 60), [("Oslo", 59.9, 10.7, A, B), ("Alta", 70.0, 23.3, C)], True),            # the earlier visit, and the later one
+    ((0, 31, 60), [("Oslo", 59.9, 10.7, A), ("Ski", 59.82, 10.7, B), ("Alta", 70.0, 23.3, C)], True),      # 9 km south
+    ((0, 31, 60), [("Oslo", 59.9, 10.7, A), ("Ski", 59.79, 10.7, B), ("Alta", 70.0, 23.3, C)], False),     # 12 km
+    ((0, 31, 60), [("Oslo", 59.9, 10.7, A), ("Ski", 59.9, 10.86, B), ("Alta", 70.0, 23.3, C)], True),      # 9 km east
+    ((0, 20, 40), [("Oslo", 59.9, 10.7, A, B, C)], False),                                  # one long stay
+    ((0, 31, 60), [("Oslo", 59.9, 10.7, B, C), ("Alta", 70.0, 23.3, A)], False),
+    ((0, 31, 90), [("Oslo", 59.9, 10.7, B, C), ("Alta", 70.0, 23.3, A), ("Moss", 59.9, 10.7, A)], True),    # one of its two towns
+    ((0, 31, 60), [("Oslo", 59.9, 10.7, B), ("Alta", 70.0, 23.3, C)], True)])               # nobody wrote down where A was
+def test_a_hotel_stays_hidden_where_somebody_comes_back(arch, days, rows, hidden):
+    dated(arch, days, *rows)
+    files = run(arch, LATER)
+    assert ("hotel" not in words(files)) == hidden and (held(arch[2]) is not None) == hidden
+    assert ("Long lobby talk" not in files["data/titles.json"]) == hidden and "Late walk" in files["data/titles.json"] or hidden
+
+
+def test_a_town_written_down_later_opens_a_stream_or_shuts_it(arch, capsys):
+    root, cfg, conn = arch
+    conn.execute("UPDATE videos SET held=NULL, index_dirty=1")                # as an archive from before this rule
+    dated(arch, (0, 60, 90), ("Bergen", 60.4, 5.3, B), ("Alta", 70.0, 23.3, C))
+    assert "hotel" not in words(run(arch, LATER))
+    said = capsys.readouterr().out.replace("\n", " ")
+    assert "what 1 video(s) say about hotels stays hidden" in said and "hold_returns = false" in said
+    run(arch, LATER)
+    assert "stays hidden" not in capsys.readouterr().out, "it is said when a stream is read"
+    dated(arch, (0, 60, 90), ("Oslo", 59.9, 10.7, A), ("Bergen", 60.4, 5.3, B), ("Alta", 70.0, 23.3, C))
+    assert "hotel" in words(run(arch, LATER)) and held(conn) is None
+    dated(arch, (0, 60, 90), ("Oslo", 59.9, 10.7, A, C), ("Bergen", 60.4, 5.3, B))         # and then somebody returns
+    with pytest.raises(SystemExit, match="2 video.s. still show what is said about hotels"):
+        export.export(conn, cfg, root, today=LATER)
+    assert "hotel" not in words(run(arch, LATER))
+
+
+def test_without_the_rule_everything_is_as_it_was(arch):
+    root, cfg, conn = arch
+    cfg.site["hold_returns"] = False
+    dated(arch, (0, 60, 90), ("Oslo", 59.9, 10.7, A, C))
+    before = run(arch, LATER)
+    assert "hotel" in words(before)
+    del cfg.site["hold_returns"]
+    assert run(arch, LATER) != before
+    cfg.site["hold_returns"] = False
+    assert run(arch, LATER) == before
+    cfg.site = {"hold_returns": "no"}
+    with pytest.raises(SystemExit, match="hold_returns must be true or false"):
+        indexer.index(conn, cfg, root)
+
+
+def test_a_random_minute_moves_away_from_a_moment_that_somebody_chose(arch):
+    root, cfg, conn = arch
+    dated(arch, (0, 60, 90), ("Oslo", 59.9, 10.7, A, C))
+    run(arch, LATER)
+    real, (a, b), other = sorted(held(conn), key=lambda s: not s[0] <= 1800 < s[1])
+    (root / "data/diary/moments.toml").write_text("".join(f'[[moment]]\nvideo = "{A}"\nt = {t}\ntitle = "{title}"\n' for t, title in (
+        ((a + b) // 2, "The fish market"), (1810, "Good night"))), encoding="utf-8")
+    settle.corrections(conn, cfg, root)
+    export.export(conn, cfg, root, today=LATER)                          # that a moment waits is no reason to refuse
+    files = run(arch, LATER)
+    assert "The fish market" in files["data/moments.json"] and "Good night" not in files["data/moments.json"]
+    now = held(conn)
+    assert real in now and other in now and [a, b] not in now and len(now) == 3, "the other gaps stay where they were"
+    assert run(arch, LATER) == files and held(conn) == now

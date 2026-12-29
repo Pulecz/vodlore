@@ -281,6 +281,14 @@ def _schema_v23(conn):
 # v24 (D-191): the days on which a scan that nobody trusts did not list a video, as JSON; a scan that lists it empties them
 SCHEMA_V24 = "ALTER TABLE videos ADD COLUMN missed TEXT;"
 
+# v25 (D-197, D-198): the ten pictures of each day of the game (guess.py), a day that was drawn stays as it is; and
+# what the site showed (0) and kept back (1) when the pictures of the team page were made (shots.py)
+SCHEMA_V25 = """
+CREATE TABLE guess_days (day TEXT NOT NULL, n INTEGER NOT NULL, video_id INTEGER NOT NULL, country TEXT NOT NULL,
+  PRIMARY KEY (day, n)) WITHOUT ROWID;
+CREATE TABLE team_pictures (number INTEGER PRIMARY KEY, back INTEGER NOT NULL);
+"""
+
 
 def ran(conn, what, began):
     """Note that `what` ('index' or 'export') went through; `began` = time.time() at its start."""
@@ -302,7 +310,7 @@ def _schema_v12(conn):
 MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, _schema_v3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
               SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
               _schema_v12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
-              SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, _schema_v23, SCHEMA_V24]
+              SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, _schema_v23, SCHEMA_V24, SCHEMA_V25]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 FTS_DDL = ("CREATE VIRTUAL TABLE fts USING fts5(text, content='', contentless_delete=1,"

@@ -30,16 +30,17 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     home.classList.toggle("typing", Boolean(state.title));
   }
   document.getElementById("feed").hidden = !meta.feed;
-  const [stats, top, moments, yearsTold, noted, world] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
+  const [stats, top, moments, yearsTold, noted, world, game] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
     meta.moments ? loadData("moments.json") : [], meta.years ? loadData("years.json") : {},
-    meta.countries ? loadData("places.json") : null, meta.countries ? loadData("world.json", null) : null]);
+    meta.countries ? loadData("places.json") : null, meta.countries ? loadData("world.json", null) : null,
+    meta.guess ? loadData("guess.json", null) : null]);
   setMode();
   if (noted) theWay(document.getElementById("the-way"));
   hello();
   const { trips, land } = await loadTrips(collections, videos);
 
   const places = noted ? noted.countries : [];
-  if (features.guess !== false) gameCard(guessRound(places, videos, dayHere()));
+  if (features.guess !== false && game) gameCard(guessToday(game, Date.now()).ten[0].id);
 
   const phone = window.matchMedia("(max-width: 640px)");
   const oneColumn = window.matchMedia("(max-width: 1073px)");       // as in app.css
@@ -431,8 +432,8 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
   }
 
   // The way to the game, with its first picture of today.
-  function gameCard(round) {
-    if (round) fillCard("guess-card", null, sizedPicture(round[0].id, videos[round[0].id], "(max-width: 640px) 120px, 20vw"));
+  function gameCard(id) {
+    if (videos[id]?.pic) fillCard("guess-card", null, sizedPicture(id, videos[id], "(max-width: 640px) 120px, 20vw"));
   }
 
   function fillCard(id, href, picture, strong, meta) {

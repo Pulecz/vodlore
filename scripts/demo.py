@@ -283,6 +283,7 @@ def build(root, today, lines=420, weeks=104):
     indexer.index(conn, cfg, root, now=noon.timestamp())
     with contextlib.redirect_stdout(io.StringIO()):          # every line of it says how to undo it
         diary(m, conn)
+        indexer.index(conn, cfg, root, now=noon.timestamp())     # no random gap lies on a moment that was chosen
     checked(m, conn)
     pictures(m, set(small.wanted_large(conn, root)))
     export.export(conn, cfg, root, today=today)

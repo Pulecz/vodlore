@@ -22,7 +22,7 @@ import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from vodlore import cli, db, export, nights, serve, takeout  # noqa: E402
+from vodlore import cli, db, nights, serve, shots, takeout  # noqa: E402
 from vodlore.archive import load_config  # noqa: E402
 from vodlore.fetch import DAYS_GONE  # noqa: E402
 from vodlore.geo import PLACE_DELAY_DAYS, hold_days  # noqa: E402
@@ -42,8 +42,9 @@ main.team { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; font-size
 """
 
 
-def texts(n, delay, hold, name, contact):
-    """[(tag, English, Korean)]; `fig:` tags are pictures with a line below."""
+def texts(n, delay, hold, name, contact, stays=True):
+    """[(tag, English, Korean)]; `fig:` tags are pictures with a line below. `stays`: what is said about a hotel
+    in a town that the streamer came back to is hidden for good (D-196)."""
     whose = (f"{name}'s streams", f"{name} \ubc29\uc1a1") if name else ("the streams", "\ubc29\uc1a1")
     write = contact or "whoever sent you this link"
     write_ko = contact or "\uc774 \ub9c1\ud06c\ub97c \ubcf4\ub0b8 \uc0ac\ub78c"
@@ -86,6 +87,8 @@ def texts(n, delay, hold, name, contact):
          "\uacbd\ub85c\ub294 \ubb35\uc740 \uacf3\uc5d0\uc11c \ucd5c\ub300 2km \uc804\uc5d0 \ub04a\uaca8\uc694. \ud638\ud154, \ucea0\ud551\uc7a5, \ubc29\uc740 \ub098\uc911\uc5d0\ub3c4 \ub098\uc624\uc9c0 \uc54a\uc544\uc694."),
         ("li", f"Minutes in which a hotel or a room is mentioned can not be searched for the first {hold} days.",
          f"\ud638\ud154\uc774\ub098 \ubc29 \uc774\uc57c\uae30\uac00 \ub098\uc624\ub294 \ubd80\ubd84\uc740 \ucc98\uc74c {hold}\uc77c \ub3d9\uc548 \uac80\uc0c9\ub418\uc9c0 \uc54a\uc544\uc694."),
+        *([("li", "In a town you came back to they stay hidden for good, and so they do where nobody wrote down the town.",
+            "\ub2e4\uc2dc \ucc3e\uc544\uac04 \ub3c4\uc2dc\uc5d0\uc11c\ub294 \uacc4\uc18d \uc228\uaca8\uc838 \uc788\uc5b4\uc694. \ub3c4\uc2dc\uac00 \uc801\ud600 \uc788\uc9c0 \uc54a\uc740 \ubc29\uc1a1\ub3c4 \ub9c8\ucc2c\uac00\uc9c0\uc608\uc694.")] if stays else []),
         ("li", f"A minute, a word, a place or a whole stream can be taken out at any time. A video that you delete on YouTube leaves this site too, once it was missing on {DAYS_GONE} days.",
          f"\uba87 \ubd84, \ub2e8\uc5b4, \uc7a5\uc18c, \ubc29\uc1a1 \uc804\uccb4\ub97c \uc5b8\uc81c\ub4e0 \ube84 \uc218 \uc788\uc5b4\uc694. \uc720\ud29c\ube0c\uc5d0\uc11c \uc0ad\uc81c\ud55c \uc601\uc0c1\uc740 {DAYS_GONE}\uc77c \ub3d9\uc548 \ubcf4\uc774\uc9c0 \uc54a\uc73c\uba74 \uc5ec\uae30\uc5d0\uc11c\ub3c4 \uc0ac\ub77c\uc838\uc694."),
         ("p", "What it can not do: hide what a video on YouTube shows by itself. Whoever watches the video sees what is in it.",
@@ -264,15 +267,15 @@ def main(argv=None):
     if not args.no_pictures:
         exported(args.archive)
         conn = db.connect(args.archive / "archive.db")
-        shows = export.data_sum(conn)
+        shots.noted(conn, args.archive)
         conn.close()
         pictures(args.archive, out, args.word)
-        (out / export.TEAM_SUM).write_text(shows + "\n", encoding="utf-8")
+        (out / "made-from.txt").unlink(missing_ok=True)     # an older version of this script wrote it
     name, contact = (new if new is not None else old for new, old in zip((args.name, args.contact), last_time(out)))
-    rows = texts(numbers(args.archive), delay, hold, name, contact)
+    rows = texts(numbers(args.archive), delay, hold, name, contact, cfg.site.get("hold_returns", True))
     (out / "team.js").write_text(SCRIPT, encoding="utf-8")
     (out / "index.html").write_text(page(rows, rows[0][1]), encoding="utf-8")
-    export.without_gone(out)
+    shots.without_gone(out)
     print(f"{out / 'index.html'}\nserved with the site as extra/team/index.html")
 
 

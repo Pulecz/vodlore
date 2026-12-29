@@ -86,7 +86,7 @@ def test_every_answer_lands_where_every_command_reads_it(tmp_path):
     s = setup.Settings(root)
     new = {
         "channel": {"urls": ["https://www.youtube.com/@a/streams"], "title_date": False},
-        "private": {"place_delay_days": 30, "hide_nights": True, "hold_minutes": True, "hold_days": 20, "keep_removed": True,
+        "private": {"place_delay_days": 30, "hide_nights": True, "hold_minutes": True, "hold_days": 20, "hold_returns": False, "keep_removed": True,
                     "blocked_words": ["Jane Doe", "Elm Street"]},
         "looks": {"title": "Trail \"Archive\"", "footer": "\u00e9t\u00e9 # not a comment", "accent": "#e0a030"},
         "visitors": {"play_here": False, "random": True, "never_random": ["storm"], "suggest": False, "on_page": True,

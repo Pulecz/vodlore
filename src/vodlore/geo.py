@@ -19,7 +19,7 @@ stored route blob, which is GeoJSON by definition.
 Parsers ported from wayword (kml2geo.py, wayword read_anchors/track), copied.
 """
 
-import csv, datetime, hashlib, io, json, math, re, shutil, tempfile, tomllib, zlib
+import csv, datetime, hashlib, io, itertools, json, math, re, shutil, tempfile, tomllib, zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.parsers import expat
@@ -868,6 +868,8 @@ def _chapter_hit(name, chapters):
 
 
 PLACE_DELAY_DAYS = HOLD_DAYS = 14
+AWAY_DAYS = 30               # so long without a stream in a town, and the next one there is another visit
+TOWN_KM = 10                 # a suburb is the same town
 
 
 def _days(cfg, key, default):
@@ -916,6 +918,9 @@ def loud(cfg):
     if not wait:
         out.append("[site] hold_minutes = false: \"hotel\" in the search box finds what was said about tonight's hotel. "
                    "Strongly advised against.")
+    if wait and cfg.site.get("hold_returns", True) is False:
+        out.append(f"[site] hold_returns = false: what is said about a hotel is found {hold_days(cfg)} days later in every town, also in "
+                   f"those that the streamer comes back to. Advised against.")
     return out
 
 
@@ -941,6 +946,49 @@ def fresh(conn, limit):
                 "SELECT video_id FROM video_collections WHERE collection_id=? AND (day IS NULL OR day NOT IN "
                 "(SELECT day FROM geo_routes WHERE collection_id=?))", (cid, cid)))
     return out
+
+
+def days_of(conn):
+    """{video id: its day}"""
+    return {vid: datetime.date.fromisoformat(d) for vid, d in conn.execute(f"SELECT v.id, {_DATE} FROM videos v WHERE {_DATE} IS NOT NULL")}
+
+
+def spots(conn):
+    """{(latitude, longitude): {video ids}} of the towns that a person wrote down."""
+    out = {}
+    for vid, lat, lon in conn.execute("SELECT video_id, lat, lon FROM towns"):
+        out.setdefault((lat, lon), set()).add(vid)
+    return out
+
+
+def near(spots, lat, lon):
+    """The videos of every town that is the same one for a hotel: at most TOWN_KM away."""
+    return {vid for (y, x), vids in spots.items() if abs(y - lat) <= TOWN_KM / 111 and _haversine_km((lon, lat), (x, y)) <= TOWN_KM for vid in vids}
+
+
+def came_back(days):
+    """Whether these days are more than one visit."""
+    return any((b - a).days > AWAY_DAYS for a, b in itertools.pairwise(sorted(set(days))))
+
+
+def returns(conn):
+    """Ids of the videos whose minutes about hotels stay hidden (D-196): those in a town that the streamer came
+    back to, because the next stay may be in the same bed, and those whose town nobody wrote down, because that
+    is not known of them. A stream in several towns stays hidden when one of them is such a town."""
+    day, at = days_of(conn), spots(conn)
+    out = {vid for (vid,) in conn.execute("SELECT id FROM videos WHERE id NOT IN (SELECT video_id FROM towns)")}
+    for spot, vids in at.items():
+        if came_back(day[vid] for vid in near(at, *spot) if vid in day):
+            out |= vids
+    return out
+
+
+def held(conn, cfg, today=None):
+    """The takeout.Held of this archive: what waits now, and what stays hidden."""
+    again = cfg.site.get("hold_returns", True)
+    if not isinstance(again, bool):
+        raise SystemExit(f"[site] hold_returns must be true or false, got {again!r}")
+    return takeout.Held(cfg, fresh(conn, hold_limit(cfg, today)), returns(conn) if again else (), takeout.chosen(conn))
 
 
 def days_shown(conn, cid, limit):
