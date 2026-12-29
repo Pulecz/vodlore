@@ -4,4 +4,4 @@ White-label: this name is CLI/repo-internal only and must never surface in a
 generated site (each streamer's deploy carries its own branding from config).
 """
 
-__version__ = "0.6.0.dev1"
+__version__ = "0.6.0.dev2"

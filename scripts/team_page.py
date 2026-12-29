@@ -239,7 +239,9 @@ def pictures(root, out, word):
 
 
 def exported(root):
-    """The site as today's settings want it, before anybody takes a picture of it."""
+    """The site as today's settings want it, before anybody takes a picture of it. A new stream is read
+    first: the export refuses to go on without that."""
+    cli.main(["-C", str(root), "index"])
     cli.main(["-C", str(root), "export"])
 
 
@@ -270,6 +272,7 @@ def main(argv=None):
     rows = texts(numbers(args.archive), delay, hold, name, contact)
     (out / "team.js").write_text(SCRIPT, encoding="utf-8")
     (out / "index.html").write_text(page(rows, rows[0][1]), encoding="utf-8")
+    export.without_gone(out)
     print(f"{out / 'index.html'}\nserved with the site as extra/team/index.html")
 
 

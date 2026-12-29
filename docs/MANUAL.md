@@ -549,8 +549,8 @@ is not good yet, in English and Korean, with pictures of your own site:
 uv run python -I scripts/team_page.py /path/to/archive --name NAME --contact "NAME on Discord"
 ```
 
-The next time it needs neither name: it takes those of the page that is there. It exports the
-site first and writes `site/extra/team/`; send them the address
+The next time it needs neither name: it takes those of the page that is there. It runs
+`index` and `export` first and writes `site/extra/team/`; send them the address
 `/extra/team/index.html`. Its pictures show the site of that day, with every word and place on
 it. So an export that changes anything **removes these pictures** and names them: remove them on
 the server too, and run the script again when you want new ones. The text stays.

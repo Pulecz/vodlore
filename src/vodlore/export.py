@@ -266,7 +266,9 @@ def _written(conn, cfg, root, full, gz, dry, today):
 
 TEAM = "site/extra/team"                      # the page for the people around a streamer, scripts/team_page.py
 TEAM_SUM = "made-from.txt"                    # beside its pictures: the sum of the data they show
-TEAM_PICTURE = re.compile(r"(words|trip|map)-[a-z]{2}\.png")
+TEAM_PICTURES = ("home", "words", "trip", "country", "map")     # the script takes these and no other: what is not here, no export removes
+TEAM_PICTURE = re.compile(rf"(?:{'|'.join(TEAM_PICTURES)})-[a-z]{{2}}\.png")
+TEAM_FIGURE = re.compile(r"<figure\b.*?</figure>\n?", re.S)
 
 
 def data_sum(conn):
@@ -284,12 +286,25 @@ def outdated(conn, root):
     old = sorted(p for p in folder.glob("*.png") if TEAM_PICTURE.fullmatch(p.name)) if folder.is_dir() else []
     try:
         if old and (folder / TEAM_SUM).read_text(encoding="utf-8").strip() == data_sum(conn):
+            without_gone(folder)
             return []
     except OSError:
         pass                                  # made before there was a sum
     for p in old:
         p.unlink()
+    without_gone(folder)
     return [str(p.relative_to(Path(root) / "site")) for p in old]
+
+
+def without_gone(folder):
+    """Take every picture out of the team page whose file is not there, so that it never shows an empty frame."""
+    page = folder / "index.html"
+    if not page.is_file():
+        return
+    text = page.read_text(encoding="utf-8")
+    there = TEAM_FIGURE.sub(lambda f: f[0] if all((folder / n).is_file() for n in TEAM_PICTURE.findall(f[0])) else "", text)
+    if there != text:
+        page.write_text(there, encoding="utf-8")
 
 
 def stopwords(cfg, root):

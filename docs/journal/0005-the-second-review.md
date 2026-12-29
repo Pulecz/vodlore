@@ -40,5 +40,9 @@ Windows, another host and another person would need; nothing of it was tried.
   made-up one. It goes online nowhere before this commit was read, too (D-180).
 - **Assumed:** the guide's first sentence describes the sight. It is text, never code.
 
+**One commit later:** `scripts/team_page.py` takes two pictures more than before, and the
+export did not know their names, so it would not have removed them when the site changed.
+One list says it for both now, and a page never names a picture that is gone.
+
 ## How to verify
 `make test`, `make test-js`, `make test-browser` and `make check-site`.

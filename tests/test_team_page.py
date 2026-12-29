@@ -88,14 +88,16 @@ def test_an_export_takes_the_pictures_of_an_older_site_away(tmp_path, capsys):
 
     def pictures(root, out, word):                 # the site is written already when the browser comes
         shown.append(json.loads((root / "site/data/meta.json").read_text(encoding="utf-8"))["site"]["title"])
-        for name in ("words-en", "map-ko", "mine"):
+        for name in ("words-en", "map-ko", "home-en", "country-ko", "mine"):
             (out / f"{name}.png").write_bytes(b"png")
     script.__globals__["pictures"] = pictures
     script([str(root)])
     assert shown == ["New"]
     names = lambda: sorted(p.name for p in team.glob("*.png"))  # noqa: E731
     export.export(conn, archive.load_config(conf), root)
-    assert names() == ["map-ko.png", "mine.png", "words-en.png"], "the same site: they stay"
+    assert names() == ["country-ko.png", "home-en.png", "map-ko.png", "mine.png", "words-en.png"], "the same site: they stay"
+    of = re.findall(r"<img src=\"([^\"]+)\"", (team / "index.html").read_text(encoding="utf-8"))
+    assert sorted(of) == [n for n in names() if n != "mine.png"], "a frame for each picture that is there, and no other"
     (root / "data/overrides.toml").write_text("blocked_words = [\"bear\"]\n", encoding="utf-8")
     overrides.apply(conn, root)
     indexer.index(conn, cfg, root)
@@ -103,6 +105,8 @@ def test_an_export_takes_the_pictures_of_an_older_site_away(tmp_path, capsys):
     export.export(conn, archive.load_config(conf), root)
     assert names() == ["mine.png"], "a picture of the operator is not the script's"
     assert "site/extra/team/words-en.png showed the site as it was before" in " ".join(capsys.readouterr().out.split())
+    page = lambda: re.findall(r"<img src=\"([^\"]+)\"", (team / "index.html").read_text(encoding="utf-8"))  # noqa: E731
+    assert page() == [], "and the page has no frame for a picture that is gone"
     (team / "trip-en.png").write_bytes(b"png")
     (team / export.TEAM_SUM).unlink()
     export.export(conn, archive.load_config(conf), root)
@@ -116,3 +120,22 @@ def test_the_picture_of_a_trip_shows_one_with_a_route():
     assert shown([old, new, bare]) == "new" and shown([bare]) == "bare" and shown([]) == ""
     ways = {"2": {"days": {"1": [], "2": []}, "guess": [2]}, "10": {"days": {"1": []}, "guess": [1]}}
     assert shown([old, new, bare], ways) == "old", "the other has only lines between its places"
+
+
+def test_an_export_knows_every_picture_that_the_script_takes():
+    shots = runpy.run_path(str(SCRIPT))["SHOTS"]
+    assert {name for name, _ in shots} == set(export.TEAM_PICTURES), "a picture that no export removes keeps what was taken out"
+    assert all(export.TEAM_PICTURE.fullmatch(f"{name}-ko.png") for name, _ in shots)
+
+
+def test_a_new_stream_that_nobody_read_yet_stops_nothing(tmp_path):
+    root, cfg, conn = seed_archive(tmp_path / "arch", collection=True)
+    conn.execute("UPDATE videos SET stream_date=date('now'), date_override=NULL, held=NULL WHERE id=1")
+    conn.commit()
+    with pytest.raises(SystemExit, match="run `vodlore index` first"):
+        export.export(conn, cfg, root)
+    conn.close()
+    script = runpy.run_path(str(SCRIPT))["main"]
+    script.__globals__["pictures"] = lambda root, out, word: None
+    script([str(root)])
+    assert (root / "site/extra/team/index.html").is_file() and (root / "site/data/meta.json").is_file()
