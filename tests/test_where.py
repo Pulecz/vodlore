@@ -367,7 +367,7 @@ def test_one_stream_is_found_and_gets_a_second_country(page, open_desk):  # noqa
 @pytest.mark.browser
 def test_an_answer_that_comes_late_is_thrown_away(page, open_desk):  # noqa: F811
     held = []
-    page.route("**/find?q=tai", held.append)
+    page.route("**/find?q=tai", lambda r: held.append(r))        # Playwright can not take the method itself
     with page.expect_request("**/find?q=tai"):
         page.fill("#where-find", "tai")
     page.fill("#where-find", "home")
