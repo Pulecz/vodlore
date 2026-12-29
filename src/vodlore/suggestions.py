@@ -35,10 +35,22 @@ SLUG = re.compile(r"[a-z0-9-]{1,64}")
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
 
 
-def parse(text):
-    """{"from", "made", "changes"} of a file's text, each change with "note"; raises Broken."""
+def filed(name, made, changes):
+    """The text of a file as the server hands it on: a little longer than what was sent, since each change has a note.
+    One function for the server, which asks its size, and for the computer that keeps it."""
+    return json.dumps({"file": "suggestions", "version": 1, "from": name, "made": made, "changes": changes}, ensure_ascii=False)
+
+
+def fits(text):
+    """`text`, or Broken for one that is too large."""
     if len(text.encode("utf-8", "replace")) > MAX_BYTES:
         raise Broken(f"it is larger than {MAX_BYTES // 1024} KB; the site never writes such a file")
+    return text
+
+
+def parse(text):
+    """{"from", "made", "changes"} of a file's text, each change with "note"; raises Broken."""
+    fits(text)
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):

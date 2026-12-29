@@ -227,6 +227,8 @@ class Receiver(ThreadingHTTPServer):
             if len(asked) != 1 or not asked.keys() <= {"idea", "file"} or not isinstance(named, bool):
                 raise Broken("it is neither an idea nor a file of changes")
             kind, body = ("idea", suggestions.idea(asked["idea"])) if "idea" in asked else ("changes", suggestions.parse(asked["file"] if isinstance(asked["file"], str) else ""))
+            if kind == "changes":            # what is taken here has to be taken there, with the name and a day in it
+                suggestions.fits(suggestions.filed(who["name"], "2026-12-31", body["changes"]))
         except Broken as e:
             raise No(422, f"This can not be taken: {e}.")
         n, body, country = 1 if kind == "idea" else len(body["changes"]), json.dumps(body, ensure_ascii=False), body.get("country")
@@ -326,7 +328,9 @@ class Receiver(ThreadingHTTPServer):
         for i in rows:
             for at, kind, body, person, name, was, since, named in self.read("SELECT at, kind, CAST(body AS BLOB), person, name, was, since, named FROM sent WHERE id=? AND state='waiting'", i):
                 lines.append(_with({"id": i, "at": int(at), "person": person, "name": name, "is": was, "since": since, "named": bool(named)}, kind, body))
-        return _with({"left": self.read(f"SELECT COUNT(*) {waits}")[0][0] - len(rows), "reported": list(reported.values()),
+        refused = [{"id": i, "from": name, "idea": idea, "changes": n} for i, name, idea, n in self.read(
+            "SELECT id, name, CASE kind WHEN 'idea' THEN json_extract(body, '$.name') END, n FROM sent WHERE state='refused' ORDER BY answered LIMIT ?", SHOWN)]
+        return _with({"left": self.read(f"SELECT COUNT(*) {waits}")[0][0] - len(rows), "reported": list(reported.values()), "refused": refused,
                       "ignored": [{"person": p, "name": n} for p, n in self.read("SELECT person, name FROM ignored ORDER BY name")]}, "rows", _list(lines))
 
     def _some(self, sql, *values):
@@ -354,6 +358,8 @@ class Receiver(ThreadingHTTPServer):
             self._tidy(db)
             if yes is None:
                 return self._back(db, who, i)
+            if not yes and db.execute("UPDATE sent SET state='no', by=?, answered=? WHERE id=? AND state='refused'", (who["name"], self.now(), i)).rowcount:
+                return {}
             row = db.execute("SELECT kind, body FROM sent WHERE id=? AND state='waiting'", (i,)).fetchone()
             if not row:
                 self._there(db, asked)
@@ -398,6 +404,7 @@ class Receiver(ThreadingHTTPServer):
             db.execute("INSERT OR IGNORE INTO ignored VALUES (?, ?)", (person, name[0]))
             db.execute("UPDATE sent SET state='ignored' WHERE person=? AND (state='waiting' OR state='yes' AND kind='changes')", (person,))
             db.execute("UPDATE sent SET body='' WHERE person=? AND state='ignored' AND kind='changes'", (person,))
+            db.execute("UPDATE sent SET state='no', answered=? WHERE person=? AND state='refused'", (self.now(), person))
             for (i,) in db.execute("SELECT id FROM sent WHERE person=? AND state='yes'", (person,)).fetchall():
                 self._away(db, i)
         return {}
@@ -406,14 +413,15 @@ class Receiver(ThreadingHTTPServer):
 
     def sync(self, asked):
         """{"team": [[number, name]], "ideas": [[id, country, name]] of the archive, "countries": [codes that take
-        ideas], "got": [ids that the archive has taken or does not show], "back": [ids that were taken away and stay after all]}
+        ideas], "got": [ids that the archive has taken or does not show], "back": [ids that were taken away and stay after all],
+        "refused": [ids of what it can not read: the team sees them, and they are not sent again]}
         -> {"ideas": [...], "changes": [...], "wants": {}, "gone": [ids], "waiting": n, "more": whether something with a
         yes did not fit; it comes when `got` has named what did}. As bytes."""
         try:
             team = [(n, one_line(name)) for n, name in asked["team"] if NUMBER.fullmatch(n)]
             known = [(i, c, one_line(name, 80)) for i, c, name in asked["ideas"] if ID.fullmatch(i) and COUNTRY.fullmatch(c)]
             countries, got = [(c,) for c in asked["countries"] if COUNTRY.fullmatch(c)], [(i,) for i in asked["got"] if ID.fullmatch(i)]
-            back = [(i,) for i in asked["back"] if ID.fullmatch(i)]
+            back, refused = ([(i,) for i in asked[k] if ID.fullmatch(i)] for k in ("back", "refused"))
         except (KeyError, ValueError, TypeError):
             raise No(422, "This is no sync of this version.")
         now = self.now()
@@ -423,6 +431,7 @@ class Receiver(ThreadingHTTPServer):
                 db.executemany(f"INSERT OR REPLACE INTO {table} VALUES ({values})", rows)
             db.executemany("DELETE FROM sent WHERE id=? AND state='yes'", got)
             db.executemany("DELETE FROM gone WHERE idea=?", back)
+            db.executemany("UPDATE sent SET state='refused' WHERE id=? AND state='yes' AND by!=''", refused)
             db.execute("DELETE FROM gone WHERE at<?", (now - FORGOTTEN,))          # not at once: the pages show it until the next upload
             # an idea that the archive had and has no more was taken away there
             db.execute("DELETE FROM sent WHERE state='yes' AND by='' AND id NOT IN (SELECT id FROM known)")
@@ -430,8 +439,8 @@ class Receiver(ThreadingHTTPServer):
             self._tidy(db)
             for table in ("wants", "reports"):
                 db.execute(f"DELETE FROM {table} WHERE idea NOT IN (SELECT id FROM known) AND idea NOT IN (SELECT id FROM sent WHERE state='yes')")
-            db.execute("UPDATE sent SET person=NULL, since=NULL WHERE state='yes' AND answered<?", (now - NAMES,))
-            db.execute("DELETE FROM sent WHERE state IN ('waiting', 'ignored') AND at<?", (now - FORGOTTEN,))
+            db.execute("UPDATE sent SET person=NULL, since=NULL WHERE state IN ('yes', 'refused') AND answered<?", (now - NAMES,))
+            db.execute("DELETE FROM sent WHERE state IN ('waiting', 'ignored', 'refused') AND at<?", (now - FORGOTTEN,))
             said, found = "FROM sent WHERE state='yes' AND by!=''", {"idea": [], "changes": []}
             rows = self._some(f"SELECT id, size {said} ORDER BY answered, rowid")
             for i in rows:

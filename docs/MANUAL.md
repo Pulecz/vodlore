@@ -1607,6 +1607,8 @@ was asked.
   for at most a day.
 - **Reported**: "Keep it" or "Take it away". Until then the idea stays on the page.
 - **Ignore this person**: everything of theirs goes and nothing more comes. They are not told.
+- **Not taken by the site**: something had a yes, and your computer could not read it. That
+  needs a fault in the program, so tell whoever runs the site, then press **Put it away**.
 
 **On your computer** `vodlore update`, "Put them on the site" and `vodlore receive sync` fetch what
 got a yes. Ideas come into the list on the page "Ideas", each with its "Undo".

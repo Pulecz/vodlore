@@ -249,10 +249,13 @@ def _round(conn, root, book, done, seconds):
     hidden = {i["id"] for i in found if ideas.hidden(i, blocked)}
     # Of what the site hides, only that is named which the server had first: the id of another one is nothing it knows.
     said = _ask(keys, {"team": [[p["number"], p["name"]] for p in people], "ideas": [[i["id"], i["country"], i["name"]] for i in found if i["id"] not in hidden],
-                       "countries": sorted(places.world().keys() - never), "got": sorted({*was["pending"]} - there | hidden & came), "back": [i for i in was["handled"] if i in there]}, seconds)
-    files, pending, new, left = {}, [], 0, 0
+                       "countries": sorted(places.world().keys() - never), "got": sorted({*was["pending"]} - there | hidden & came), "back": [i for i in was["handled"] if i in there],
+                       "refused": was["refused"]}, seconds)
+    files, pending, refused, new, left = {}, [], [], 0, 0
     for x in said["ideas"][:MOST - done["ideas"]]:
         idea = _idea(x)
+        if not idea and (i := _id(x)):
+            refused.append(i)
         if idea and idea["id"] not in there and idea["country"] in places.world() and idea["country"] not in never:
             try:
                 book.make(f"Sent: {idea['name']}", [("idea", str(ideas.FILE), [], [idea])], group="sent")
@@ -272,6 +275,7 @@ def _round(conn, root, book, done, seconds):
             pending.append(x["id"])
             files[root / suggestions.DIR / f"sent-{x['id']}.json"] = json.dumps(box, ensure_ascii=False) + "\n"
         else:
+            refused += [i] if (i := _id(x)) else []
             left += 1
     handled, asks = {*was["handled"]}, []
     for i in dict.fromkeys(i for i in said["gone"] if isinstance(i, str) and i not in handled and (i in there or i in came)):
@@ -285,11 +289,11 @@ def _round(conn, root, book, done, seconds):
             asks.append(i)
     wants = {i: n for i, n in said["wants"].items() if ID.fullmatch(i) and isinstance(n, int) and not isinstance(n, bool) and 0 < n < 10 ** 9}
     now = {"wants": wants, "waiting": max(0, said["waiting"]), "at": int(time.time()), "team": mark(people), "came": sorted(came)[:KNOWN_IDS], "pending": pending,
-           "handled": sorted(handled & (there | {i for i in said["gone"] if isinstance(i, str)})), "asks": asks}
+           "handled": sorted(handled & (there | {i for i in said["gone"] if isinstance(i, str)})), "asks": asks, "refused": sorted({*refused} - {*pending})}
     (root / DIR).mkdir(parents=True, exist_ok=True)
     edits._put({**files, root / STATE: json.dumps(now, indent=0) + "\n"})
     done.update(ideas=done["ideas"] + new, changes=done["changes"] + len(files), waiting=now["waiting"], asks=len(asks), left=max(done["left"], left))
-    return said["more"] and done["ideas"] < MOST and bool({*pending} - {*was["pending"]})
+    return said["more"] and done["ideas"] < MOST and bool({*pending, *now["refused"]} - {*was["pending"], *was["refused"]})
 
 
 def take_away(conn, root, book, i):
@@ -305,6 +309,12 @@ def settle(root, i):
     now["asks"] = [x for x in now["asks"] if x != i]
     now["handled"] = sorted({*now["handled"], i})
     edits._put({Path(root) / STATE: json.dumps(now, indent=0) + "\n"})
+
+
+def _id(x):
+    """The id of something that can not be read, for the server to know which; None without one."""
+    i = x.get("id") if isinstance(x, dict) else None
+    return i if isinstance(i, str) and ID.fullmatch(i) else None
 
 
 def _idea(x):
@@ -323,7 +333,7 @@ def _changes(x):
     try:
         if not ID.fullmatch(x["id"]):
             return None
-        text = json.dumps({"file": "suggestions", "version": 1, "from": x["from"], "made": x["day"], "changes": x["changes"]}, ensure_ascii=False)
+        text = suggestions.filed(x["from"], x["day"], x["changes"])
         found = suggestions.parse(text)
     except (Broken, KeyError, TypeError):
         return None
@@ -341,7 +351,7 @@ def tell(conn, root):
     if done["asks"]:
         print(f"receive: the team wants {done['asks']} more taken away; the desk asks you about them on the page \"Ideas\"")
     if done["left"]:
-        ui.warn(f"receive: {done['left']} thing(s) could not be taken and stay on the server")
+        ui.warn(f"receive: {done['left']} thing(s) could not be taken and stay on the server; what can not be read here, the team sees on its list with the next update")
     return True
 
 

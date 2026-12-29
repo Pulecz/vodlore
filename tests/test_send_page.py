@@ -10,6 +10,8 @@ from tests.front import KEY, Front
 from tests.helpers import B, tick_all
 from tests.made_up_discord import PEOPLE
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
+from tests.test_receive import IDEA
+from tests.test_sending import Visitor
 from tests.test_way import arch, told  # noqa: F401  (fixture)
 from vodlore import admin, archive, guide, ideas, sending, team, towns
 
@@ -227,6 +229,21 @@ def test_somebody_is_ignored(people, front, arch):  # noqa: F811
     ana.get_by_role("button", name="Listen to them again").click()
     ana.get_by_role("button", name="Listen to them again").wait_for(state="detached")
     assert_clean(ana), assert_clean(ben)
+
+
+def test_what_the_archive_could_not_read_is_put_away(people, front, arch, monkeypatch):  # noqa: F811
+    root, _, conn = arch
+    Visitor(front, "Ana").post("/send", {"idea": IDEA | {"name": "<b>Cave</b> town"}})
+    monkeypatch.setattr(sending, "_idea", lambda x: None)
+    sending.sync(conn, root), sending.sync(conn, root)
+    team_page = people("Ana")
+    team_page.goto(front.site + "team.html")
+    team_page.get_by_role("button", name="Log in with Discord").click()
+    team_page.get_by_text("The computer of the site could not read it.").wait_for()
+    assert team_page.get_by_role("heading", name="Not taken by the site").is_visible() and team_page.get_by_text("<b>Cave</b> town").is_visible()
+    team_page.get_by_role("button", name="Put it away").click()
+    team_page.get_by_role("heading", name="Not taken by the site").wait_for(state="detached")
+    assert_clean(team_page)
 
 
 def test_who_is_not_on_the_team_sees_their_number(people, front):

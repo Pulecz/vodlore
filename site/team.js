@@ -29,7 +29,8 @@
     rows.append(...said.rows.map(row));
     first.append(head, told, said.rows.length ? rows : elem("p", "panel", say("Nothing waits.")));
     if (said.left) first.append(elem("p", "side-meta", say("{n} more come after these: answer some, then look again.", { n: fmtN(said.left) })));
-    page.replaceChildren(first, ...[said.reported.length && box(say("Reported"), said.reported.map(reported)), said.ignored.length && box(say("Ignored"), said.ignored.map(ignored))].filter(Boolean), whoLine(who, told));
+    page.replaceChildren(first, ...[said.reported.length && box(say("Reported"), said.reported.map(reported)),
+      said.refused.length && box(say("Not taken by the site"), said.refused.map(refused)), said.ignored.length && box(say("Ignored"), said.ignored.map(ignored))].filter(Boolean), whoLine(who, told));
   }
 
   function box(title, rows) {
@@ -126,6 +127,14 @@
     const away = asking(say("Take it away"), near, async () => { await askTeam("answer", { id: r.id, yes: false }); answered(li, say("{name} is taken away.", { name: r.name }), r.id, keep_); });
     foot.append(keep_, away, near);
     li.append(top, ...r.why.map((w) => elem("q", "", w)), foot);
+    return li;
+  }
+
+  // Something with a yes that the computer of the site could not read. Nothing brings it there any more.
+  function refused(r) {
+    const li = elem("li", "panel change-row"), near = toldLine();
+    li.append(elem("b", "", r.idea || say("the changes of {name}", { name: r.from })), elem("span", "side-meta", say("The computer of the site could not read it.")),
+      asking(say("Put it away"), near, async () => { await askTeam("answer", { id: r.id, yes: false }); await list(); }), near);
     return li;
   }
 

@@ -20,7 +20,7 @@ from urllib.parse import urlencode, urlsplit
 import pytest
 
 from tests.made_up_discord import CLIENT, PEOPLE, SECRET, SERVER, Discord
-from vodlore import receive
+from vodlore import receive, suggestions
 
 KEY = "the key of the computer of the owner"
 SITE = "https://site.example/streams/"
@@ -110,8 +110,8 @@ class Browser:
         return self
 
 
-def sync(s, team=("Ana",), ideas=(), countries=("GE", "IS"), got=(), back=(), key=KEY):
-    status, said = Browser(s).post("/sync", {"team": [[PEOPLE[n]["id"], n] for n in team], "ideas": list(ideas), "countries": list(countries), "got": list(got), "back": list(back)}, **{"X-Key": key})
+def sync(s, team=("Ana",), ideas=(), countries=("GE", "IS"), got=(), back=(), refused=(), key=KEY):
+    status, said = Browser(s).post("/sync", {"team": [[PEOPLE[n]["id"], n] for n in team], "ideas": list(ideas), "countries": list(countries), "got": list(got), "back": list(back), "refused": list(refused)}, **{"X-Key": key})
     return said if status == 200 else status
 
 
@@ -336,6 +336,51 @@ def test_a_full_room_of_all_does_not_stop_the_team(server, monkeypatch):
     assert ben.post("/send", {"idea": IDEA})[0] == 503 and ana.post("/send", {"idea": IDEA})[0] == 200
     monkeypatch.setitem(receive.ROOM, "team", 1)
     assert ana.post("/send", {"idea": IDEA})[0] == 503, "its own room has an end"
+
+
+def just_under(most):
+    """A file of `most` bytes as it is sent, without the notes that the server puts in."""
+    some = [{"kind": "subtitle", "video": "dQw4w9WgXcQ", "t": i, "was": "\uac00" * 390, "now": f"{i} " + "n" * 100} for i in range(200)]
+
+    def text():
+        return json.dumps(json.loads(a_file(*some)), ensure_ascii=False)
+    while len(text().encode()) > most - 250:
+        some.pop()
+    some[0]["now"] += "n" * 200
+    return text()
+
+
+def test_a_file_has_to_fit_as_the_archive_will_read_it(server):
+    ben, most = Browser(server).login("Ben"), suggestions.MAX_BYTES
+    sent = just_under(most)
+    whole = suggestions.filed("Ben", "2026-12-31", suggestions.parse(sent)["changes"])
+    assert len(sent.encode()) <= most < len(whole.encode()), "it grows by its notes"
+    send = lambda text: ben.ask("POST", "/send", json.dumps({"file": text}, ensure_ascii=False).encode())  # noqa: E731  (as a browser writes it)
+    status, said = send(sent)
+    assert status == 422 and "larger than 256 KB" in said["error"]
+    fits = just_under(most - 5000)
+    assert send(fits)[0] == 200
+    assert suggestions.parse(suggestions.filed("Ben", "2026-12-31", suggestions.parse(fits)["changes"]))["changes"] == suggestions.parse(fits)["changes"], "and it is read as it was"
+
+
+def test_what_the_archive_can_not_read_goes_to_the_team_and_is_not_sent_again(server):
+    ben, ana = Browser(server).login("Ben"), Browser(server).login("Ana")
+    ana.post("/send", {"idea": IDEA}), ben.post("/send", {"file": a_file()}), ben.post("/send", {"idea": IDEA | {"name": "Waits"}})
+    rows = {("idea" in r): r["id"] for r in ana.get("/waiting")[1]["rows"]}
+    ana.post("/answer", {"id": rows[False], "yes": True})
+    said = sync(server)
+    idea, change = said["ideas"][0]["id"], said["changes"][0]["id"]
+    after = sync(server, refused=[idea, change, rows[True], "ffffffffffff"])
+    assert after["ideas"] == [] == after["changes"] and after["waiting"] == 1, "what waits has no yes, so nobody can have refused it"
+    assert shown(server) == {}
+    assert sorted((r["id"], r["from"], r["idea"], r["changes"]) for r in ana.get("/waiting")[1]["refused"]) == sorted([(idea, "Ana", "Cave town", 1), (change, "Ben", None, 1)])
+    assert ben.get("/me")[1]["changes"] == 0, "for them it is over, as after every answer"
+    assert ana.post("/answer", {"id": idea, "yes": True})[0] == 404 and ana.post("/answer", {"id": idea, "yes": False})[0] == 200
+    ana.post("/ignore", {"person": next(r["person"] for r in ana.get("/waiting")[1]["rows"]), "on": True})
+    assert ana.get("/waiting")[1]["refused"] == [] and sync(server)["changes"] == []
+    server.clock[0] = 2 * receive.DAY
+    sync(server)
+    assert server.read("SELECT COUNT(*) FROM sent WHERE state!='ignored'")[0][0] == 0
 
 
 def test_the_list_of_the_team_stops_and_says_how_many_are_left(server, monkeypatch):

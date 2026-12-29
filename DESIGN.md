@@ -2790,6 +2790,9 @@ them out.
 - A sync that is cut off is repeated by the next one. The archive writes the idea first
   and then writes down that it has it. Cut off after any single write, nothing is lost,
   nothing comes twice, and nothing that was taken away is back (a test does it).
+- What the archive can not read at all it names with the next sync. The server sends it no
+  more, and the team sees it on its list. The size of a file is asked of the text that the
+  archive will read, which is a little longer than what was sent.
 - One idea that can not be written costs only itself: it stays on the server, and the
   run says so. `diary.visible` is the one rule for signs that can not be seen; a joined
   emoji passes it everywhere.

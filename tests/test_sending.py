@@ -20,7 +20,7 @@ from tests.front import KEY, Front
 from tests.helpers import A, seed_archive
 from tests.made_up_discord import CLIENT, PEOPLE, SERVER
 from tests.test_receive import IDEA, MOMENT, Browser, a_file, large
-from vodlore import admin, archive, cli, edits, export, ideas, sending, suggestions, team
+from vodlore import admin, archive, cli, edits, export, ideas, receive, sending, suggestions, team
 from vodlore.door import Refused
 
 
@@ -319,6 +319,29 @@ def test_an_idea_that_can_not_be_written_costs_only_itself(front, arch, monkeypa
     assert sending.sync(conn, root) == NONE | {"ideas": 2, "left": 1} and names(root) == ["One", "Three"] and "Two" in capsys.readouterr().err
     monkeypatch.undo()
     assert sending.sync(conn, root)["ideas"] == 1 and names(root) == ["One", "Three", "Two"], "it was still on the server"
+
+
+def test_what_can_not_be_read_blocks_nothing_behind_it(front, arch, monkeypatch):
+    """Eight large files with a yes fill an answer. If none of them can be read, the next ones come all the same."""
+    root, conn = arch
+    ana, read = Visitor(front, "Ana"), sending._changes
+    for n in range(3):
+        ana.post("/send", {"file": large(n)})
+    monkeypatch.setattr(receive, "LIST", int(front.receiver.read("SELECT TOTAL(size) FROM sent")[0][0]) + 10)
+    ana.post("/send", {"file": a_file()}), ana.post("/send", {"idea": IDEA})
+    monkeypatch.setattr(sending, "_changes", lambda x: read(x) if len(x["changes"]) == 1 else None)
+    assert sending.sync(conn, root) == NONE | {"changes": 1, "ideas": 1, "left": 3} and names(root) == ["Cave town"]
+    assert [r["changes"] for r in ana.get("/waiting")[1]["refused"]] == [200] * 3
+    assert sending.sync(conn, root) == NONE and team.state(root)["refused"] == [], "and they are not sent again"
+
+
+def test_the_state_of_an_older_version_is_read(arch):
+    root, conn = arch
+    was = team.state(root)
+    said = json.loads((root / team.STATE).read_text())
+    del said["refused"]
+    (root / team.STATE).write_text(json.dumps(said))
+    assert team.state(root) == was and was["at"]
 
 
 def test_cut_off_after_each_write_nothing_is_lost_and_nothing_comes_back(tmp_path, monkeypatch):

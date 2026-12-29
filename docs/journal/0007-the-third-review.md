@@ -15,6 +15,10 @@ before its host is turned into ASCII, which takes Python very long for a long on
 **The room of people who are ignored** is their own now, and takes nothing from the others.
 The team is stopped only by its own limit. An ignored person still sees what they saw.
 
+**A file that the archive can not read.** The server asks the size of the text that the
+archive will read, not of what was sent. What it still can not read, it names, and the
+team sees it on its list.
+
 ## Key files walked
 - `src/vodlore/diary.py` - `outside`.
 
