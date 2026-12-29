@@ -2794,8 +2794,9 @@ them out.
   more, and the team sees it on its list. The size of a file is asked of the text that the
   archive will read, which is a little longer than what was sent.
 - One idea that can not be written costs only itself: it stays on the server, and the
-  run says so. `diary.visible` is the one rule for signs that can not be seen; a joined
-  emoji passes it everywhere.
+  run says so. One that can not be taken out becomes a question on the desk. Nothing of
+  this, and no full disk, keeps `update` from fetching. `diary.visible` is the one rule
+  for signs that can not be seen; a joined emoji passes it everywhere.
 - A sync has 90 seconds for everything, and 20 for one answer, also when the server
   sends one byte now and then. The desk says when "Put them on the site" did not reach
   the server, and when the server does not know the list of the team as it is now.

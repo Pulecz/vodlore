@@ -75,7 +75,7 @@ class TeamList:
                 done = sending.sync(conn, self.desk.root, self.desk.edits)
         except SystemExit as e:                       # another command works on the archive
             raise Refused(409, str(e))
-        except (sending.Silent, team.Broken) as e:
+        except (sending.Silent, team.Broken, OSError) as e:
             raise Refused(409, f"The server: {e}." if isinstance(e, sending.Silent) else f"{e}.")
         except sqlite3.Error as e:
             raise Refused(409, f"The archive's database can not be used now: {e}")

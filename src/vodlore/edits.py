@@ -424,6 +424,8 @@ def _changed(kind, name, old, drop, add):
         have = json.loads(json.dumps(k.entries(text)))
     except BROKEN as e:
         raise Refused(409, f"{name}: {e}. Nothing was changed." if str(e) else UNSAFE.format(name))
+    except IndexError:                                   # fewer [[blocks]] than entries: some stand in one line
+        raise Refused(409, UNSAFE.format(name))
     if sorted(map(_key, have)) != sorted(map(_key, want)):
         raise Refused(409, UNSAFE.format(name))
     if not have and text.strip() == k.first.strip():     # only the line that this page once put on top

@@ -19,6 +19,9 @@ The team is stopped only by its own limit. An ignored person still sees what the
 archive will read, not of what was sent. What it still can not read, it names, and the
 team sees it on its list.
 
+**An update goes on**, whatever goes wrong with the server: an idea that can not be taken
+out of a file becomes a question on the desk, and a full disk is told.
+
 ## Key files walked
 - `src/vodlore/diary.py` - `outside`.
 

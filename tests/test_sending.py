@@ -154,6 +154,47 @@ def test_a_hidden_word_and_a_country_of_no_return(front, arch):
     assert ana.post("/send", {"idea": IDEA})[0] == 422
 
 
+@pytest.mark.parametrize("form", ["one line", "other marks"])
+def test_an_idea_that_can_not_be_taken_out_is_a_question_and_stops_nothing(front, arch, form, capsys):
+    """A person may write the file in a way that is right and that the desk can not change."""
+    root, conn = arch
+    ana = Visitor(front, "Ana")
+    ana.post("/send", {"idea": IDEA})
+    sending.sync(conn, root)
+    (idea,) = ideas.read(root)
+    text = (root / ideas.FILE).read_text()
+    said = tomllib.loads(text)["idea"][0]
+    inline = "idea = [{" + ", ".join(f"{k} = {json.dumps(v)}" for k, v in said.items()) + "}]\n"
+    (root / ideas.FILE).write_text(inline if form == "one line" else text.replace("[[idea]]", "[[ \"idea\" ]]"))
+    assert ideas.read(root) == [idea], "it is read as before"
+    ana.post("/answer", {"id": idea["id"], "yes": False}), ana.post("/send", {"idea": IDEA | {"name": "Old bath"}, "named": True})
+    ana.post("/send", {"file": a_file()})
+    assert sending.tell(conn, root) and "could not be taken out" in capsys.readouterr().err
+    assert len(list((root / suggestions.DIR).glob("sent-*.json"))) == 1, "and what comes with it arrives"
+    assert team.state(root)["asks"] == [idea["id"]] and "Cave town" in names(root)
+    (root / ideas.FILE).write_text(text)
+    assert sending.sync(conn, root)["gone"] == 1 and "Cave town" not in names(root), "once it can be, it is"
+
+
+@pytest.mark.parametrize("fault", [OSError(28, "No space left on device"), Refused(409, "Not everything was saved: No space left on device (x).")])
+def test_a_full_disk_stops_only_the_sync(front, arch, monkeypatch, capsys, fault):
+    root, conn = arch
+    Visitor(front, "Ana").post("/send", {"idea": IDEA})
+
+    def full(*rest):
+        raise fault
+    monkeypatch.setattr(sending.edits, "_put", full)
+    assert not sending.tell(conn, root) and "stays on the server until the next time" in capsys.readouterr().err
+    desk = admin.Desk(root)
+    try:
+        with pytest.raises(Refused, match="No space left"):
+            desk.teamlist.ask({})
+    finally:
+        desk.close()
+    monkeypatch.undo()
+    assert sending.sync(conn, root)["ideas"] == 1
+
+
 def test_what_the_owner_put_back_stays(front, arch, monkeypatch):
     root, conn = arch
     (root / ideas.FILE).parent.mkdir(parents=True, exist_ok=True)

@@ -503,10 +503,15 @@ def test_a_sync_needs_the_key(server, key):
     assert sync(server, key=key) == 401 and Browser(server).login("Ana").post("/sync", {})[0] == 401
 
 
-@pytest.mark.parametrize("said", [{}, {"team": 1}, {"team": [[1, 2]], "ideas": [], "countries": [], "got": [], "back": []}, {"team": [], "ideas": [["x"]], "countries": [], "got": [], "back": []}])
+EMPTY = {"team": [], "ideas": [], "countries": [], "got": [], "back": [], "refused": []}
+
+
+@pytest.mark.parametrize("said", [{}, {"team": 1}, EMPTY | {"team": [[1, 2]]}, EMPTY | {"ideas": [["x"]]}, EMPTY | {"refused": None},
+                                  {k: v for k, v in EMPTY.items() if k != "refused"}])
 def test_a_sync_of_another_version_changes_nothing(server, said):
     assert Browser(server).post("/sync", said, **{"X-Key": KEY})[0] == 422
     assert Browser(server).login("Ana").get("/me")[1]["is"] == "team"
+    assert Browser(server).post("/sync", EMPTY, **{"X-Key": KEY})[0] == 200, "so it was the one thing that is wrong there"
 
 
 def test_a_country_that_takes_no_ideas(server):

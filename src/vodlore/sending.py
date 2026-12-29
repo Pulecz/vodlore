@@ -281,7 +281,7 @@ def _round(conn, root, book, done, seconds):
     for i in dict.fromkeys(i for i in said["gone"] if isinstance(i, str) and i not in handled and (i in there or i in came)):
         if i not in there:                           # taken away before the last sync was cut off
             handled.add(i)
-        elif i in came and done["gone"] < AWAY and take_away(conn, root, book, i):
+        elif i in came and done["gone"] < AWAY and _taken_away(conn, root, book, i):
             handled.add(i)
             there.discard(i)
             done["gone"] += 1
@@ -290,10 +290,18 @@ def _round(conn, root, book, done, seconds):
     wants = {i: n for i, n in said["wants"].items() if ID.fullmatch(i) and isinstance(n, int) and not isinstance(n, bool) and 0 < n < 10 ** 9}
     now = {"wants": wants, "waiting": max(0, said["waiting"]), "at": int(time.time()), "team": mark(people), "came": sorted(came)[:KNOWN_IDS], "pending": pending,
            "handled": sorted(handled & (there | {i for i in said["gone"] if isinstance(i, str)})), "asks": asks, "refused": sorted({*refused} - {*pending})}
-    (root / DIR).mkdir(parents=True, exist_ok=True)
     edits._put({**files, root / STATE: json.dumps(now, indent=0) + "\n"})
     done.update(ideas=done["ideas"] + new, changes=done["changes"] + len(files), waiting=now["waiting"], asks=len(asks), left=max(done["left"], left))
     return said["more"] and done["ideas"] < MOST and bool({*pending, *now["refused"]} - {*was["pending"], *was["refused"]})
+
+
+def _taken_away(conn, root, book, i):
+    """take_away() in a sync: what can not be written becomes a question to the owner, and the sync goes on."""
+    try:
+        return take_away(conn, root, book, i)
+    except Refused as e:
+        ui.warn(f"receive: an idea that the team took away could not be taken out: {e}. The desk asks you about it")
+        return None
 
 
 def take_away(conn, root, book, i):
@@ -344,8 +352,8 @@ def tell(conn, root):
     """sync() with its result as one line; False when there was none."""
     try:
         done = sync(conn, root)
-    except (Silent, Broken) as e:
-        ui.warn(f"receive: {e}. What people sent stays on the server until the next time")
+    except (Silent, Broken, Refused, OSError) as e:          # `update` goes on without it, whatever it was
+        ui.warn(f"receive: {str(e).rstrip('.')}. What people sent stays on the server until the next time")
         return False
     print(f"receive: {done['ideas']} idea(s) and {done['changes']} file(s) of changes taken, {done['gone']} taken away; {done['waiting']} wait for the team")
     if done["asks"]:
