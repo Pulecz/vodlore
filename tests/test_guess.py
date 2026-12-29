@@ -139,7 +139,9 @@ def test_the_nearer_the_more_points(page, guess_site):  # noqa: F811
     points = int(told.split(".")[1].split()[0])
     assert 20 < points < 95 and told.startswith(f"It is {NAMES[code]}.") and " km away" in told
     assert page.inner_text("#guess-sum") == f"{points} points" and page.inner_text("#guess-said").startswith(f"It is {NAMES[code]}. {points} points")
-    assert page.locator("#guess-map .there").first.is_visible() and page.locator("#guess-map .way").is_visible()
+    assert page.locator("#guess-map .there").first.is_visible()
+    way = page.locator("#guess-map .way").evaluate("(w) => [getComputedStyle(w).display, w.getTotalLength()]")
+    assert way[0] == "inline" and way[1] > 20, "is_visible() says no to a line that goes straight down: its box has no width"
     before = page.locator("#guess-map .pin").get_attribute("style")
     page.locator("#guess-map").click(position={"x": 60, "y": 60})
     assert page.locator("#guess-map .pin").get_attribute("style") == before, "it is answered"
