@@ -237,10 +237,14 @@ class Receiver(ThreadingHTTPServer):
             self.count(db, who, "send")
             team, ignored = self.is_team(who), db.execute("SELECT 1 FROM ignored WHERE person=?", (person,)).fetchone()
             waits = dict(db.execute("SELECT was='new', COUNT(*) FROM sent WHERE state='waiting' GROUP BY 1"))
-            mine, all_ = db.execute("SELECT TOTAL(size) FILTER (WHERE person=?), TOTAL(size) FROM sent WHERE state!='yes' OR by!=''", (person,)).fetchone()
-            if (not team and sum(waits.values()) >= WAITS or who["is"] == "new" and waits.get(1, 0) >= WAITS_NEW
-                    or mine + size > ROOM["team" if team else who["is"]] or all_ + size > ALL):
+            # Who is ignored has a room of all apart from the others', and the team has only its own.
+            mine, all_ = db.execute("SELECT TOTAL(size) FILTER (WHERE person=?), TOTAL(size) FILTER (WHERE (state='ignored')=?) FROM sent WHERE state!='yes' OR by!=''",
+                                    (person, bool(ignored))).fetchone()
+            if (not team and (sum(waits.values()) >= WAITS or all_ + size > ALL) or who["is"] == "new" and waits.get(1, 0) >= WAITS_NEW
+                    or mine + size > ROOM["team" if team else who["is"]]):
                 raise No(503, "Too much waits already. Try again in a few days.")
+            if ignored and not team and kind == "changes":
+                body = ""                    # they see how many they sent and not which; the size goes on counting for them
             db.execute("INSERT INTO sent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                        (secrets.token_hex(6), self.now(), kind, body, person, who["name"], who["is"], who["since"],
                         "yes" if team else "ignored" if ignored else "waiting",          # who is ignored gets the same answer
@@ -393,6 +397,7 @@ class Receiver(ThreadingHTTPServer):
                 raise No(404, "Nothing of this person is here.")
             db.execute("INSERT OR IGNORE INTO ignored VALUES (?, ?)", (person, name[0]))
             db.execute("UPDATE sent SET state='ignored' WHERE person=? AND (state='waiting' OR state='yes' AND kind='changes')", (person,))
+            db.execute("UPDATE sent SET body='' WHERE person=? AND state='ignored' AND kind='changes'", (person,))
             for (i,) in db.execute("SELECT id FROM sent WHERE person=? AND state='yes'", (person,)).fetchall():
                 self._away(db, i)
         return {}

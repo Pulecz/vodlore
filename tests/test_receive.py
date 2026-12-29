@@ -308,6 +308,36 @@ def test_nobody_fills_the_server(server, monkeypatch):
     assert ben.post("/send", {"file": large(9)})[0] == 503, "the same answer as before"
 
 
+def test_who_is_ignored_takes_no_room_from_the_others(server, monkeypatch):
+    size = len(large().encode())
+    monkeypatch.setattr(receive, "ALL", 7 * size // 2)
+    ben, bob, ana = (Browser(server).login(n) for n in ("Ben", "Bob", "Ana"))
+    assert [ben.post("/send", {"file": large(n)})[0] for n in range(3)] == [200] * 3 and ben.post("/send", {"idea": IDEA})[0] == 200
+    assert bob.post("/send", {"file": large()})[0] == 503, "all together"
+    before = ben.get("/me")
+    ana.post("/ignore", {"person": ana.get("/waiting")[1]["rows"][0]["person"], "on": True})
+    assert ben.get("/me") == before and before[1]["changes"] == 600 and [i["name"] for i in before[1]["waiting"]] == ["Cave town"], "they see no difference"
+    assert [bob.post("/send", {"file": large(n)})[0] for n in range(4)] == [200] * 3 + [503]
+    assert server.read("SELECT TOTAL(LENGTH(body)) FROM sent WHERE state='ignored' AND kind='changes'")[0][0] == 0, "and the text is gone"
+    assert ben.post("/send", {"file": large(9)})[0] == 503, "their own room is as full as it was"
+
+
+def test_the_ignored_have_an_end_of_their_own(server, monkeypatch):
+    ben, ana = Browser(server).login("Ben"), Browser(server).login("Ana")
+    ben.post("/send", {"file": large()})
+    ana.post("/ignore", {"person": ana.get("/waiting")[1]["rows"][0]["person"], "on": True})
+    monkeypatch.setattr(receive, "ALL", 2 * len(large().encode()))
+    assert [ben.post("/send", {"file": large(n)})[0] for n in range(2)] == [200, 503]
+
+
+def test_a_full_room_of_all_does_not_stop_the_team(server, monkeypatch):
+    ben, ana = Browser(server).login("Ben"), Browser(server).login("Ana")
+    monkeypatch.setattr(receive, "ALL", 1)
+    assert ben.post("/send", {"idea": IDEA})[0] == 503 and ana.post("/send", {"idea": IDEA})[0] == 200
+    monkeypatch.setitem(receive.ROOM, "team", 1)
+    assert ana.post("/send", {"idea": IDEA})[0] == 503, "its own room has an end"
+
+
 def test_the_list_of_the_team_stops_and_says_how_many_are_left(server, monkeypatch):
     ben, ana = Browser(server).login("Ben"), Browser(server).login("Ana")
     for n in range(4):

@@ -12,6 +12,9 @@ found new is repaired one by one, each with a test that fails on the code before
 **The length of an address** is asked before anything else is done with it, and its form
 before its host is turned into ASCII, which takes Python very long for a long one.
 
+**The room of people who are ignored** is their own now, and takes nothing from the others.
+The team is stopped only by its own limit. An ignored person still sees what they saw.
+
 ## Key files walked
 - `src/vodlore/diary.py` - `outside`.
 

@@ -2814,12 +2814,13 @@ install. It listens on 127.0.0.1 alone. systemd gives it a user of its own, one 
 MB of memory, and no way to the rest of the server.
 
 **Room for all (D-189).** What lies there is counted in bytes: 1 MB of one person, half
-of that of a new one, 8 MB of one on the team, 50 MB of all together. The list of the
-team and the answer to a sync stop at 2 MB and say that there is more; a sync asks again
-at once, up to 10 times. At most 4 files are read at the same time, and stored text goes
-out without being read, since Python takes four bytes a letter for a text with one
-emoji. Measured with a full server, 32 people who look, 32 who send the largest file,
-the list and a sync at once: 60 MB.
+of that of a new one, 8 MB of one on the team, 50 MB of all together. Who is ignored
+counts in 50 MB apart from those, and the team is stopped by its own limit alone. The
+list of the team and the answer to a sync stop at 2 MB and say that there is more; a sync
+asks again at once, up to 10 times. At most 4 files are read at the same time, and
+stored text goes out without being read, since Python takes four bytes a letter for a
+text with one emoji. Measured with a full server, 32 people who look, 32 who send the
+largest file, the list and a sync at once: 60 MB.
 
 **What somebody can try**, and what stands against it (each row is a test):
 
