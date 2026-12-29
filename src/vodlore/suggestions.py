@@ -27,7 +27,7 @@ MAX_BYTES = 256 * 1024
 MOST = 200                       # changes in one file, as in site/suggest.js
 NAME, TEXT, NOTE = 120, 400, 300        # letters
 IDEA = {"name": 80, "what": 300}        # letters
-LINKS, ADDRESS = 5, 300
+LINKS = 5                        # addresses of one idea
 KIND = {"subtitle": {"video", "t", "was", "now"}, "moment": {"video", "t", "title", "seconds", "tags"},
         "place": {"trip", "of", "at", "name", "lat", "lng"}, "count": {"video", "t", "counter"},
         "challenge": {"trip", "title", "status", "have", "of", "unit", "video", "t"}}
@@ -125,7 +125,7 @@ def idea(data):
     if not isinstance(data.get("country"), str) or not re.fullmatch(r"[A-Z]{2}", data["country"]):
         raise Broken("it names no country")
     links = data.get("links", [])
-    if not isinstance(links, list) or len(links) > LINKS or not all(diary.outside(x) and len(x) <= ADDRESS for x in links):
+    if not isinstance(links, list) or len(links) > LINKS or not all(diary.outside(x) for x in links):
         raise Broken(f"links are at most {LINKS} addresses that begin with https://")
     return {"country": data["country"], **{k: _line(data.get(k, ""), most, "the idea", empty=k != "name") for k, most in IDEA.items()}, "links": links}
 

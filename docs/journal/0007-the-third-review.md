@@ -1,0 +1,23 @@
+# 0007 - The third review
+
+- **Date:** 2026-12-30
+- **Commits:** this commit, and those after it that name this entry
+- **Tier:** 2
+- **Decisions:** none
+
+## What + why
+The review of `ee254f9..a7cb27b` found that the repairs of the second one hold. What it
+found new is repaired one by one, each with a test that fails on the code before.
+
+**The length of an address** is asked before anything else is done with it, and its form
+before its host is turned into ASCII, which takes Python very long for a long one.
+
+## Key files walked
+- `src/vodlore/diary.py` - `outside`.
+
+## Assumptions + risks  (the postmortem ledger)
+- **Assumed:** the program for the server goes online nowhere before these commits were
+  read, too (D-180).
+
+## How to verify
+`make test`; each new test says in its first line or its messages what it holds.

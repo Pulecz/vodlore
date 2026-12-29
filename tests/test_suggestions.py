@@ -7,7 +7,7 @@ import pytest
 
 from tests.helpers import A
 from tests.test_admin import arch, desk, files, pages  # noqa: F401  (fixtures)
-from vodlore import db, edits, fixes, moments, suggestions
+from vodlore import db, diary, edits, fixes, moments, suggestions
 from vodlore.door import Refused
 
 SUBTITLE = {"kind": "subtitle", "video": A, "t": 1.0, "was": "hello world", "now": "hello Koblenz"}
@@ -266,3 +266,16 @@ def test_two_changes_that_look_alike_are_no_file(desk, monkeypatch):  # noqa: F8
 def test_a_number_of_400_digits_is_refused(desk, n):  # noqa: F811
     with pytest.raises(suggestions.Broken, match="a number that can not be"):
         suggestions.parse(text(MOMENT | {"t": 123454321}).replace("123454321", n))
+
+
+def test_a_long_address_is_refused_before_anything_is_done_with_it(monkeypatch):
+    """The encoder of Python goes through a name again for each different letter in it."""
+    worked, good = [], "https://example.org/" + "a" * (diary.ADDRESS - 20)
+    monkeypatch.setattr(diary, "_named", lambda host: worked.append(host) or True)
+    assert len(good) == 300 and diary.outside(good) and worked == ["example.org"]
+    worked.clear()
+    for bad in (good + "a", f"https://{'\u4e00' * 293}", f"https://{'\u4e00' * 64}.org/", "https://a..org/"):
+        assert not diary.outside(bad)
+        with pytest.raises(diary.Broken, match="links are at most 5 addresses"):
+            suggestions.idea({"country": "GE", "name": "Cave town", "links": [bad]})
+    assert worked == []

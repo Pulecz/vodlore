@@ -24,7 +24,7 @@ from urllib.parse import unquote
 from . import diary, places, takeout, team, ui
 from .diary import Broken
 from .moments import seconds
-from .suggestions import ADDRESS, IDEA, LINKS
+from .suggestions import IDEA, LINKS
 
 FILE = diary.DIR / "ideas.toml"
 FIRST = "# Ideas for the countries, each with the yes of the team: \"Ideas\" in the manual."
@@ -64,7 +64,7 @@ def parse(text):
         if not isinstance(idea["id"], str) or not re.fullmatch(r"([0-9a-f]{12})?", idea["id"]):
             raise Broken(f"{where}: id is what the program wrote; take the line out")
         links = b.get("links", [])
-        if not isinstance(links, list) or len(links) > LINKS or not all(diary.outside(x) and len(x) <= ADDRESS for x in links):
+        if not isinstance(links, list) or len(links) > LINKS or not all(diary.outside(x) for x in links):
             raise Broken(f"{where}: links are at most {LINKS} addresses that begin with https://")
         video, t = b.get("video"), None
         if (video is None) != (b.get("t") is None):

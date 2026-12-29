@@ -11,6 +11,7 @@ DIR = Path("data") / "diary"
 LATEST = 10 ** 6              # seconds, 11 days: a later second is in no stream
 YID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
 OUTSIDE_RE = re.compile(r"https://[^\s\"'<>\\/?#]+(?:[/?#][^\s\"'<>\\]*)?")
+ADDRESS = 300                   # letters of an address
 HOST_RE = re.compile(r"(?:[^\W_](?:[\w-]{0,61}\w)?\.)+(?:[^\W\d_]{2,63}|xn--[a-z0-9-]{1,59})\.?", re.I)
 JOINERS = "\u200c\u200d"        # they stand inside the words of some languages, and make one emoji out of several
 # These three stand here and not where they are used, because the program on the server (receive.py) reads what
@@ -77,15 +78,21 @@ def visible(text):
 
 def outside(href):
     """Whether every browser can open this address: https, a host with a name, a port that there is. `new URL` in
-    the pages takes less than OUTSIDE_RE."""
-    if not isinstance(href, str) or not OUTSIDE_RE.fullmatch(href) or not href.isprintable():
+    the pages takes less than OUTSIDE_RE. The length is asked before anything else, and the form before `_named`."""
+    if not isinstance(href, str) or len(href) > ADDRESS or not OUTSIDE_RE.fullmatch(href) or not href.isprintable():
         return False
     host, _, port = re.split(r"[/?#]", href[8:], maxsplit=1)[0].partition(":")
+    return bool(HOST_RE.fullmatch(host)) and bool(re.fullmatch(r"\d{0,5}", port, re.A)) and int(port or 0) < 65536 and _named(host)
+
+
+def _named(host):
+    """Whether a host has a form in ASCII. Python's own code for that takes four times as long for twice the letters:
+    minutes for a name as long as what somebody may send."""
     try:
         host.encode("idna").decode("idna")
     except UnicodeError:
         return False
-    return bool(HOST_RE.fullmatch(host)) and bool(re.fullmatch(r"\d{0,5}", port, re.A)) and int(port or 0) < 65536
+    return True
 
 
 def quoted(text):

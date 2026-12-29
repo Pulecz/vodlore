@@ -69,7 +69,7 @@ class IdeaList:
             raise Refused(422, "What is it called?", "idea-name")
         links = asked.get("links")
         links = [x for x in links.split() if x] if isinstance(links, str) else []
-        if len(links) > ideas.LINKS or not all(diary.outside(x) and len(x) <= ideas.ADDRESS for x in links):
+        if len(links) > ideas.LINKS or not all(diary.outside(x) for x in links):
             raise Refused(422, f"At most {ideas.LINKS} addresses, one in a line, and each begins with https://", "idea-links")
         with self.desk.db() as conn:
             blocked, was = takeout.blocked_of(conn), ref and (ref.get("id") or ideas.id_of(conn, ref["country"], ref["name"].strip()))

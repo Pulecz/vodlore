@@ -2833,7 +2833,7 @@ the list and a sync at once: 60 MB.
 | many new accounts | behind all others, 3 times a day each, and room is kept for the others |
 | many old accounts, or a member who sends nonsense | 20 times a day; ignore, which takes back everything of that person |
 | a member who sends the largest files until nothing works | 1 MB of one person, 50 MB of all, lists that stop at 2 MB |
-| a link that no browser can open, so that the page breaks | host and port are looked at when it is sent, and the page leaves out what it can not read |
+| a link that no browser can open, so that the page breaks, or one so long that reading it takes minutes | its length is asked first, then its form, then host and port; the page leaves out what it can not read |
 | somebody of the team who turns, or whose Discord is stolen | off the list, and it ends with the next sync; each answer has a name |
 | somebody who wants to know where a night was | a refusal is never explained, and only the team sees the list |
 | a flood of connections | nginx in front, 32 requests at a time, 10 seconds for a silent one |
