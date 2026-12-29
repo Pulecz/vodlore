@@ -8,7 +8,7 @@ basemap. This adds 206 Partial Content so `make serve` behaves like nginx.
     python serve.py [--port 8000] [--dir site]
 """
 
-import argparse, gzip, http.server, io, os, sys, threading, urllib.parse
+import argparse, contextlib, gzip, http.server, io, os, sys, threading, urllib.parse
 from collections import OrderedDict
 from functools import partial
 
@@ -158,7 +158,12 @@ def run(directory, port=8000, lan=False):
     if not os.path.isdir(directory):
         sys.exit(f"no such directory: {directory} (run `vodlore export` first?)")
     handler = partial(LanHandler if lan else RangeHandler, directory=str(directory))
-    with http.server.ThreadingHTTPServer(("" if lan else "127.0.0.1", port), handler) as httpd:
+    from .door import _held
+    try:                                 # "localhost" is ::1 first, and somebody else on this computer could answer there
+        twin = None if lan else _held(port)
+    except OSError as e:
+        sys.exit(f"serve: port {port} of ::1 is taken ({e.strerror}), and a browser asks there first; use --port with another number")
+    with twin or contextlib.nullcontext(), http.server.ThreadingHTTPServer(("" if lan else "127.0.0.1", port), handler) as httpd:
         print(f"serving {directory}/ at http://localhost:{port} (Range-capable; "
               f"pages need HTTP, never file://)", file=sys.stderr)
         print("everybody in your network can open it, at this computer's address" if lan else

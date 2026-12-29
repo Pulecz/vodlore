@@ -3,17 +3,20 @@
 `vodlore receive setup` makes a key and the files for the server. `vodlore receive sync`, and each `update`, tells
 the server who is on the team and which ideas the archive has, and takes what the team said yes to:
 
-    an idea      into data/diary/ideas.toml, with an Undo on the desk
+    an idea      into data/diary/ideas.toml, with an Undo on the desk. What the team takes away goes the same way: a few
+                 at a time, and only what came from the server. For the others the desk asks
     changes      into data/suggestions/, where the desk asks about each of them like about a file of a helper
 
 This side asks and the server answers, never the other way round. The server can be taken over, so what it says
 is read like the file of a stranger."""
 
 import hashlib
+import http.client
 import json
 import os
 import re
 import secrets
+import threading
 import time
 import tomllib
 import urllib.error
@@ -23,13 +26,17 @@ from pathlib import Path
 
 from . import edits, goal, ideas, places, suggestions, takeout, ui
 from .diary import Broken
+from .door import Refused
 from .receive import ID
-from .team import DIR, STATE, state, team
+from .team import DIR, STATE, mark, state, team
 
 KEYS = DIR / "key.toml"
 FILES = "for-the-server"                 # below DIR
 PARTS = ("__init__.py", "diary.py", "suggestions.py", "receive.py")          # what goes to the server, and nothing else
 MOST, ANSWER, WAIT = 500, 8 * 1024 * 1024, 20       # things of one kind in a sync; bytes and seconds of an answer
+ROUNDS, AT_MOST = 10, 90                 # answers of one sync, and seconds for all of them
+AWAY = 5                                 # ideas that a sync takes away without the owner
+KNOWN_IDS = 20_000                       # of ideas that came from the server
 SITE_RE = re.compile(r"https://[A-Za-z0-9.-]+(:\d+)?/([A-Za-z0-9._-]+/)*")
 
 
@@ -89,6 +96,7 @@ StateDirectoryMode=0700
 Restart=on-failure
 RestartSec=5
 MemoryMax=128M
+Environment=MALLOC_ARENA_MAX=2
 TasksMax=200
 LimitNOFILE=1024
 CapabilityBoundingSet=
@@ -139,7 +147,7 @@ location ^~ {path}send/ {{
 # The computer of the owner has a key instead of the password of the site.
 location = {path}send/sync {{
     auth_basic off;
-    limit_req zone=receive burst=5 nodelay;
+    limit_req zone=receive burst=20 nodelay;
     client_max_body_size 8m;
     proxy_pass http://127.0.0.1:8437/sync;
     proxy_set_header Host $host;
@@ -175,20 +183,39 @@ class Silent(Exception):
     """The server gave no answer that can be used; the text says why."""
 
 
-def _ask(keys, said):
+def _ask(keys, said, seconds):
+    """The answer to one question, or Silent. A thread asks, since the timeout of a connection begins anew with each
+    byte: a server that sends one now and then would hold the archive for ever."""
+    got = []
+    asker = threading.Thread(target=lambda: got.append(_answer(keys, said, time.monotonic() + seconds)), daemon=True)
+    asker.start()
+    asker.join(seconds)
+    if not got:
+        raise Silent(f"no answer in {seconds:.0f} seconds")
+    if isinstance(got[0], Silent):
+        raise got[0]
+    return got[0]
+
+
+def _answer(keys, said, end):
     ask = urllib.request.Request(f"{keys['site']}send/sync", json.dumps(said).encode(), {"X-Key": keys['key'], "Content-Type": "application/json", "User-Agent": "receive-sync"})
     try:
         with urllib.request.build_opener(_Straight).open(ask, timeout=WAIT) as r:
-            got = r.read(ANSWER + 1)
-        found = json.loads(got) if len(got) <= ANSWER else None
-        if not isinstance(found, dict) or not all(isinstance(found.get(k), t) for k, t in (("ideas", list), ("changes", list), ("wants", dict), ("gone", list), ("waiting", int))):
+            parts, size = [], 0
+            while part := r.read1(65536):
+                parts.append(part)
+                size += len(part)
+                if size > ANSWER or time.monotonic() > end:
+                    raise ValueError("it does not end")
+        found = json.loads(b"".join(parts))
+        if not isinstance(found, dict) or not all(isinstance(found.get(k), t) for k, t in (("ideas", list), ("changes", list), ("wants", dict), ("gone", list), ("waiting", int), ("more", bool))):
             raise ValueError
         return found
     except urllib.error.HTTPError as e:
         e.close()
-        raise Silent({401: "it does not know the key of this archive", 404: "there is no such program at this address", 502: "the program does not run"}.get(e.code, f"it answered {e.code}"))
-    except (OSError, ValueError, RecursionError) as e:
-        raise Silent(f"no answer ({getattr(e, 'reason', None) or type(e).__name__})")
+        return Silent({401: "it does not know the key of this archive", 404: "there is no such program at this address", 502: "the program does not run"}.get(e.code, f"it answered {e.code}"))
+    except (OSError, ValueError, RecursionError, http.client.HTTPException) as e:
+        return Silent(f"no answer ({getattr(e, 'reason', None) or type(e).__name__})")
 
 
 def site(root):
@@ -196,53 +223,99 @@ def site(root):
 
 
 def sync(conn, root, book=None):
-    """Tell the server, take what the team said yes to. {"ideas", "changes", "gone", "waiting"}: how many.
-    Raises Silent, and Broken for a file of the archive that can not be read: then nothing was asked."""
-    root, keys, was = Path(root), _keys(root), state(root)
-    people, found, never, blocked = team(root), ideas.read(root), set(goal.never(root)), takeout.blocked_of(conn)
+    """Tell the server, take what the team said yes to. {"ideas", "changes", "gone", "waiting", "asks", "left"}: how many.
+    Raises Silent when nothing was taken, and Broken for a file of the archive that can not be read: then nothing was
+    asked. What does not fit into one answer is asked for at once, up to ROUNDS times."""
+    root, end = Path(root), time.monotonic() + AT_MOST
+    done = {"ideas": 0, "changes": 0, "gone": 0, "waiting": 0, "asks": 0, "left": 0}
+    for n in range(ROUNDS):
+        try:
+            more = _round(conn, root, book or edits.Edits(root), done, min(WAIT, max(1, end - time.monotonic())))
+        except Silent:
+            if n == 0:
+                raise
+            break                      # what came before is taken; the rest comes the next time
+        if not more or time.monotonic() > end:
+            break
+    return done
+
+
+def _round(conn, root, book, done, seconds):
+    """One question and what its answer brings; True when there is more to come. Each file is written before the state
+    says so. Cut off between the two, the next sync finds the idea in the archive, or without the one that was taken away."""
+    keys, was = _keys(root), state(root)
+    people, found, never, blocked = team(root), ideas.known(conn, root), set(goal.never(root)), takeout.blocked_of(conn)
+    came, there = {*was["came"]}, {i["id"] for i in found}
     hidden = {i["id"] for i in found if ideas.hidden(i, blocked)}
-    there = {i["id"] for i in found}
+    # Of what the site hides, only that is named which the server had first: the id of another one is nothing it knows.
     said = _ask(keys, {"team": [[p["number"], p["name"]] for p in people], "ideas": [[i["id"], i["country"], i["name"]] for i in found if i["id"] not in hidden],
-                       "countries": sorted(places.world().keys() - never), "got": sorted({*was["pending"]} - there | hidden), "back": [i for i in was["handled"] if i in there]})
-    new, files, pending = [], {}, []
-    for x in said["ideas"][:MOST]:
+                       "countries": sorted(places.world().keys() - never), "got": sorted({*was["pending"]} - there | hidden & came), "back": [i for i in was["handled"] if i in there]}, seconds)
+    files, pending, new, left = {}, [], 0, 0
+    for x in said["ideas"][:MOST - done["ideas"]]:
         idea = _idea(x)
-        if not idea:
-            continue
-        pending.append(idea["id"])                    # also one that is not wanted: the server lets go of it
-        if idea["id"] not in there and idea["country"] in places.world() and idea["country"] not in never:
-            new.append(idea)
+        if idea and idea["id"] not in there and idea["country"] in places.world() and idea["country"] not in never:
+            try:
+                book.make(f"Sent: {idea['name']}", [("idea", str(ideas.FILE), [], [idea])], group="sent")
+            except Refused as e:
+                ui.warn(f"receive: the idea \"{idea['name']}\" could not be written and stays on the server: {e}")
+                idea = None
+            else:
+                there.add(idea["id"])
+                came.add(idea["id"])                # only what is new here: a server could name the id of an idea of the owner
+                new += 1
+        if idea:
+            pending.append(idea["id"])                # also one that is not wanted: the server lets go of it
+        else:
+            left += 1
     for x in said["changes"][:MOST]:
         if box := _changes(x):
             pending.append(x["id"])
             files[root / suggestions.DIR / f"sent-{x['id']}.json"] = json.dumps(box, ensure_ascii=False) + "\n"
-    gone = [i for i in said["gone"][:MOST] if isinstance(i, str) and i in there and i not in was["handled"]]
+        else:
+            left += 1
+    handled, asks = {*was["handled"]}, []
+    for i in dict.fromkeys(i for i in said["gone"] if isinstance(i, str) and i not in handled and (i in there or i in came)):
+        if i not in there:                           # taken away before the last sync was cut off
+            handled.add(i)
+        elif i in came and done["gone"] < AWAY and take_away(conn, root, book, i):
+            handled.add(i)
+            there.discard(i)
+            done["gone"] += 1
+        else:
+            asks.append(i)
     wants = {i: n for i, n in said["wants"].items() if ID.fullmatch(i) and isinstance(n, int) and not isinstance(n, bool) and 0 < n < 10 ** 9}
-    # First what was taken, then the taking: cut off between the two, the next sync brings it once more.
-    now = {"wants": wants, "waiting": max(0, said["waiting"]), "at": int(time.time()), "pending": pending, "handled": sorted({*was["handled"], *gone} & (there | {*gone}))}
+    now = {"wants": wants, "waiting": max(0, said["waiting"]), "at": int(time.time()), "team": mark(people), "came": sorted(came)[:KNOWN_IDS], "pending": pending,
+           "handled": sorted(handled & (there | {i for i in said["gone"] if isinstance(i, str)})), "asks": asks}
     (root / DIR).mkdir(parents=True, exist_ok=True)
     edits._put({**files, root / STATE: json.dumps(now, indent=0) + "\n"})
-    book = book or edits.Edits(root)
-    for idea in new:
-        book.make(f"Sent by {idea['by']}: {idea['name']}", [("idea", str(ideas.FILE), [], [idea])], group="sent")
-    for i in gone:
-        text = edits._text(root / ideas.FILE) or ""
-        block = next((b for b, x in zip(edits.KINDS["idea"].entries(text), ideas.parse(text)) if x["id"] == i), None)
-        if block:
-            book.make(f"Taken away by the team: {block['name']}", [("idea", str(ideas.FILE), [block], [])], group="sent")
-    return {"ideas": len(new), "changes": len(files), "gone": len(gone), "waiting": now["waiting"]}
+    done.update(ideas=done["ideas"] + new, changes=done["changes"] + len(files), waiting=now["waiting"], asks=len(asks), left=max(done["left"], left))
+    return said["more"] and done["ideas"] < MOST and bool({*pending} - {*was["pending"]})
+
+
+def take_away(conn, root, book, i):
+    """One idea out of the file, as a change with its Undo; the number of that change, None without such an idea."""
+    text = edits._text(Path(root) / ideas.FILE) or ""
+    block = next((b for b, x in zip(edits.KINDS["idea"].entries(text), ideas.known(conn, root)) if x["id"] == i), None)
+    return block and book.make(f"Taken away by the team: {block['name']}", [("idea", str(ideas.FILE), [block], [])], group="sent-away")["id"]
+
+
+def settle(root, i):
+    """The owner answered an idea of "asks": it is gone, or it stays and the server is told with the next sync."""
+    now = state(root)
+    now["asks"] = [x for x in now["asks"] if x != i]
+    now["handled"] = sorted({*now["handled"], i})
+    edits._put({Path(root) / STATE: json.dumps(now, indent=0) + "\n"})
 
 
 def _idea(x):
     """A block for ideas.toml, or None for one that no server of ours would send."""
     try:
-        idea = suggestions.idea({k: v for k, v in x.items() if k not in ("id", "by")})
-        by = suggestions._line(x["by"], 60, "by")
-        if not ID.fullmatch(x["id"]):
+        idea, by = suggestions.idea(x["idea"]), suggestions._line(x["by"], 60, "by", empty=True)
+        if x.keys() - {"id", "by", "idea"} or not ID.fullmatch(x["id"]):
             return None
     except (Broken, AttributeError, KeyError, TypeError):
         return None
-    return {"id": x["id"], **{k: v for k, v in idea.items() if v}, "by": by}
+    return {"id": x["id"], **{k: v for k, v in idea.items() if v}} | ({"by": by} if by else {})
 
 
 def _changes(x):
@@ -265,6 +338,10 @@ def tell(conn, root):
         ui.warn(f"receive: {e}. What people sent stays on the server until the next time")
         return False
     print(f"receive: {done['ideas']} idea(s) and {done['changes']} file(s) of changes taken, {done['gone']} taken away; {done['waiting']} wait for the team")
+    if done["asks"]:
+        print(f"receive: the team wants {done['asks']} more taken away; the desk asks you about them on the page \"Ideas\"")
+    if done["left"]:
+        ui.warn(f"receive: {done['left']} thing(s) could not be taken and stay on the server")
     return True
 
 

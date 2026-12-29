@@ -326,6 +326,14 @@ def test_the_id_of_a_counter_does_not_tell_its_name(desk, arch):  # noqa: F811
     assert "- one more for \"laughs\"" in desk.inbox.list()["answers"][0]["text"], "nor does the answer to the helper"
 
 
+def test_a_counter_that_is_not_shown_is_not_named_to_a_helper(desk, arch):  # noqa: F811
+    make(desk, name="Rude words", every=False, words=[], show=False)
+    send(desk, COUNT | {"counter": "rude-words"})
+    desk.inbox.accept({"key": keys(desk)["Count"]})
+    text = desk.inbox.list()["answers"][0]["text"]
+    assert "- one more for \"a counter\"" in text and "Rude" not in text
+
+
 @pytest.mark.parametrize("change, why", [
     (COUNT | {"counter": "gone"}, "no such counter"), (COUNT | {"t": 5000}, "not that long"), (DARE | {"trip": "gone"}, "no such trip"),
     (DARE | {"video": B}, "not part of the trip")])

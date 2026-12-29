@@ -290,6 +290,32 @@ class Cuts:
         return self._with(text, entry["video"], have)
 
 
+class Whole:
+    """A file that comes and goes as a whole: a fan's map, or the list of streams that was made of it. The log
+    keeps only its checksum; the text waits in `ready` until it is written."""
+    first, ready = "\0", {}
+
+    @classmethod
+    def entry(cls, text):
+        cls.ready[_sha(text)] = text
+        return {"sha1": _sha(text)}
+
+    @staticmethod
+    def check(text):
+        pass
+
+    def entries(self, text):
+        return [{"sha1": _sha(text)}] if text else []
+
+    def take(self, text, entry):
+        return ""
+
+    def add(self, text, entry):
+        if text or entry["sha1"] not in self.ready:
+            raise ValueError("it is there already" if text else "this map has to be loaded again")
+        return self.ready.pop(entry["sha1"])
+
+
 class Field:
     """One key of the videos in overrides.toml; an entry is one stream with its value."""
 
@@ -330,9 +356,26 @@ KINDS = {
     "sight": Blocks("sight", sights.FIRST, sights.parse),
     "idea": Placed("idea", ideas.FIRST, ideas.parse),
     "person": Blocks("person", team.FIRST, team.parse_team),
-    "wish": Blocks("wish", wishes.FIRST, wishes.parse), "visit": Visits(), "town": Towns(), **{f"tick {p}": Ticks(p) for p in checks.POINTS}, "line": Lines(), "cut": Cuts(), "member": Members(), **{k: Field(k) for k in ("title", "date", "hidden")},
+    "wish": Blocks("wish", wishes.FIRST, wishes.parse), "visit": Visits(), "town": Towns(), **{f"tick {p}": Ticks(p) for p in checks.POINTS}, "line": Lines(), "whole": Whole(), "cut": Cuts(), "member": Members(), **{k: Field(k) for k in ("title", "date", "hidden")},
 }
+_YID, _SLUG = "[A-Za-z0-9_-]{11}", "[a-z0-9-]{1,64}"
+# The only files that a change of each kind writes. The log lies in the archive, and an archive can come from
+# somebody else: without this, "Undo" writes or deletes whatever file its log names.
+WHERE = {k: re.compile(v) for k, v in {
+    **{k: re.escape(str(p)) for k, p in {
+        "private": nights.FILE, "moment": moments.FILE, "counter": counters.FILE, "count": counters.FILE, "challenge": recap.FILE, "words": recap.FILE,
+        "goal": goal.FILE, "own": goal.FILE, "never": goal.FILE, "sight": sights.FILE, "idea": ideas.FILE, "person": team.TEAM, "wish": wishes.FILE,
+        "visit": places.FILE, "town": towns.FILE, "cut": overrides.FILE, "title": overrides.FILE, "date": overrides.FILE, "hidden": overrides.FILE,
+        **{f"tick {p}": checks.DIR / f"{p}.toml" for p in checks.POINTS}}.items()},
+    "fix": f"{fixes.DIR}/{_YID}[.]toml", "chapter": f"{chapters.DIR}/{_YID}[.]toml", "member": f"{collections.DIR}/{_SLUG}[.]toml",
+    "place": f"{geo.DIR}/{_SLUG}/{re.escape(geo.HAND_PLACES)}", "line": f"{geo.DIR}/{_SLUG}/{re.escape(geo.HAND_LINES)}",
+    "whole": f"{geo.DIR}/{_SLUG}/map-[A-Za-z0-9_-]{{1,16}}[.]kml|{collections.DIR}/{_SLUG}[.]toml"}.items()}
 BROKEN = (collections._Broken, diary.Broken, geo.GeoError, nights.PrivateError, overrides._Broken, ValueError, KeyError, TypeError)
+
+
+def _may(kind, name):
+    """Whether a change of this kind may write this file."""
+    return isinstance(kind, str) and isinstance(name, str) and kind in WHERE and WHERE[kind].fullmatch(name) is not None
 
 
 # --- changing files ------------------------------------------------------------------------
@@ -506,6 +549,8 @@ class Edits:
     def _make(self, what, changes, index, answer, group):
         files, told = {}, []
         for kind, name, drop, add in changes:
+            if not _may(kind, str(name)):
+                raise ValueError(f"{kind} writes no file {name}")
             path = self.root / name
             old = files[path] if path in files else _text(path)
             files[path] = _changed(kind, name, old, drop, add)
@@ -527,6 +572,8 @@ class Edits:
         files = {}
         for item in sorted((i for i in log if i["id"] in ids and not i["undone"]), key=lambda i: -i["id"]):
             for f in reversed(item["files"]):               # one change may write a file twice
+                if not _may(f["kind"], f["path"]):
+                    raise Refused(409, f"{LOG} names a file that no change of the desk writes. Nothing was taken back. Is this archive from somebody else?")
                 path = self.root / f["path"]
                 now = files[path] if path in files else _text(path)
                 if f["before"] is None and _sha(now) == f["after"]:

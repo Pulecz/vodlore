@@ -2,7 +2,7 @@
 // countries visited (countries.js).
 // The only page that loads the map library (vendor/). Everything comes from this host:
 // tiles are PMTiles files under data/tiles/, read in byte ranges.
-// URL params (?c= trip slug, &d= day; ?v=countries, &y= year) are the permalink API - never
+// URL params (?c= trip slug, &d= day, &q= a word said on it; ?v=countries, &y= year) are the permalink API - never
 // rename them.
 "use strict";
 
@@ -83,6 +83,13 @@ function tileFile(name) {
       playText: byId("play-years").lastElementChild, slider: byId("year"), first: byId("year-first"),
       last: byId("year-last"), said: byId("year-said"), passedKey: byId("passed-key") } }) : null;
   if (view === "countries") await countries.load();
+  const words = mountWordMap({ meta, videos, css, names: (t) => places.get(t), onAsk: (text) => { query = text; address(); lookFor(); },
+    onDay: (d) => {
+      const press = trip.days[d] ? open(trip, d === day ? null : d) : null;
+      if (press) words.mark(day, true);
+      else byId("days").querySelector(`[data-day="${d}"]`).scrollIntoView({ block: "nearest" });
+    }, onChange: redraw });
+  let query = params.get("q") || "";        // the word, kept while somebody goes from trip to trip
   const map = makeMap();
   const globe = map && mountTurning();
   let paintBackground = () => {};
@@ -135,6 +142,7 @@ function tileFile(name) {
       routes: { type: "geojson", data: routes() },
       labels: { type: "geojson", data: labels() },
       places: { type: "geojson", data: dots() },
+      said: { type: "geojson", data: words.collect() },
     };
     const flavor = { ...basemaps.namedFlavor(dark ? "dark" : "light"),
       background: css("--sea"), water: css("--sea"), earth: css("--panel") };
@@ -204,10 +212,12 @@ function tileFile(name) {
         paint: { "line-color": css("--trip"), "line-opacity": lineOpacity(), "line-dasharray": [2, 1.6],
           "line-width": ["interpolate", ["linear"], ["zoom"], 1, 1.5, 6, 3] } },
       { id: "place", type: "circle", source: "places", filter: ["==", ["get", "on"], 0],
+        layout: { visibility: words.any() ? "none" : "visible" },
         paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 2.5, 9, 6],
           "circle-color": css("--sea"), "circle-opacity": 0.5,
           "circle-stroke-color": css("--muted"), "circle-stroke-width": 2 } },
       { id: "moment", type: "circle", source: "places", filter: ["==", ["get", "on"], 1],
+        layout: { visibility: words.any() ? "none" : "visible" },
         // Far out a long trip has a moment every few pixels: beads inside the line, not over it.
         paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 7.5, 1.2, 9.5, 8],
           "circle-color": css("--accent"), "circle-stroke-color": css("--sea"),
@@ -215,6 +225,7 @@ function tileFile(name) {
       { id: "chosen", type: "circle", source: "places", filter: ["==", ["get", "i"], -1],
         paint: { "circle-radius": 11, "circle-color": css("--accent"),
           "circle-stroke-color": css("--fg"), "circle-stroke-width": 3 } },
+      ...words.layers(),
       { id: "start", type: "circle", source: "labels",
         paint: { "circle-radius": ["match", ["get", "kind"], "day", 5, 7],
           "circle-color": ["match", ["get", "kind"], "day", css("--fg"), css("--trip")] } },
@@ -258,7 +269,7 @@ function tileFile(name) {
     }).observe(byId("map"));
     m.on("resize", () => { if (aim && view === "trips") fit(aim, false); });
     m.on("style.load", () => { if (view === "countries") countries.paint(m); });
-    for (const layer of ["moment", "place", "route", "guess", "start", "country"]) {
+    for (const layer of ["moment", "place", "said", "route", "guess", "start", "country"]) {
       m.on("mouseenter", layer, () => { m.getCanvas().style.cursor = "pointer"; });
       m.on("mouseleave", layer, () => { m.getCanvas().style.cursor = ""; });
     }
@@ -286,9 +297,10 @@ function tileFile(name) {
         return;
       }
       const near = [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]];
-      const hit = m.queryRenderedFeatures(near, { layers: ["moment", "place", "start", "route", "guess"] })[0];
+      const hit = m.queryRenderedFeatures(near, { layers: ["said", "moment", "place", "start", "route", "guess"] })[0];
       if (!hit) return;
       const p = hit.properties;
+      if (p.said != null) { openSaid(p.said); return; }
       if (p.i != null) openPlace(p.i);
       else if (!trip) open(trips.find((t) => t.slug === p.trip), null);
       else if (p.kind !== "day" && p.trip !== trip.slug) open(trips.find((t) => t.slug === p.trip), null);
@@ -457,6 +469,12 @@ function tileFile(name) {
     const put = (id, data) => { const s = map.getSource(id); if (s) s.setData(data); };
     put("labels", labels());
     put("places", dots());
+    put("said", words.collect());
+    for (const { id, paint } of words.layers()) if (map.getLayer(id)) for (const [k, v] of Object.entries(paint)) map.setPaintProperty(id, k, v);
+    for (const id of ["place", "moment"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", words.any() ? "none" : "visible");
+    byId("said-key").hidden = !words.any();
+    byId("said-key").lastElementChild.textContent = say("said here: {word}", { word: words.asked() });
+    for (const id of ["moment-key", "place-key"]) byId(id).hidden = words.any();
     for (const id of ["route", "guess"]) if (map.getLayer(id)) map.setPaintProperty(id, "line-opacity", lineOpacity());
   }
 
@@ -471,12 +489,10 @@ function tileFile(name) {
   // --- opening a trip, a day, a place ------------------------------------------------
 
   async function open(t, d, animate = true) {
+    const other = t !== trip || !words.asked() && query;
     [trip, day] = [t, d];
     if (globe) globe.stop();
-    const p = new URLSearchParams();
-    if (trip) p.set("c", trip.slug);
-    if (day) p.set("d", day);
-    history.replaceState(null, "", p.size ? `?${p}` : location.pathname);
+    address();
     if (popup) popup.remove();
     for (const b of byId("pills").children) {
       b.setAttribute("aria-pressed", String(b.dataset.trip === (trip ? trip.slug : "")));
@@ -491,9 +507,32 @@ function tileFile(name) {
       places.set(t, await loadData(`geo/${trip.slug}/markers.json`, []));
       if (trip !== t) return;                 // another trip was opened meanwhile
     }
+    words.mark(day);
     redraw();
     renderSide();
     if (trip) await loadFull(trip);
+    if (other && trip === t) await lookFor();
+  }
+
+  function address() {
+    const p = new URLSearchParams();
+    if (trip) p.set("c", trip.slug);
+    if (day) p.set("d", day);
+    if (query) p.set("q", query);
+    history.replaceState(null, "", p.size ? `?${p}` : location.pathname);
+  }
+
+  // The word on the open trip, on the lines as they are drawn here.
+  function lookFor() {
+    if (popup) popup.remove();
+    return words.ask(trip, trip ? query : "", trip && full.has(trip) ? fineDays(trip.days, full.get(trip).features) : null);
+  }
+
+  function openSaid(i) {
+    if (popup) popup.remove();
+    popup = new maplibregl.Popup({ maxWidth: "340px", offset: 12 }).setLngLat(words.at(i)).setDOMContent(words.card(i)).addTo(map);
+    showWhole();
+    popup.on("close", () => { popup = null; });
   }
 
   function openPlace(i, only) {
@@ -593,7 +632,7 @@ function tileFile(name) {
     }
     const fan = fanLine(trip);
     if (fan) head.append(fan);
-    side.appendChild(head);
+    side.append(head, words.box);
     const order = Object.keys(trip.videos).map(Number)
       .sort((a, b) => (trip.videos[a].part || 0) - (trip.videos[b].part || 0) || a - b);
     const moments = {};         // day -> [[order of its video, second, video id, place], ...]
@@ -615,7 +654,7 @@ function tileFile(name) {
         (moments[d] || []).sort((a, b) => a[0] - b[0] || a[1] - b[1])));
     }
     const chosen = day && side.querySelector(`[data-day="${day}"]`);
-    if (chosen) side.scrollTop = chosen.offsetTop - side.offsetTop;  // never scrolls the page
+    if (chosen && !query) side.scrollTop = chosen.offsetTop - side.offsetTop;  // never scrolls the page; with a word its bars stay in sight
   }
 
   function dayBlock(d, ids, moments) {

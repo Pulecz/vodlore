@@ -10,7 +10,7 @@ sync appends commented lines and never touches curated entries.
 import datetime, difflib, json, re, time, tomllib
 from pathlib import Path
 
-from . import diary, ui
+from . import db, diary, ui
 from .fetch import RateLimitHalt, is_bot_challenge, run_ytdlp
 from .tokenizer import fold
 
@@ -250,9 +250,12 @@ def _playlist_candidates(conn, url, adopt, ytdlp, cfg, now):
         if not line.strip():
             continue
         e = json.loads(line)
-        yid, title = e.get("id"), e.get("title")
-        if not yid:
+        yid = e.get("id") if isinstance(e, dict) else None
+        if not isinstance(yid, str) or not YID_RE.fullmatch(yid):          # it becomes the name of files
+            if yid:
+                ui.warn(f"playlist: {str(yid)[:40]!r} is no id of a video, left out")
             continue
+        title, _, channel, _ = db.of_info(e)
         if title in ("[Private video]", "[Deleted video]"):
             ui.warn(f"playlist entry {yid} is {title} - skipped")
             continue
@@ -266,7 +269,7 @@ def _playlist_candidates(conn, url, adopt, ytdlp, cfg, now):
                 continue
             conn.execute("INSERT INTO videos (youtube_id, title, channel_name, "
                          "first_seen_at) VALUES (?,?,?,?)",
-                         (yid, title, e.get("channel") or e.get("uploader"), now))
+                         (yid, title, channel, now))
             conn.commit()
             row = (title, None, None)
         cands.append((yid, row[0], row[1], row[2]))
@@ -352,7 +355,7 @@ def _sync(path, slug, cands, playlist, now):
              f"uncomment to adopt ---"]
     for yid, title, date in fresh:
         block += ["# [[videos]]", f'# youtube_id = "{yid}"',
-                  f"# # {date or 'undated'}  {(title or '')[:70]}"]
+                  f"# # {diary.comment(date, (title or '')[:70])}"]
     path.write_text(text.rstrip("\n") + "\n" + "\n".join(block) + "\n", encoding="utf-8")
     print(f"{path}: appended {len(fresh)} commented suggestion(s) - curated entries "
           f"untouched")

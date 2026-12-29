@@ -238,16 +238,18 @@ def _countries(conn, vids, first_seen):
 def _challenges(conn, waiting, blocked, quiet, cid=None, year=None):
     """Those of a trip, or of a year: the year of its moment, without one that of the trip's last
     stream. A challenge whose moment is cut, waits, or belongs to a video that left the site
-    goes with it: its title tells the same. One without a moment needs a stream of its trip that may be seen."""
+    goes with it: its title tells the same. One without a moment needs a stream of its trip that may be seen, and
+    words about a hotel in it wait as long as a stream of the trip is new."""
     out, of_year = [], (f"substr(COALESCE({EFF_DATE}, (SELECT MAX(COALESCE(x.date_override, x.stream_date)) FROM video_collections vc "
                         "JOIN videos x ON x.id=vc.video_id WHERE vc.collection_id=c.collection_id AND x.off_site=0)), 1, 4)=?")
-    seen = {trip for trip, vid in conn.execute("SELECT collection_id, video_id FROM video_collections JOIN videos ON id=video_id WHERE off_site=0") if vid not in waiting}
+    of_trips = conn.execute("SELECT collection_id, video_id, held FROM video_collections JOIN videos ON id=video_id WHERE off_site=0").fetchall()
+    seen, new = {trip for trip, vid, _ in of_trips if vid not in waiting}, {trip for trip, _, held in of_trips if held is not None}
     for trip, title, status, have, of, unit, note, vid, t, off, cuts, held in conn.execute(
             "SELECT c.collection_id, c.title, c.status, c.have, c.target, c.unit, c.note, c.video_id, c.t, v.off_site, v.cuts, v.held "
             f"FROM challenges c LEFT JOIN videos v ON v.id=c.video_id WHERE {of_year if year else 'c.collection_id=?'} "
             "ORDER BY c.seq", (year or cid,)):
         title = takeout.clean(title, blocked)
-        if not title or not vid and trip not in seen or vid and (off or vid in waiting or takeout.shut(t, cuts, held, quiet, title, note)):
+        if not title or not vid and (trip not in seen or trip in new and any(takeout.names(x, quiet) for x in (title, note))) or vid and (off or vid in waiting or takeout.shut(t, cuts, held, quiet, title, note)):
             continue
         entry = {"title": title, "status": status}
         if of:

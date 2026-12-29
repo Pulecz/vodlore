@@ -32,6 +32,8 @@ function makeIdeas() {
   const name = input("idea-name"), land = input("idea-country"), local = input("idea-local"), by = input("idea-by");
   land.setAttribute("list", "idea-lands");
   const lands = el("datalist", { id: "idea-lands" }), list = el("ul", { className: "list", id: "ideas" }), more = el("div"), find = input("idea-find", { type: "search" });
+  const ask_ = input("guide-find", { type: "search", placeholder: "a town or a sight" }), where_ = input("guide-country"), shelf = el("ul", { className: "list", id: "guide" }), said = el("p", { className: "muted small", role: "status" });
+  where_.setAttribute("list", "idea-lands");
   const count = el("span", { className: "muted small" }), title = el("h3", {}, "A new one");
   const code = () => thought.world.find(([, n]) => n.toLowerCase() === land.value.trim().toLowerCase())?.[0] || "";
   const save = doing("Keep it", () => send("idea", { ref, country: code(), name: name.value, what: what.value, links: links.value, local: local.value, by: by.value }, ref ? "The change is saved." : "Kept.", clear), { id: "idea-save", className: "go" });
@@ -46,6 +48,26 @@ function makeIdeas() {
     if (got.land) land.value = got.land;
   });
   find.addEventListener("input", rows);
+  const look = doing("Look", async () => {
+    const only = where_.value.trim(), c = only && thought.world.find(([, n]) => n.toLowerCase() === only.toLowerCase())?.[0];
+    if (only && !c) { shelf.replaceChildren(); said.textContent = "Write the name of a country from the list, or leave it empty."; return where_.focus(); }
+    const { sights, from } = await ask(`guide?${new URLSearchParams({ q: ask_.value, ...(c && { c }) })}`);
+    shelf.replaceChildren(...sights.map(sight));
+    said.textContent = sights.length ? `${plural(sights.length, "sight")}, the best first. ${from}` : "The guide has nothing by that name. Try the town alone.";
+  }, { id: "guide-look" });
+  for (const f of [ask_, where_]) f.addEventListener("keydown", (e) => { if (e.key === "Enter") look.click(); });
+
+  // One of the guide: a press fills the form above, and the reason is left to a person.
+  function sight(s) {
+    return el("li", { className: "suggestion" }, el("div", { className: "row" }, el("div", { className: "text" }, el("span", {}, el("b", {}, s.name), `, ${s.article}, ${s.land}`), el("span", { className: "small" }, s.what)),
+      el("a", { href: s.link, target: "_blank", rel: "noopener noreferrer" }, "Read"), button("Take it", () => {
+        clear();
+        name.value = s.name.slice(0, thought.long.name);
+        land.value = s.land;
+        links.value = s.link;
+        what.focus();
+      }, { ariaLabel: `Take ${s.name}` })));
+  }
 
   function clear() {
     ref = null;
@@ -124,7 +146,9 @@ function makeIdeas() {
     el("div", { className: "row end" }, field("What is it called?", name), field("Country", land), field("Whose idea? May be empty", by)),
     field("Why is it fun to watch? One or two sentences", what), field("Links, one in a line: Wikipedia, a video, a map", links),
     el("div", { className: "row end" }, field("Its name in the letters of the country, for a driver. May be empty", local), leave, save),
-    lands, field("Find an idea", find), list, more);
+    lands, field("Find an idea", find), list, more,
+    el("h3", {}, "Look in the travel guide"), el("p", { className: "small" }, "Wikivoyage, a free guide that people write: 64,000 sights, also for towns nobody was in. \"Take it\" fills in the form above."),
+    el("div", { className: "row end" }, field("What do you look for?", ask_), field("Country, may be empty", where_), look), said, shelf);
   box.id = "ideas-box";
   return { box, draw };
 }

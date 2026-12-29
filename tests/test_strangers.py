@@ -1,0 +1,246 @@
+"""Files that somebody else wrote: an archive, a playlist, an info.json, captions, a map, a picture. One bad
+one is told and left out; it ends no run, and it reaches nothing outside of the archive."""
+
+import errno
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import tomllib
+
+import pytest
+from rich.console import Console
+
+from tests.helpers import A, FakeYtdlp, seed_archive
+from vodlore import admin, archive, chapters, collections, db, edits, export, frames, geo, ingest, serve, subs, ui
+from vodlore.door import Refused
+
+
+@pytest.fixture
+def arch(tmp_path):
+    root, cfg, conn = seed_archive(tmp_path / "arch")
+    yield root, cfg, conn
+    conn.close()
+
+
+# --- a playlist -------------------------------------------------------------------------------
+
+def test_a_playlist_gives_ids_and_plain_titles(arch, tmp_path, capsys):
+    root, _, conn = arch
+    evil = "Walk\nyoutube_id = \"" + "E" * 11 + "\"\n[[videos]]"
+    yt = FakeYtdlp(tmp_path)
+    yt.expect(stdout="".join(json.dumps(e) + "\n" for e in (
+        {"id": "../../../evil", "title": "x"}, {"id": 7, "title": "x"}, ["x"], {"id": "X" * 11, "title": evil, "channel": ["x"], "uploader": "Other"})))
+    said = dict(playlist="https://yt/pl", adopt=True, ytdlp=str(yt.bin), now=1_700_000_000)
+    (root / collections.DIR).mkdir(exist_ok=True)
+    path = root / collections.DIR / "trip.toml"
+    path.write_text(f"title = \"Trip\"\n[[videos]]\nyoutube_id = \"{A}\"\n", encoding="utf-8")
+    collections.seed(conn, archive.Config(), root, "trip", **said)
+    assert not conn.execute("SELECT 1 FROM videos WHERE youtube_id LIKE '%evil%' OR youtube_id='7'").fetchone() and "no id of a video" in capsys.readouterr().err
+    title, = conn.execute("SELECT title FROM videos WHERE youtube_id=?", ("X" * 11,)).fetchone()
+    assert "\n" not in title
+    conn.execute("UPDATE videos SET title=? WHERE youtube_id=?", (evil, "X" * 11))       # as an older version kept it
+    path.write_text(f"title = \"Trip\"\n[[videos]]\nyoutube_id = \"{A}\"\n", encoding="utf-8")
+    yt.expect(stdout=json.dumps({"id": "X" * 11, "title": "x"}) + "\n")
+    collections.seed(conn, archive.Config(), root, "trip", **said)
+    text = path.read_text(encoding="utf-8")
+    assert "X" * 11 in text and [v["youtube_id"] for v in tomllib.loads(text)["videos"]] == [A]
+
+
+# --- the archive of somebody else ---------------------------------------------------------------
+
+@pytest.mark.parametrize("path", ["../victim", "/tmp/victim-of-nobody", "data/fixes/../../../victim", "data/overrides.toml", f"data/fixes/{A}/x.toml", "", None, 7])
+@pytest.mark.parametrize("before", [None, "written by the log"])
+def test_undo_touches_only_what_such_a_change_writes(arch, path, before):
+    root, _, _ = arch
+    victim = root.parent / "victim"
+    victim.write_text("mine", encoding="utf-8")
+    book = edits.Edits(root)
+    item = book.make("x", [("fix", f"data/fixes/{A}.toml", [], [{"at": "0:01", "was": "world", "now": "Bonn"}])])
+    log = json.loads((root / edits.LOG).read_text())
+    log["changes"][0]["files"][0] |= {"path": path, "before": before, "after": edits._sha("mine")}
+    (root / edits.LOG).write_text(json.dumps(log))
+    with pytest.raises(Refused, match="no change of the desk writes"):
+        book.undo([item["id"]])
+    assert victim.read_text() == "mine" and not (root / "data/overrides.toml").exists()
+
+
+def test_an_export_deletes_only_below_site(arch, capsys):
+    root, cfg, conn = arch
+    export.export(conn, cfg, root)
+    (root.parent / "victim").write_text("mine")
+    (root / "site/data/old.json").write_text("{}")
+    rows = ["../../victim", str(root.parent / "victim"), "data/../../../victim", "data/words/../../../../victim", "", b"\xff", "data/words/gone.json"]
+    conn.executemany("INSERT INTO export_state (path, sha1, exported_at) VALUES (?, 'x', 0)", [(r,) for r in rows])
+    conn.commit()
+    capsys.readouterr()
+    export.export(conn, cfg, root, full=True)
+    assert (root.parent / "victim").read_text() == "mine" and "6 row(s)" in capsys.readouterr().err
+
+
+# --- files -----------------------------------------------------------------------------------
+
+def test_an_info_file_is_a_file_of_a_size_with_an_object(arch, tmp_path):
+    root, _, conn = arch
+    bad = tmp_path / "bad.info.json"
+    with open(bad, "wb") as f:
+        f.truncate(db.MAX_INFO + 1)
+    pipe = tmp_path / "pipe.info.json"
+    os.mkfifo(pipe)
+    rel = [os.path.relpath(p, root) for p in (bad, pipe)]
+    for text in ("[]", "[" * 100_000, "{", "\ud800".encode("utf-8", "surrogatepass").decode("latin-1")):
+        p = tmp_path / f"{len(rel)}.info.json"
+        p.write_text(text, encoding="latin-1")
+        rel.append(os.path.relpath(p, root))
+    done = threading.Event()
+
+    def read():
+        for r in rel:
+            with pytest.raises(ValueError):
+                db.read_info(root / r)
+            assert chapters.youtubes(root, r) == [] and subs.info_language(root / r) is None
+        done.set()
+    threading.Thread(target=read, daemon=True).start()
+    assert done.wait(20), "a pipe has no end, and nobody waits for one"
+    assert subs.info_language(_info(tmp_path, {"language": ["en"]})) is None
+
+
+def _info(folder, said):
+    path = folder / "one.info.json"
+    path.write_text(json.dumps(said))
+    return path
+
+
+def test_ingest_goes_on_after_a_bad_info_file(arch, tmp_path, capsys):
+    root, _, conn = arch
+    src = tmp_path / "vods"
+    src.mkdir()
+    with open(src / f"Walk [{'Y' * 11}].info.json", "wb") as f:
+        f.truncate(db.MAX_INFO + 1)
+    (src / f"Walk [{'Z' * 11}].info.json").write_text(json.dumps({"title": "Good", "duration": 5}))
+    ingest.ingest(conn, root, src, now=1_700_000_000)
+    assert "larger than 64 MB" in capsys.readouterr().err and not list((root / "data/info").glob("Y*"))
+    assert conn.execute("SELECT title FROM videos WHERE youtube_id=?", ("Z" * 11,)).fetchone() == ("Good",)
+
+
+def test_a_line_of_open_tags_costs_no_square(tmp_path):
+    path = tmp_path / "x.en.vtt"
+    path.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n" + "<c" * 60_000 + " hello\n", encoding="utf-8")
+    began = time.monotonic()
+    subs.parse_vtt(path)
+    assert time.monotonic() - began < 2
+
+
+@pytest.mark.parametrize("feature", [
+    {"type": "Point", "coordinates": [10 ** 400, 5]}, {"type": "LineString", "coordinates": [[1, 2], [3, -10 ** 400]]}, ["x"], "x", {"type": "LineString", "coordinates": 5},
+    {"type": "MultiLineString", "coordinates": [5]}, {"type": "Point", "coordinates": {"a": 1}}, {"type": "Point", "coordinates": [float("nan"), 1]}])
+def test_a_map_that_is_none_is_a_sentence(feature):
+    with pytest.raises(geo.GeoError) as e:
+        geo.read_geojson({"type": "Feature", "properties": {}, "geometry": feature}, "x.geojson")
+    assert len(str(e.value)) < 300
+    with pytest.raises(geo.GeoError):
+        geo.read_geojson({"type": "Feature", "properties": ["x"], "geometry": {"type": "Point", "coordinates": [1, 2]}}, "x.geojson")
+
+
+# --- a picture ----------------------------------------------------------------------------------
+
+def test_a_sheet_that_takes_too_long_is_none(tmp_path, monkeypatch):
+    (tmp_path / "s").write_bytes(b"\xff\xd8\xff\xe0")
+    for slow in ("ffprobe", "ffmpeg"):
+        def run(argv, **how):
+            if argv[0] == slow:
+                (tmp_path / "frame1.part").write_bytes(b"x")
+                raise subprocess.TimeoutExpired(argv, how["timeout"])
+            return subprocess.CompletedProcess(argv, 0, "960,540\n")
+        monkeypatch.setattr(frames.subprocess, "run", run)
+        assert frames.cut(tmp_path / "s", (320, 180), [("a", {0: 0})], tmp_path) is None and [p.name for p in tmp_path.iterdir()] == ["s"]
+
+
+@pytest.mark.parametrize("said", ["65000,65000", "320,99999999999999999999", "8001,180", "0,180", "320", ""])
+def test_a_sheet_that_says_it_is_huge_is_not_unpacked(tmp_path, monkeypatch, said):
+    (tmp_path / "s").write_bytes(b"\xff\xd8\xff\xe0")
+    asked = []
+    monkeypatch.setattr(frames.subprocess, "run", lambda argv, **how: asked.append(argv[0]) or subprocess.CompletedProcess(argv, 0, said + "\n"))
+    assert frames.cut(tmp_path / "s", (320, 180), [("a", {0: 0})], tmp_path) is None and asked == ["ffprobe"]
+
+
+def test_a_stream_of_a_million_sheets_has_no_board():
+    f = {"format_note": "storyboard", "width": 320, "height": 180, "rows": 3, "columns": 3, "fps": 0.1,
+         "fragments": [{"url": "https://i.ytimg.com/sb/" + "a" * 11 + "/storyboard3_L3/M0.jpg?sqp=x"}] * (frames.SHEETS + 1)}
+    assert frames.board({"formats": [f]}) is None and frames.board({"formats": [f | {"fragments": f["fragments"][:9]}]})
+
+
+# --- a terminal, a port, and git ------------------------------------------------------------------
+
+@pytest.mark.parametrize("sign", ["\x1b", "\x00", "\x9b", "\u202e"])
+def test_a_sign_can_not_hide_a_mark(sign):
+    out = io.StringIO()
+    text = f"[{sign}red]boo[/{sign}red] [{sign}link=file:///etc]x"
+    Console(file=out, force_terminal=True, color_system="truecolor", highlight=False).print(ui.plain(f"seen: {ui.escape(text)}"))
+    assert "[red]boo[/red] [link=file:///etc]x" in out.getvalue() and "\x1b" not in out.getvalue()
+
+
+def _taken(port):
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        try:
+            s.bind(("::1", port))
+        except OSError as e:
+            return e.errno == errno.EADDRINUSE
+    return False
+
+
+@pytest.mark.skipif(not socket.has_ipv6 or not os.path.exists("/proc/net/if_inet6"), reason="needs ::1")
+def test_nobody_else_can_answer_as_localhost(arch, monkeypatch):
+    root, cfg, conn = arch
+    export.export(conn, cfg, root)
+    desk = admin.Desk(root)
+    try:
+        assert desk.see() == desk.see() and _taken(desk.site.server_port)
+    finally:
+        desk.close()
+    with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as s:
+        s.bind(("::1", 0))
+        with pytest.raises(SystemExit, match="of ::1 is taken"):
+            serve.run(root / "site", s.getsockname()[1])
+    seen = []
+
+    class Bound(serve.http.server.ThreadingHTTPServer):
+        def serve_forever(self, poll_interval=0.5):
+            seen.append(self.server_port)
+    monkeypatch.setattr(serve.http.server, "ThreadingHTTPServer", Bound)
+    serve.run(root / "site", 0)
+    assert seen
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="needs git")
+@pytest.mark.parametrize("hashes", ["sha1", "sha256"])
+def test_every_kind_of_index_is_read_by_its_entries(tmp_path, hashes, capsys):
+    def git(*args):
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True).stdout
+    root = archive.init_archive(tmp_path / "arch")
+    git("init", "-q", f"--object-format={hashes}")
+    names = ["data/private.json", "data/private.toml", "data/private.toml.txt", "x" * 200, "data/sending-not/a", "\u00fc/b"]
+    for n in names:
+        (root / n).parent.mkdir(parents=True, exist_ok=True)
+        (root / n).write_text("x")
+    for version in ("2", "3", "4"):
+        git("add", "-f", *names)
+        git("add", "-N", "-f", "vodlore.toml")                 # an entry with the larger flags
+        git("update-index", "--index-version", version)
+        assert set(archive._in_index(root / ".git/index")) == set(git("-c", "core.quotePath=false", "ls-files", "-z").split("\0")[:-1])
+        held, *_ = archive.git_tells(root)
+        assert held.startswith("git holds data/private.toml: ")
+    git("rm", "-q", "--cached", "data/private.toml")
+    assert not [x for x in archive.git_tells(root) if "git holds" in x], "names that only look like it"
+    git("add", "-f", "data/private.toml")
+    git("update-index", "--split-index")
+    assert archive.git_tells(root)[0].startswith("git holds data/private.toml: ")
+    (root / ".git/index").write_bytes(b"DIRC\0\0\0\4\0\0\0\5broken")
+    capsys.readouterr()
+    archive.git_tells(root)
+    assert "can not be read" in capsys.readouterr().err

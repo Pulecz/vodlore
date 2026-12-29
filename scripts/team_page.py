@@ -16,6 +16,7 @@ import functools
 import html
 import http.server
 import json
+import re
 import sys
 import threading
 from pathlib import Path
@@ -23,10 +24,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from vodlore import cli, db, export, nights, serve, takeout  # noqa: E402
 from vodlore.archive import load_config  # noqa: E402
+from vodlore.fetch import DAYS_GONE  # noqa: E402
 from vodlore.geo import PLACE_DELAY_DAYS, hold_days  # noqa: E402
 
 LANGS = {"en": "English", "ko": "\ud55c\uad6d\uc5b4"}
-SHOTS = [("words", "words.html?q={word}"), ("trip", "trip.html?c={trip}"), ("map", "map.html")]
+SHOTS = [("home", "index.html"), ("words", "words.html?q={word}"), ("trip", "trip.html?c={trip}"), ("country", "country.html?c={country}"), ("map", "map.html")]
 
 STYLE = """
 main.team { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; font-size: 16px; line-height: 1.6; }
@@ -56,9 +58,12 @@ def texts(n, delay, hold, name, contact):
         ("p", f"It covers {n['streams']:,} streams since {n['since']}, {n['hours']:,} hours. Type a word and you get every second at which it was said. "
               "A press opens YouTube at that second.",
          f"{n['since']}\ub144\ubd80\ud130 \ubc29\uc1a1 {n['streams']:,}\uac1c, {n['hours']:,}\uc2dc\uac04\uc774 \ub4e4\uc5b4 \uc788\uc5b4\uc694. \ub2e8\uc5b4\ub97c \uc4f0\uba74 \uadf8 \ub9d0\uc744 \ud55c \uc21c\uac04\uc774 \ubaa8\ub450 \ub098\uc624\uace0, \ub204\ub974\uba74 \uc720\ud29c\ube0c\uac00 \uadf8 \uc21c\uac04\ubd80\ud130 \uc5f4\ub824\uc694."),
+        ("fig:home", "The first page: search, the countries, the year and the newest trip.", "\uccab \ud398\uc774\uc9c0: \uac80\uc0c9, \ub2e4\ub140\uc628 \ub098\ub77c, \uc62c\ud574\uc640 \ucd5c\uadfc \uc5ec\ud589."),
         ("fig:words", "Every place where one word was said.", "\ud55c \ub2e8\uc5b4\ub97c \ub9d0\ud55c \ubaa8\ub4e0 \uacf3."),
         ("fig:trip", "Each trip has a page: its days, its route, its challenges and what was said on it.",
          "\uc5ec\ud589\ub9c8\ub2e4 \ud398\uc774\uc9c0\uac00 \uc788\uc5b4\uc694: \ub0a0\uc9dc, \uacbd\ub85c, \ub3c4\uc804, \uadf8\ub9ac\uace0 \uadf8\ub54c \ud55c \ub9d0."),
+        ("fig:country", "Each country has a page: its towns, the days there, and pictures from the streams.",
+         "\ub098\ub77c\ub9c8\ub2e4 \ud398\uc774\uc9c0\uac00 \uc788\uc5b4\uc694: \ub3c4\uc2dc, \uadf8\uacf3\uc5d0\uc11c \ubcf4\ub0b8 \ub0a0, \ubc29\uc1a1 \ud654\uba74."),
         ("fig:map", "The countries and the routes on a globe.", "\uc9c0\uad6c\ubcf8 \uc704\uc758 \ub098\ub77c\uc640 \uacbd\ub85c."),
         ("p", "Viewers can collect moments in a list and send the list as a link. Editors get the same list as one video.",
          "\uc2dc\uccad\uc790\ub294 \uc21c\uac04\uc744 \ubaa9\ub85d\uc5d0 \ub2f4\uc544 \ub9c1\ud06c\ub85c \ubcf4\ub0bc \uc218 \uc788\uc5b4\uc694. \ud3b8\uc9d1\uc790\ub294 \uac19\uc740 \ubaa9\ub85d\uc744 \uc601\uc0c1 \ud558\ub098\ub85c \ub9cc\ub4e4 \uc218 \uc788\uc5b4\uc694."),
@@ -67,6 +72,7 @@ def texts(n, delay, hold, name, contact):
          "\uc0dd\ubc29\uc1a1\uc740 \uac74\ub4dc\ub9ac\uc9c0 \uc54a\uc544\uc694. \uc774\ubbf8 \uc720\ud29c\ube0c\uc5d0 \uc62c\ub77c\uc628 \uc601\uc0c1\ub9cc \uc54c\uace0 \uc788\uc5b4\uc694."),
         ("li", "It holds no copies of the videos. They play from YouTube, from your channel.",
          "\uc601\uc0c1\uc744 \ubcf5\uc0ac\ud574 \ub450\uc9c0 \uc54a\uc544\uc694. \uc720\ud29c\ube0c \ucc44\ub110\uc5d0\uc11c \ubc14\ub85c \uc7ac\uc0dd\ub3fc\uc694."),
+        ("li", "Its small pictures are the previews that YouTube makes of every video.", "\uc791\uc740 \uc0ac\uc9c4\uc740 \uc720\ud29c\ube0c\uac00 \uc601\uc0c1\ub9c8\ub2e4 \ub9cc\ub4dc\ub294 \ubbf8\ub9ac\ubcf4\uae30\uc608\uc694."),
         ("li", "It shows no advertising, takes no money and asks nobody for an account. No page counts or follows its visitors.",
          "\uad11\uace0\ub3c4, \ub3c8\ub3c4, \uacc4\uc815\ub3c4 \uc5c6\uc5b4\uc694. \uc5b4\ub5a4 \ud398\uc774\uc9c0\ub3c4 \ubc29\ubb38\uc790\ub97c \uc138\uac70\ub098 \ucd94\uc801\ud558\uc9c0 \uc54a\uc544\uc694."),
         ("h2", "Where the nights were spent", "\ubb35\uc740 \uacf3\uc740 \ub098\uc624\uc9c0 \uc54a\uc544\uc694"),
@@ -80,8 +86,8 @@ def texts(n, delay, hold, name, contact):
          "\uacbd\ub85c\ub294 \ubb35\uc740 \uacf3\uc5d0\uc11c \ucd5c\ub300 2km \uc804\uc5d0 \ub04a\uaca8\uc694. \ud638\ud154, \ucea0\ud551\uc7a5, \ubc29\uc740 \ub098\uc911\uc5d0\ub3c4 \ub098\uc624\uc9c0 \uc54a\uc544\uc694."),
         ("li", f"Minutes in which a hotel or a room is mentioned can not be searched for the first {hold} days.",
          f"\ud638\ud154\uc774\ub098 \ubc29 \uc774\uc57c\uae30\uac00 \ub098\uc624\ub294 \ubd80\ubd84\uc740 \ucc98\uc74c {hold}\uc77c \ub3d9\uc548 \uac80\uc0c9\ub418\uc9c0 \uc54a\uc544\uc694."),
-        ("li", "A minute, a word, a place or a whole stream can be taken out at any time. A video that you delete on YouTube leaves this site too.",
-         "\uba87 \ubd84, \ub2e8\uc5b4, \uc7a5\uc18c, \ubc29\uc1a1 \uc804\uccb4\ub97c \uc5b8\uc81c\ub4e0 \ube84 \uc218 \uc788\uc5b4\uc694. \uc720\ud29c\ube0c\uc5d0\uc11c \uc0ad\uc81c\ud55c \uc601\uc0c1\uc740 \uc5ec\uae30\uc11c\ub3c4 \uc0ac\ub77c\uc838\uc694."),
+        ("li", f"A minute, a word, a place or a whole stream can be taken out at any time. A video that you delete on YouTube leaves this site too, once it was missing on {DAYS_GONE} days.",
+         f"\uba87 \ubd84, \ub2e8\uc5b4, \uc7a5\uc18c, \ubc29\uc1a1 \uc804\uccb4\ub97c \uc5b8\uc81c\ub4e0 \ube84 \uc218 \uc788\uc5b4\uc694. \uc720\ud29c\ube0c\uc5d0\uc11c \uc0ad\uc81c\ud55c \uc601\uc0c1\uc740 {DAYS_GONE}\uc77c \ub3d9\uc548 \ubcf4\uc774\uc9c0 \uc54a\uc73c\uba74 \uc5ec\uae30\uc5d0\uc11c\ub3c4 \uc0ac\ub77c\uc838\uc694."),
         ("p", "What it can not do: hide what a video on YouTube shows by itself. Whoever watches the video sees what is in it.",
          "\ud560 \uc218 \uc5c6\ub294 \uac83: \uc720\ud29c\ube0c \uc601\uc0c1\uc5d0 \ub098\uc624\ub294 \uac83\uc740 \uac00\ub9b4 \uc218 \uc5c6\uc5b4\uc694. \uc601\uc0c1\uc744 \ubcf4\ub294 \uc0ac\ub78c\uc740 \uadf8 \ub0b4\uc6a9\uc744 \ub2e4 \ubd10\uc694."),
         ("h2", "What is not good yet", "\uc544\uc9c1 \ubd80\uc871\ud55c \uac83"),
@@ -182,16 +188,37 @@ class Quiet(serve.RangeHandler):
         pass
 
 
-def shown(trips):
-    """The newest trip with a route, since the line below its picture names one; else the newest."""
-    return max(trips, key=lambda c: (bool(c[1].get("has_geo")), int(c[0])))[1]["slug"] if trips else ""
+def shown(trips, ways=None):
+    """The newest trip whose route somebody drew, as on the first page; else one with places on the map; else
+    the newest. `ways` = `trips` of trips.json: a day in `guess` has only a line between its places."""
+    drawn = {k for k, w in (ways or {}).items() if set(w.get("days") or ()) - {str(d) for d in w.get("guess") or ()}}
+    return max(trips, key=lambda c: (c[0] in drawn, bool(c[1].get("has_geo")), int(c[0])))[1]["slug"] if trips else ""
+
+
+def last_time(out):
+    """(name, contact) of the page that is there, so a new one needs no words of the old command."""
+    try:
+        page = (out / "index.html").read_text(encoding="utf-8")
+    except OSError:
+        return "", ""
+    name = re.search(r">Every word of (.*)'s streams, searchable<", html.unescape(page))
+    contact = re.search(r"if you do not want it, write to (.*) and it goes away\.<", html.unescape(page))
+    return name[1] if name else "", contact[1] if contact and contact[1] != "whoever sent you this link" else ""
+
+
+def richest(root):
+    """The country with the most towns, so that its picture shows what such a page can hold."""
+    towns = {p.stem: len(json.loads(p.read_text(encoding="utf-8")).get("towns", ())) for p in (root / "site/data/country").glob("*.json")}
+    return max(sorted(towns), key=towns.get, default="")
 
 
 def pictures(root, out, word):
     """One picture of each page in both languages, 1280 x 800, from a server on this computer."""
     from playwright.sync_api import sync_playwright
     all_of_them = json.loads((root / "site/data/collections.json").read_text(encoding="utf-8"))
-    trip = shown([(k, c) for k, c in all_of_them.items() if c["kind"] == "trip"])
+    ways = root / "site/data/trips.json"
+    trip = shown([(k, c) for k, c in all_of_them.items() if c["kind"] == "trip"], json.loads(ways.read_text(encoding="utf-8"))["trips"] if ways.exists() else None)
+    country = richest(root)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(root / "site")))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -201,7 +228,7 @@ def pictures(root, out, word):
                 tab = browser.new_page(viewport={"width": 1280, "height": 800}, color_scheme="dark")
                 tab.add_init_script(f"localStorage.setItem('language', '{lang}')")
                 for name, path in SHOTS:
-                    tab.goto(f"http://127.0.0.1:{server.server_address[1]}/" + path.format(word=word, trip=trip))
+                    tab.goto(f"http://127.0.0.1:{server.server_address[1]}/" + path.format(word=word, trip=trip, country=country))
                     tab.wait_for_load_state("networkidle")
                     if name == "map":
                         tab.wait_for_function("(() => { const m = document.getElementById('map').map; return m && m.loaded() && !m.isMoving(); })()", timeout=60000)
@@ -219,8 +246,8 @@ def exported(root):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("archive", type=Path)
-    ap.add_argument("--name", default="", help="how the streamer is called on the page")
-    ap.add_argument("--contact", default="", help='who decides with them, for example "Sam on Discord"')
+    ap.add_argument("--name", help="how the streamer is called on the page (default: as on the page that is there)")
+    ap.add_argument("--contact", help='who decides with them, for example "Sam on Discord" (default: as before)')
     ap.add_argument("--word", default="soup", help="the word of the search picture")
     ap.add_argument("--no-pictures", action="store_true", help="only the text, the pictures stay as they are")
     args = ap.parse_args(argv)
@@ -239,7 +266,8 @@ def main(argv=None):
         conn.close()
         pictures(args.archive, out, args.word)
         (out / export.TEAM_SUM).write_text(shows + "\n", encoding="utf-8")
-    rows = texts(numbers(args.archive), delay, hold, args.name, args.contact)
+    name, contact = (new if new is not None else old for new, old in zip((args.name, args.contact), last_time(out)))
+    rows = texts(numbers(args.archive), delay, hold, name, contact)
     (out / "team.js").write_text(SCRIPT, encoding="utf-8")
     (out / "index.html").write_text(page(rows, rows[0][1]), encoding="utf-8")
     print(f"{out / 'index.html'}\nserved with the site as extra/team/index.html")

@@ -73,7 +73,7 @@ function sheetRow(r) {
       r.streams.length > few.length ? el("details", { className: "small", ontoggle: (e) => { if (e.target.open && e.target.children.length === 1) e.target.append(el("ul", { className: "titles" }, ...r.streams.map(title))); } }, el("summary", {}, `All ${r.streams.length} titles`)) : null,
       r.towns.length ? el("div", { className: "row towns", role: "group", ariaLabel: `Towns, ${r.name}, ${when}` }, ...r.towns.map((t, i) => {
         const on = el("input", { type: "checkbox", id: `t${i}-${r.video}`, checked: t.on, onchange: () => { t.on = on.checked; } });
-        return el("label", { className: "kind", title: t.line ? `"${t.line.text}"` : "noted" }, on, t.name);
+        return el("label", { className: "kind", title: t.line ? `"${t.line.text}"` : "noted" }, on, t.name, t.shut ? el("span", { className: "muted" }, ` (${SHUT[t.shut]})`) : null);
       })) : el("span", { className: "muted small" }, "No title and no chapter names a town.")));
   return row;
 }

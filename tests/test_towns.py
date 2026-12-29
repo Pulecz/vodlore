@@ -9,7 +9,7 @@ from tests.test_admin import files
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
 from tests.test_stays import arch, chapter  # noqa: F401  (fixture: ten days in Japan, Taiwan, and at home)
 from tests.test_where import days, desk, head, heard, open_desk, readable, refused, right, yid  # noqa: F401  (fixtures)
-from vodlore import admin, checks, places, towns
+from vodlore import admin, checks, export, frames, nights, places, sights, towns
 from vodlore.door import Refused
 
 JP, TW = dict.fromkeys(range(11, 15), ["JP"]), dict.fromkeys(range(15, 18), ["TW"])
@@ -186,6 +186,39 @@ def test_the_site_gets_what_is_noted_and_no_proposal(arch):  # noqa: F811
     assert "towns" not in places.build(conn)
 
 
+def everywhere(arch, word):  # noqa: F811
+    """The files of the site that hold a word, after an export."""
+    root, cfg, conn = arch
+    export.export(conn, cfg, root)
+    return sorted(str(p.relative_to(root / "site")) for p in (root / "site").rglob("*") if p.is_file()
+                  and "vendor" not in p.parts and word in str(p.name) + p.read_bytes().decode("utf-8", "replace"))
+
+
+@pytest.mark.parametrize("hide, why", [
+    ("INSERT INTO blocked_words (word) VALUES ('osaka')", "word"),
+    (None, "place")])
+def test_a_town_that_is_hidden_after_it_was_confirmed_leaves_every_file(desk, arch, hide, why):  # noqa: F811
+    root, cfg, conn = arch
+    chapter(conn, 13, "Osaka by night" if why == "word" else "Lanterns")
+    conn.commit()
+    answer(desk, days(11, 14), ["JP"], town("Osaka", "JP", yid(12), yid(13)), town("Kyoto", "JP", yid(12)))
+    assert {"data/places.json", "data/country/JP.json"} <= set(everywhere(arch, "Osaka"))
+    if hide:
+        conn.execute(hide)
+        conn.commit()
+    else:
+        (root / nights.FILE).parent.mkdir(parents=True, exist_ok=True)
+        (root / nights.FILE).write_text("[[places]]\nlat = 34.69\nlng = 135.5\nradius_km = 3\n", encoding="utf-8")
+        nights.refresh(conn, root)
+    assert export.diary_pending(conn, root / "site", 0, cfg), "`update` notices it by itself"
+    assert everywhere(arch, "Osaka") == [] and "data/places.json" in everywhere(arch, "Kyoto")
+    assert not [k for k in sights.towns(conn) if k[2] == "Osaka"], "and no picture is asked for or shown for it"
+    assert not frames.spots(conn).get(13)
+    shut = {t["name"]: t.get("shut") for t in desk.where.stay(yid(11))["towns"]}
+    assert shut == {"Osaka": why, "Kyoto": None}
+    assert [t.get("shut") for t in desk.where.towns({"videos": [yid(12)], "code": "JP", "name": "Osaka"})["meant"]] == [why]
+
+
 # --- in a real browser ------------------------------------------------------------------------------
 
 @pytest.mark.browser
@@ -200,6 +233,10 @@ def test_towns_are_ticked_added_and_taken_along_by_one_press(page, open_desk):  
     head(page, "Japan", "Osaka", "the title, 12 May", "Kyoto", "weak")
     readable(page)
     assert page.locator("#town-0").is_checked() and not page.locator("#town-1").is_checked()
+    conn.execute("INSERT INTO blocked_words (word) VALUES ('osaka')")
+    conn.commit()
+    page.reload()
+    head(page, "Japan", "Osaka", "not on the site: its name has a blocked word", "Kyoto")
     page.fill("#stay-who", "Ana")
     page.fill("#town-name", "nowhere at all")
     page.click("#town-add")

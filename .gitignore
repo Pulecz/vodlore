@@ -16,6 +16,12 @@ __pycache__/
 *.mp4
 *.edl
 
+# dist/ is where the Arch package is built: only its recipe is tracked. dist/* and not dist/, or git could
+# not take the recipe back in
+dist/*
+!dist/.gitignore
+!dist/PKGBUILD
+
 # the made-up streamer of `make demo`
 /demo/
 

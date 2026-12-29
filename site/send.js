@@ -120,10 +120,15 @@ function ideaFields(idea, told) {
   const read = () => {
     const name = oneLineOf(inputs.name.value), links = inputs.links.value.split(/\s+/).filter(Boolean);
     if (!name) return wrong("name", say("An idea needs a name."));
-    if (links.length > IDEA_LINKS || !links.every((x) => x.length <= 300 && /^https:\/\/[^\s"'<>\\]+$/.test(x))) return wrong("links", say("At most {n} links, and each begins with https://", { n: IDEA_LINKS }));
+    if (links.length > IDEA_LINKS || !links.every((x) => x.length <= 300 && canOpen(x))) return wrong("links", say("At most {n} links, and each begins with https://", { n: IDEA_LINKS }));
     return { country: idea.country, name, what: oneLineOf(inputs.what.value), links };
   };
   return { fields, read };
+}
+
+// An address that a browser takes: the program asks for the same.
+function canOpen(x) {
+  try { return /^https:\/\/[^\s"'<>\\]+$/.test(x) && /\.[^.\d][^.]*\.?$/.test(new URL(x).hostname); } catch (_) { return false; }
 }
 
 const oneLineOf = (text) => text.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (/\s/.test(c) ? " " : c === "\u200d" || c === "\u200c" ? c : "")).replace(/\s+/g, " ").trim();
@@ -142,6 +147,10 @@ async function mountSending(box, code, own, draw) {
     return;
   }
 
+  // How many want what I want, as the program says it to me.
+  const know = () => { if (who) Object.assign(said.wants, who.wants); };
+  know();
+
   // Somebody whose hour is over logs in once more.
   const send = async (what, body) => {
     try {
@@ -155,14 +164,15 @@ async function mountSending(box, code, own, draw) {
   function wantButton(i) {
     const b = asking("", told, async () => {
       if (!who) return toLogin({ want: i.id });
-      const on = !who.wants.includes(i.id), { want } = await send("want", { id: i.id, on });
+      const on = !(i.id in who.wants), { want } = await send("want", { id: i.id, on });
       said.wants[i.id] = want;
-      who.wants = on ? [...who.wants, i.id] : who.wants.filter((x) => x !== i.id);
+      if (on) who.wants[i.id] = want;
+      else delete who.wants[i.id];
       write();
     }, "want");
     const write = () => {
       const n = said.wants[i.id] || 0;
-      b.setAttribute("aria-pressed", String(Boolean(who && who.wants.includes(i.id))));
+      b.setAttribute("aria-pressed", String(Boolean(who && i.id in who.wants)));
       b.setAttribute("aria-label", `${say("I want to see this")}: ${i.name}, ${n}`);
       b.replaceChildren(say("I want to see this"), ...(n ? [elem("b", "", fmtN(n))] : []));
     };
@@ -222,11 +232,14 @@ async function mountSending(box, code, own, draw) {
     document.getElementById("have-idea").focus();
   }
 
-  function write() {
+  function write(idea = {}) {
     form = elem("form", "change-form");
-    const near = toldLine(), { fields, read } = ideaFields({ country: code }, near), row = elem("div", "change-row"), go = elem("button", "go", say("Send it to the team"));
+    const near = toldLine(), { fields, read } = ideaFields({ ...idea, country: code }, near), row = elem("div", "change-row"), go = elem("button", "go", say("Send it to the team"));
+    const named = elem("input"), tick = elem("label", "tick");
+    named.type = "checkbox";
+    tick.append(named, say("Show my name beside it: {name}", { name: who.name }));
     row.append(go, press(say("Leave it"), close), near);
-    form.append(fields, elem("p", "side-meta", say("Everybody can read it once the team says yes. Leave out when somebody will be there.")), row);
+    form.append(fields, tick, elem("p", "side-meta", say("Everybody can read it once the team says yes. Leave out when somebody will be there.")), row);
     form.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -234,8 +247,9 @@ async function mountSending(box, code, own, draw) {
       if (!idea) return;
       go.disabled = true;
       try {
-        await send("send", { idea });
+        await send("send", { idea, named: named.checked });
         [said, who] = await Promise.all([askTeam("ideas"), askWho()]);
+        know();
         close();
         told.textContent = who && who.is === "team" ? say("It is on the page.") : say("Sent. It is on the page as soon as the team says yes.");
       } catch (x) {
@@ -245,19 +259,21 @@ async function mountSending(box, code, own, draw) {
       }
     });
     show();
-    form.querySelector("input").focus();
+    form.querySelector(idea.name ? "textarea" : "input").focus();
   }
 
+  // Something of the page as the beginning of an idea: {name, links}.
+  const suggest = (idea) => (who ? write(idea) : toLogin({ idea }));
+
   show();
-  if (!then) return;
+  if (!then) return suggest;
   box.scrollIntoView({ block: "nearest" });
-  if (!who) return;
-  if (then.idea) write();
-  const wanted = then.want && !who.wants.includes(then.want) && [...own, ...(said.ideas[code] || [])].find((i) => i.id === then.want);
+  if (!who) return suggest;
+  if (then.idea) write(then.idea === true ? {} : then.idea);
+  const wanted = then.want && !(then.want in who.wants) && [...own, ...(said.ideas[code] || [])].find((i) => i.id === then.want);
   if (wanted) {
     try {
-      said.wants[wanted.id] = (await send("want", { id: wanted.id, on: true })).want;
-      who.wants.push(wanted.id);
+      said.wants[wanted.id] = who.wants[wanted.id] = (await send("want", { id: wanted.id, on: true })).want;
       show();
     } catch (e) {
       if (!(e instanceof NotNow)) throw e;

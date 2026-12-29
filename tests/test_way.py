@@ -11,7 +11,7 @@ from tests.helpers import A, B, C, seed_archive, tick_all
 from tests.test_browser import _served, assert_clean, browser, goto, map_ready, on_screen, page  # noqa: F401  (fixtures)
 from tests.test_goal import desk  # noqa: F401  (fixture)
 from tests.test_stays import arch as ten_days  # noqa: F401  (fixture)
-from vodlore import admin, country, export, goal, places, wishes, world
+from vodlore import admin, country, export, indexer, goal, places, wishes, world
 from vodlore.door import Refused
 
 NEVER = '\n[[never]]\ncountry = "KP"\n'
@@ -122,6 +122,12 @@ def test_the_first_page_is_a_setting(arch):
     assert [n for n, t in now.items() if "data-first" in t] == ["index.html"]
     assert all('<a href="index.html#home"' in t for t in now.values())
     assert "first_page" not in (root / "site/data/meta.json").read_text()
+    cfg.site["place_delay_days"] = 36500
+    indexer.index(conn, cfg, root)
+    export.export(conn, cfg, root)
+    assert "data-first" not in (root / "site/index.html").read_text(encoding="utf-8"), "every visit waits, and nothing says that there is one"
+    cfg.site["place_delay_days"] = 0
+    indexer.index(conn, cfg, root)
     conn.execute("DELETE FROM visits")
     export.export(conn, cfg, root)
     assert "data-first" not in (root / "site/index.html").read_text(encoding="utf-8"), "there is no country to show"

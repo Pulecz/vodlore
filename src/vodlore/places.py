@@ -24,7 +24,7 @@ import math
 import re
 from pathlib import Path
 
-from . import checks, diary, geo, trips, ui
+from . import checks, diary, geo, takeout, trips, ui
 from .diary import Broken
 from .report import EFF_DATE, EFF_TITLE
 from .tokenizer import fold
@@ -128,6 +128,26 @@ def country_at(lon, lat):
         if d < best:
             near, best = code, d
     return near
+
+
+@functools.lru_cache(maxsize=1)
+def states():
+    """[(code, name, is a state, rings, path on the map, box)] of the US with Washington DC (D-185)."""
+    rows = json.loads(Path(__file__).with_name("states.json").read_text(encoding="ascii"))["US"]
+    return [(s["code"], s["name"], bool(s["state"]), s["rings"], s["path"], (min(x for r in s["rings"] for x, _ in r), min(y for r in s["rings"] for _, y in r),
+                                                                          max(x for r in s["rings"] for x, _ in r), max(y for r in s["rings"] for _, y in r))) for s in rows]
+
+
+def state_at(lon, lat):
+    """The code of the state at a point of the US, on its coast the nearest one within NEAR_DEG, or None."""
+    for code, _, state, rings, _, _ in states():                # the capital first: its outline is a few points, and the middle of the town lies on it
+        if not state and any(_in_ring(lon, lat, r) or _gap2(lon, lat, r) < 0.02 ** 2 for r in rings):
+            return code
+    inside = [(len(r), code) for code, _, _, rings, _, (w, s, e, n) in states() if w <= lon <= e and s <= lat <= n for r in rings if _in_ring(lon, lat, r)]
+    if inside:
+        return min(inside)[1]
+    near = [(min(_gap2(lon, lat, r) for r in rings), code) for code, _, _, rings, _, _ in states()]
+    return min(near)[1] if min(near)[0] < NEAR_DEG ** 2 else None
 
 
 # --- the file ------------------------------------------------------------------------
@@ -457,7 +477,8 @@ def build(conn, waiting=()):
     of the list as [code, name, continent, is a UN member, [video ids], [layover ids]].
     `waiting` are videos too young for their place to be told (D-107). `sure`: checks.sure_until,
     so a first visit is one only before that day (D-159). `told`: how many streams have a country,
-    and of how many. `towns`: [code, name, latitude, longitude, [video ids]] of what a person said (D-164)."""
+    and of how many. `towns`: [code, name, latitude, longitude, [video ids]] of what a person said (D-164), without
+    those that are hidden (takeout.shut_towns)."""
     seen = {}
     for vid, code, kind in conn.execute(
             "SELECT p.video_id, p.country, p.kind FROM visits p JOIN videos v ON v.id=p.video_id "
@@ -468,10 +489,10 @@ def build(conn, waiting=()):
         return None
     (streams,) = conn.execute("SELECT count(*) FROM videos WHERE off_site=0").fetchone()
     told = {vid for kinds in seen.values() for vids in kinds.values() for vid in vids}
-    towns = {}
+    towns, shut = {}, takeout.shut_towns(conn)
     for vid, *town in conn.execute("SELECT t.video_id, t.country, t.name, t.lat, t.lon FROM towns t JOIN videos v ON v.id=t.video_id "
                                    "WHERE v.off_site=0 ORDER BY t.country, t.name, t.lat, t.video_id"):
-        if vid not in waiting:
+        if vid not in waiting and not shut(*town[1:]):
             towns.setdefault(tuple(town), []).append(vid)
     return ({"towns": [[*town, vids] for town, vids in towns.items()]} if towns else {}) | {
             "countries": [[code, name, continent, int(code in UN),

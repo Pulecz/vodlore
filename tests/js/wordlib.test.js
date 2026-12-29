@@ -234,6 +234,16 @@ test("placeRows and groupSpots: moments on a day's line, near ones as one spot",
   assert.equal(L.groupSpots(placed, ([lon]) => [(lon - 10) * 10, 0], 12).length, 1);
 });
 
+test("fineDays: the full lines get the kilometres of the small ones", () => {
+  const days = { 1: [[[10, 50, 0], [11, 50, 70]], [[12, 50, 70], [13, 50, 140]]], 2: [[[0, 0, 0], [1, 1, 5]]] };
+  const line = (day, ...coordinates) => ({ properties: { day }, geometry: { type: "MultiLineString", coordinates } });
+  const fine = L.fineDays(days, [line(1, [[10, 50], [10.5, 50], [11, 50]], [[12, 50], [13, 50]]), line(2, [[0, 0], [1, 1]], [[2, 2], [3, 3]]), line(3, [[0, 0], [1, 1]])]);
+  assert.deepEqual(fine[1].map((l) => l.map((p) => Math.round(p[2]))), [[0, 35, 70], [70, 140]]);
+  assert.equal(fine[2], days[2], "another number of lines: the small ones stay");
+  assert.equal(fine[3], undefined);
+  assert.deepEqual(L.fineDays(days, [{ properties: { day: 2 }, geometry: { type: "LineString", coordinates: [[0, 0, 300], [1, 1, 310]] } }])[2][0].map((p) => p.length), [3, 3]);
+});
+
 test("foldedRange: the matched letters in the text as written", () => {
   const cut = (text, q) => {
     const r = L.foldedRange(text, L.fold(q));

@@ -71,6 +71,22 @@ function pointAt(lines, km) {
   return [lon, lat];
 }
 
+// The day lines of the big map ([lon, lat] at full detail) with the km of the small ones at every
+// vertex, so that what is placed by its km lies on the line as it is drawn there. A day whose
+// lines do not match keeps the small ones.
+function fineDays(days, features) {
+  const out = { ...days };
+  for (const { properties, geometry } of features) {
+    const thin = days[properties.day], lines = geometry.type === "LineString" ? [geometry.coordinates] : geometry.coordinates;
+    if (!thin || thin.length !== lines.length) continue;
+    out[properties.day] = lines.map((line, i) => {
+      const cum = cumDist(line), from = thin[i][0][2], share = (thin[i][thin[i].length - 1][2] - from) / (cum[cum.length - 1] || 1);
+      return line.map(([lon, lat], k) => [lon, lat, from + cum[k] * share]);
+    });
+  }
+  return out;
+}
+
 // Moments of a trip put on its day lines: [{vid, t, ...}] -> [{row, day, km, at: [lon, lat]}].
 // Left out: a video with no way known, or a day without a line; the page counts those.
 function placeRows(trip, rows) {
@@ -567,5 +583,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, countryRows, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, lot, guessRound };
+  module.exports = { fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, countryRows, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, lot, guessRound };
 }

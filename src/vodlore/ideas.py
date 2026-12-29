@@ -22,7 +22,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from . import diary, places, takeout, team, ui
-from .diary import Broken, OUTSIDE_RE
+from .diary import Broken
 from .moments import seconds
 from .suggestions import ADDRESS, IDEA, LINKS
 
@@ -32,14 +32,22 @@ KNOWN = {"idea": {"id", "country", "name", "what", "links", "local", "by", "vide
 LONG = IDEA | {"local": 80, "by": 60}      # letters
 
 
-def id_of(country, name):
-    """What an idea without an id of its own is called on the server, where people press "I want to see this"."""
-    return hashlib.sha256(f"{country}\n{name}".encode()).hexdigest()[:12]
+def id_of(conn, country, name):
+    """What an idea without an id of its own is called on the site and on the server, where people press "I want to
+    see this". With the secret of the archive in it: a sum of the name alone could be tried out with a list of names, and
+    the id stays when the name changes or is hidden."""
+    (secret,) = conn.execute("SELECT value FROM site_secret").fetchone()
+    return hashlib.sha256(f"{secret}:{country}\n{name}".encode()).hexdigest()[:12]
+
+
+def known(conn, root):
+    """read(), each with its id."""
+    return [i | {"id": i["id"] or id_of(conn, i["country"], i["name"])} for i in read(root)]
 
 
 def parse(text):
     """[{id, country, name, what, links, local, by, video, t}] as they stand in the file, "" or None for what is
-    not there; raises Broken."""
+    not there (an id: known()); raises Broken."""
     out = []
     for _, i, b in diary.sections(text, KNOWN):
         where, idea = f"idea {i}", {}
@@ -49,14 +57,14 @@ def parse(text):
             raise Broken(f"{where}: {e}")
         for key, most in LONG.items():
             v = b.get(key, "")
-            if not isinstance(v, str) or len(v.strip()) > most or not v.isprintable() or key == "name" and not v.strip():
+            if not isinstance(v, str) or len(v.strip()) > most or diary.visible(v) != v or key == "name" and not v.strip():
                 raise Broken(f"{where}: {key} is one line of at most {most} letters")
             idea[key] = v.strip()
-        idea["id"] = b.get("id", id_of(idea["country"], idea["name"]))
-        if not isinstance(idea["id"], str) or not re.fullmatch(r"[0-9a-f]{12}", idea["id"]):
+        idea["id"] = b.get("id", "")
+        if not isinstance(idea["id"], str) or not re.fullmatch(r"([0-9a-f]{12})?", idea["id"]):
             raise Broken(f"{where}: id is what the program wrote; take the line out")
         links = b.get("links", [])
-        if not isinstance(links, list) or len(links) > LINKS or not all(isinstance(x, str) and len(x) <= ADDRESS and OUTSIDE_RE.fullmatch(x) for x in links):
+        if not isinstance(links, list) or len(links) > LINKS or not all(diary.outside(x) and len(x) <= ADDRESS for x in links):
             raise Broken(f"{where}: links are at most {LINKS} addresses that begin with https://")
         video, t = b.get("video"), None
         if (video is None) != (b.get("t") is None):
@@ -93,7 +101,7 @@ def shown(conn, root, waiting=(), quiet=()):
     those the most wanted (team.state). One is open
     until the stream in which it was done may be seen. One with a blocked word is not there at all."""
     try:
-        found = read(root)
+        found = known(conn, root)
     except Broken as e:
         ui.warn(f"{FILE}: {e} - file SKIPPED, the site shows no ideas")
         return {}

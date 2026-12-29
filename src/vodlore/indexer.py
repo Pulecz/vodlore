@@ -41,8 +41,9 @@ def index(conn, cfg, root, limit=None, now=None):
     changed = takeout.pending(conn)
     today = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date()
     hold = takeout.Held(cfg, geo.fresh(conn, geo.hold_limit(cfg, today)))
-    look, free = hold.due(conn)
     with conn:
+        hold.mark(conn)
+        look, free = hold.due(conn)
         conn.executemany("UPDATE videos SET index_dirty=1 WHERE id=?", ((v,) for v in {*changed, *look, *free}))
     if changed:
         console.print(f"index: {len(changed)} video(s) with a changed takeout", soft_wrap=True)

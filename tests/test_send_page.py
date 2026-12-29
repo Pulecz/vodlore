@@ -7,10 +7,11 @@ import threading
 import pytest
 
 from tests.front import KEY, Front
+from tests.helpers import B, tick_all
 from tests.made_up_discord import PEOPLE
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
 from tests.test_way import arch, told  # noqa: F401  (fixture)
-from vodlore import admin, archive, ideas, sending, team
+from vodlore import admin, archive, guide, ideas, sending, team, towns
 
 pytestmark = pytest.mark.browser
 CAVES = "https://example.org/caves"
@@ -80,7 +81,13 @@ def test_from_a_thought_to_the_page_of_everybody(people, front, arch):  # noqa: 
     form.get_by_role("button", name="Send it to the team").click()
     assert "each begins with https://" in form.get_by_role("status").inner_text()
     form.get_by_label("Links, one in a line").fill(CAVES)
+    form.get_by_label("Links, one in a line").fill("https://example.org:99999/caves")
+    form.get_by_role("button", name="Send it to the team").click()
+    assert "each begins with https://" in form.get_by_role("status").inner_text(), "a browser can not open that port"
+    form.get_by_label("Links, one in a line").fill(CAVES)
     form.get_by_label("Why is it fun").fill("600 rooms in a cliff, on Friday.")
+    assert not form.get_by_label("Show my name beside it: Ben").is_checked()
+    form.get_by_label("Show my name beside it: Ben").check()
     form.get_by_role("button", name="Send it to the team").click()
     ben.locator(".waits li", has_text="Cave town").wait_for()
     assert "as soon as the team says yes" in ben.locator(".sending > [role=status]").inner_text() and idea_names(ben) == ["Cable car"]
@@ -92,7 +99,7 @@ def test_from_a_thought_to_the_page_of_everybody(people, front, arch):  # noqa: 
     ana.get_by_role("button", name="Log in with Discord").click()
     row = ana.locator(".team-rows li")
     row.wait_for()
-    assert "Ben" in row.inner_text() and "on the server since 1 Jun 2024" in row.inner_text() and "Friday" in row.inner_text()
+    assert "Ben" in row.inner_text() and "wants their name beside it" in row.inner_text() and "on the server since 1 Jun 2024" in row.inner_text() and "Friday" in row.inner_text()
     row.get_by_role("button", name="Change the text").click()
     row.get_by_label("Why is it fun").fill("600 rooms in a cliff.")
     row.get_by_role("button", name="Yes", exact=True).click()
@@ -107,6 +114,37 @@ def test_from_a_thought_to_the_page_of_everybody(people, front, arch):  # noqa: 
     ana.reload()
     ana.get_by_text("Nothing waits.").wait_for()
     assert country(ben, front).locator(".waits").count() == 0, "a no is not explained"
+
+
+def test_a_sight_of_the_travel_guide_becomes_an_idea(people, front, arch, monkeypatch):  # noqa: F811
+    root, cfg, conn = arch
+    monkeypatch.setattr(guide, "_all", lambda: {"JP": [guide.Sight("JP", 35.0, 135.77, 8, "Moss Garden", "Green in every shade.", "Kyoto/West")]})
+    (root / towns.FILE).write_text("\n".join(towns.block("Kyoto", "JP", (35.02, 135.75), [(B, "")], "x")) + "\n", encoding="utf-8")
+    assert towns.apply(conn, root)
+    tick_all(conn, root)
+    told(arch)
+    ben = country(people("Ben"), front, "JP")
+    ben.get_by_role("button", name="Suggest this: Moss Garden").click()
+    form = ben.locator(".sending form")
+    form.wait_for()                                          # Discord came between, and the sight is still known
+    assert form.get_by_label("What is it called?").input_value() == "Moss Garden"
+    assert form.get_by_label("Links, one in a line").input_value() == "https://en.wikivoyage.org/wiki/Kyoto/West" and form.get_by_label("Why is it fun").input_value() == ""
+    form.get_by_label("Why is it fun").fill("Best in the rain.")
+    form.get_by_role("button", name="Send it to the team").click()
+    ben.locator(".waits li", has_text="Moss Garden").wait_for()
+    assert_clean(ben)
+
+
+def test_a_link_that_no_browser_opens_costs_only_itself(people, front, arch):  # noqa: F811
+    root = arch[0]
+    path = root / "site/data/country/GE.json"
+    said = json.loads(path.read_text(encoding="utf-8"))
+    (idea,) = said["ideas"]
+    idea["links"] = ["https://[x", "https://maps.google.example.org/", "https://www.google.com/maps/@1,2", "https://www.google.com/mapsx", CAVES]
+    path.write_text(json.dumps(said), encoding="utf-8")
+    ben = country(people("Ben"), front)
+    assert ben.locator(".idea-links a").all_inner_texts() == ["maps.google.example.org", "Google Maps", "google.com", "example.org"]
+    assert_clean(ben)
 
 
 def test_i_want_to_see_this(people, front, arch):  # noqa: F811
@@ -134,7 +172,7 @@ def test_i_want_to_see_this(people, front, arch):  # noqa: F811
         assert pg.locator(".want").count() == 0 and pg.locator("#failure").count() == 0 and not pg.log["errors"]
 
 
-def test_a_report_and_what_the_team_does_with_it(people, front, arch):  # noqa: F811
+def test_a_report_and_what_the_team_does_with_it(people, page, front, arch):  # noqa: F811
     root, _, conn = arch
     ben, ana = people("Ben"), people("Ana")
     country(ben, front).get_by_role("button", name="Report: Cable car").click()
@@ -154,8 +192,23 @@ def test_a_report_and_what_the_team_does_with_it(people, front, arch):  # noqa: 
     ana.get_by_role("button", name="Undo").click()
     row.get_by_role("button", name="Take it away").click()
     ana.locator(".answered").wait_for()
-    assert sending.sync(conn, root)["gone"] == 1 and ideas.read(root) == []
+    said = sending.sync(conn, root)
+    assert (said["gone"], said["asks"]) == (0, 1) and len(ideas.read(root)) == 1, "the owner typed it, so the desk asks"
     assert_clean(ana)
+    server = admin.Server(root)
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    try:
+        page.goto(server.address + "#wishes")
+        asks = page.locator("#team-asks")
+        asks.get_by_role("button", name="Take it away: Cable car").click()
+        page.locator("#said", has_text="Cable car is taken away.").wait_for()
+        assert asks.locator("li").count() == 0 and ideas.read(root) == []
+        page.locator("#said").get_by_role("button", name="Undo").click()
+        page.locator("#ideas li", has_text="Cable car, Georgia").wait_for()
+        assert sending.sync(conn, root)["asks"] == 0 and len(ideas.read(root)) == 1, "and it stays"
+        assert_clean(page)
+    finally:
+        server.shutdown(), server.server_close(), server.desk.close()
 
 
 def test_somebody_is_ignored(people, front, arch):  # noqa: F811
@@ -271,9 +324,11 @@ def test_the_desk_knows_the_team_and_asks_the_server(page, people, front, arch):
         box.get_by_label("Number at Discord").fill(PEOPLE["Ben"]["id"])
         page.click("#team-add")
         box.locator("#team li", has_text="Ben").wait_for()
+        box.locator("#team-new").wait_for()
         assert [p["name"] for p in team.team(root)] == ["Ana", "Ben"]
         page.click("#team-ask")
         page.locator("#said", has_text="Taken: 1 idea").wait_for()
+        assert box.locator("#team-new").count() == 0, "now it knows"
         page.locator("#ideas li", has_text="Cave town, Georgia").wait_for()
         assert people("Ben").goto(front.site + "team.html") and front.receiver.read("SELECT COUNT(*) FROM team") == [(2,)]
         box.get_by_role("button", name="Take off the list: Ben").click()
@@ -284,6 +339,10 @@ def test_the_desk_knows_the_team_and_asks_the_server(page, people, front, arch):
         front.down()
         page.click("#team-ask")
         page.locator("#said", has_text="the program does not run").wait_for()
+        page.goto(server.address + "#waiting")
+        page.click("#write")
+        page.locator("#silent", has_text="the server was not reached").wait_for(timeout=60_000)
+        assert "the program does not run" in page.locator("#pending pre").inner_text()
     finally:
         server.shutdown(), server.server_close()
     assert json.loads((root / team.STATE).read_text())["waiting"] == 0

@@ -18,6 +18,9 @@
 <script src="vendor/basemaps.js" defer></script>
 <script src="zoom.js" defer></script>
 <script src="countries.js" defer></script>
+<script src="charts.js" defer></script>
+<script src="said.js" defer></script>
+<script src="wordmap.js" defer></script>
 <script src="map.js" defer></script>
 </head>
 <body class="map-page">
@@ -54,8 +57,9 @@
     <div id="legend" class="panel">
       <span id="route-key"><b class="key-route">&nbsp;</b>route</span>
       <span id="guess-key" hidden><b class="key-guess">&nbsp;</b>joins the marked places</span>
-      <span><b class="key-moment">&nbsp;</b>moment with a video</span>
-      <span><b class="key-place">&nbsp;</b>place, no video yet</span>
+      <span id="said-key" hidden><b class="key-said">&nbsp;</b><span>said here</span></span>
+      <span id="moment-key"><b class="key-moment">&nbsp;</b>moment with a video</span>
+      <span id="place-key"><b class="key-place">&nbsp;</b>place, no video yet</span>
     </div>
     <div id="country-legend" class="panel" hidden>
       <span><b class="key-visited">&nbsp;</b>visited</span>

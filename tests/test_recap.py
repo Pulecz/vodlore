@@ -8,7 +8,7 @@ import pytest
 
 from tests.helpers import A, B, C, seed_archive, tick_all
 from tests.test_geo import write
-from vodlore import cli, export, indexer, overrides, recap, year
+from vodlore import cli, export, indexer, overrides, recap, takeout, year
 
 
 @pytest.fixture
@@ -81,6 +81,16 @@ def test_a_challenge_without_a_moment_needs_a_stream_that_may_be_seen(arch):
     assert [c["title"] for c in year.build(conn)["2024"]["challenges"]] == ["Ride"]
     assert [c["title"] for c in year.build(conn, waiting=set(here[1:]))["2024"]["challenges"]] == ["Ride"], "one stream is enough"
     assert "challenges" not in year.build(conn, waiting=set(here)).get("2024", {}), "the trip is not told yet"
+
+
+def test_a_hotel_in_a_challenge_without_a_moment_waits_while_its_trip_is_new(arch):
+    _, _, conn = arch
+    told(arch, block("Ride") + block("Find the hotel") + block("Swim", 'note = "behind the hotel"'))
+    conn.execute("UPDATE videos SET held=NULL")
+    of = lambda: [[c["title"] for c in found["challenges"]] for found in (recap.build(conn, quiet=[("hotel",)])["1"], year.build(conn, quiet=[("hotel",)])["2024"])]  # noqa: E731
+    assert of() == [["Ride", "Find the hotel", "Swim"]] * 2
+    conn.execute("UPDATE videos SET held=? WHERE id=(SELECT MAX(video_id) FROM video_collections WHERE collection_id=1)", (takeout.NOT_LOOKED,))
+    assert of() == [["Ride"]] * 2, "one new stream is enough"
 
 
 def test_the_unit_of_a_challenge_is_cleaned_too(arch):

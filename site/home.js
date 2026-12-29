@@ -67,6 +67,8 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
   const fp = document.getElementById("f-place");
   const inPlace = new Map();       // country code -> ids of its streams, layovers included
   const countryName = countryNamer();
+  worthALook();
+  inNumbers();
   for (const [code, name, , , on, way] of places) {
     if (on.length + way.length) inPlace.set(code, { name: countryName(code, name), ids: new Set([...on, ...way]) });
   }
@@ -418,7 +420,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     const box = byId("newcomer");
     box.querySelector("h2").textContent = say(good.some((m) => m.start) ? "New here? Start with one of these" : "Moments worth a look");
     box.lastElementChild.className = `best best-${of.size}`;
-    box.lastElementChild.append(...[...of.values()].map((m) => momentTile(m, videos[m.v], "(max-width: 640px) 100vw, 33vw", videos[m.v].date || "")));
+    box.lastElementChild.append(...[...of.values()].map((m) => momentTile(m, videos[m.v], "(max-width: 1073px) 100vw, 35vw", videos[m.v].date || "")));
     box.hidden = byId("to-start").hidden = false;
   }
 
@@ -430,10 +432,57 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
 
   // The way to the game, with its first picture of today.
   function gameCard(round) {
-    if (!round) return;
-    const card = document.getElementById("guess-card"), img = sizedPicture(round[0].id, videos[round[0].id], "120px");
-    card.prepend(img);
-    card.hidden = false;
+    if (round) fillCard("guess-card", null, sizedPicture(round[0].id, videos[round[0].id], "(max-width: 640px) 120px, 20vw"));
+  }
+
+  function fillCard(id, href, picture, strong, meta) {
+    const card = document.getElementById(id);
+    if (href) {
+      const words = elem("span");
+      words.append(elem("strong", "", strong), elem("span", "side-meta", meta));
+      card.append(words);
+      card.href = href;
+    }
+    if (picture) card.prepend(picture);
+    card.hidden = document.getElementById("shown").hidden = false;
+  }
+
+  // Beside the game: the newest trip that somebody drew the way of, and the country of the newest stream.
+  // A trip of which only the places are marked has no way to show.
+  function worthALook() {
+    const trip = trips.find((t) => t.days && Object.keys(t.days).some((d) => !guessed(t, d)));
+    if (trip) {
+      fillCard("trip-card", `map.html?c=${encodeURIComponent(trip.slug)}`, miniMap({ width: 420, height: 240, bbox: trip.bbox, land: trip.land, trips: [trip],
+        label: say("the route of {trip}", { trip: trip.title }) }).svg, trip.title, trip.facts.meta);
+      document.getElementById("trip-card").lastElementChild.append(elem("span", "go", say("Follow it on the map")));
+    }
+    const day = (id) => (videos[id] && videos[id].date) || "";
+    let last = null;
+    for (const [code, name, , , on] of places) {
+      for (const id of on) if (day(id) && (!last || day(id) > day(last.id))) last = { code, name, id, n: on.length };
+    }
+    if (last) {
+      fillCard("lately-card", `country.html?c=${encodeURIComponent(last.code)}`, videos[last.id].pic ? sizedPicture(last.id, videos[last.id], "(max-width: 640px) 120px, 20vw") : null,
+        countryName(last.code, last.name), say("latest stop, {streams}", { streams: plural(last.n, "stream") }));
+    }
+  }
+
+  // Four numbers that nothing above says, each the way to what it counts.
+  function inNumbers() {
+    if (!stats) return;
+    const box = document.getElementById("in-numbers"), long = stats.longest.find(([id]) => videos[id]), week = stats.weeks[0];
+    const hours = (n) => say("{n} h", { n: Math.round(n) }), on = (date) => dayWords(date, { day: "numeric", month: "long", year: "numeric" });
+    const tile = (href, name, number, note) => {
+      const a = pageLink(href, "");
+      a.className = "stat-tile panel";
+      a.append(elem("span", "side-meta", name), elem("b", "", number), elem("span", "side-meta", note));
+      box.append(a);
+    };
+    if (long) tile(videos[long[0]].date ? `index.html?y=${videos[long[0]].date}` : "stats.html", say("Longest stream"), hours(long[1] / 3600), streamName(videos[long[0]]).name);
+    if (stats.hours >= 1) tile("stats.html", say("Live"), hours(stats.hours), say("{h} h {m} min per stream", { h: Math.floor(stats.hours / stats.streams), m: Math.round(stats.hours / stats.streams % 1 * 60) }));
+    if (week) tile(`index.html?w=${week[0]}`, say("Busiest week"), hours(week[1]), on(weekStart(...week[0].split("-").map(Number))));
+    const drawn = trips.filter((t) => t.km);
+    if (drawn.length) tile("map.html", say("Travelled on trips"), `${fmtN(drawn.reduce((sum, t) => sum + t.km, 0))} km`, plural(drawn.length, "trip with a route", "trips with a route"));
   }
 
   // The year of the newest stream as one picture: of its best moment, else of its longest stream.

@@ -30,10 +30,22 @@ async function openMap(slug) {
   map?.resize();
 }
 
+// A trip got a map, or is new.
+async function another(slug) {
+  trip = draft = null;
+  if (byId("trip")) {
+    const { list } = await ask("trips");
+    if (!list.length) return window.location.reload();
+    byId("trip").replaceChildren(...list.map((t) => el("option", { value: t.slug }, t.title)));
+  }
+  window.location.hash = slug ? `#map/${slug}` : "#map";
+  await openMap(slug);
+}
+
 async function build() {
   const { list } = await ask("trips");
   if (!list.length) {
-    byId("page-map").replaceChildren(panel("There is no trip yet", [], el("p", { className: "muted" }, "A trip is a collection of streams with days. The manual says how to make one, under \"Trips\".")));
+    byId("page-map").replaceChildren(panel("There is no trip yet", [], el("p", { className: "muted" }, "A trip is a collection of streams with days. The manual says how to make one, under \"Trips\"."), fanBox(another)));
     return;
   }
   const choose = el("select", { id: "trip", onchange: () => { window.location.hash = `#map/${choose.value}`; } },
@@ -45,7 +57,7 @@ async function build() {
         tool("day", "Draw a day", firstDay), tool("place", "Add a place", () => startPlace(null)), tool("private", "Private place", () => startPrivate(null))),
       el("p", { id: "zone-legend", className: "over small" }), el("p", { id: "hint", className: "over small", role: "status", hidden: true })),
     el("section", { id: "side", ariaLabel: "The trip" }, el("label", { className: "field" }, el("span", { className: "muted small" }, "Trip"), choose),
-      el("div", { id: "now" }), el("ol", { id: "day-list", ariaLabel: "Days" }), el("div", { id: "places" })));
+      fanBox(another), el("div", { id: "now" }), el("ol", { id: "day-list", ariaLabel: "Days" }), el("div", { id: "places" })));
   document.addEventListener("keydown", key);
   await (ready ||= library());
 }

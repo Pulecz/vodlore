@@ -1,8 +1,9 @@
 """The page of a country (T-125, D-173): data/country/XX.json for every country of the list, so one that
 nobody was in has a page, too.
 
-    {box, shape, around, towns: [{name, at, v, t}], places: [{kind, name, v, town, at}],
-     best: [{v, t, title, at}], wishes: [{what, v, t}], ideas: [ideas.shown]}
+    {box, shape, around, towns: [{name, at, v, t, guide: [[name, sentence, article]]}], places: [{kind, name, v, town, at}],
+     best: [{v, t, title, at}], wishes: [{what, v, t}], ideas: [ideas.shown],
+     states: [[code, name, is a state, [video ids], path]] in the US only}
 
 `box` = [west, south, east, north] of the map, `shape` the outline of the country and `around` those of
 the others in sight. A visit is [video, second, 1 when it has a picture of its own]. Moments that a
@@ -15,7 +16,7 @@ import json
 import math
 from collections import defaultdict
 
-from . import diary, ideas, places, sights, takeout, ui, wishes
+from . import diary, guide, ideas, places, sights, takeout, ui, wishes
 from .report import EFF_DATE
 
 FOLDER = "data/country"
@@ -146,9 +147,19 @@ def _wishes(conn, root, waiting, quiet):
     return out
 
 
+def states(towns, there):
+    """The states of the US out of its towns: [[code, name, is a state, [video ids], path]], None without one.
+    `there` = the streams from the country, without those that only passed through."""
+    seen = defaultdict(set)
+    for t in towns:
+        if on := there.intersection(t["v"]):
+            seen[places.state_at(t["at"][1], t["at"][0])] |= on
+    return [[code, name, int(state), sorted(seen.get(code, ())), path] for code, name, state, _, path, _ in places.states()] if any(seen) else None
+
+
 def rev(conn, root, waiting, quiet, own):
     """Changes with what is on these pages and in no other file that `diary_pending` looks at."""
-    return hashlib.sha1(json.dumps([sorted(own), sorted(_wishes(conn, root, waiting, quiet).items()), sorted(sights.moved(root).items()), ideas.stamp(conn, root, waiting, quiet)]).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sorted(own), sorted(_wishes(conn, root, waiting, quiet).items()), sorted(sights.moved(root).items()), ideas.stamp(conn, root, waiting, quiet), guide.stamp()]).encode()).hexdigest()[:12]
 
 
 def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=()):
@@ -197,14 +208,19 @@ def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=())
             if at:
                 p["at"] = at
     best, wanted, out = sights.best(conn, codes, never, waiting, quiet, BEST), _wishes(conn, root, waiting, quiet), {}
-    thought = ideas.shown(conn, root, waiting, quiet)
-    for code in (r[0] for r in visited["countries"]):
+    thought, blocked = ideas.shown(conn, root, waiting, quiet), takeout.blocked_of(conn)
+    streams = {r[0]: set(r[4]) for r in visited["countries"]}
+    for code in streams:
         rows = list(found[code].values())
         for p in rows:
             p["v"].sort(key=lambda x: (dates[x[0]], x))
         rows.sort(key=lambda p: (not _proper(p["name"]), len(p["v"][0]) < 3, dates[p["v"][0][0]], p["v"][0]))
         points = tuple((x["at"][1], x["at"][0]) for x in (*towns[code], *(p for p in rows if "at" in p)))
+        for t, some in zip(towns[code], guide.of_towns(code, towns[code], [*(p["name"] for p in rows), *(i["name"] for i in thought.get(code, ()))], blocked)):
+            if some:
+                t["guide"] = [[s.name, s.what, s.article] for s in some]
         out[code] = _drawn(code, points) | {k: v for k, v in (
+            ("states", code == "US" and states(towns[code], streams[code])),
             ("towns", towns[code]), ("places", rows),
             ("best", [{"v": v, "t": t, "title": title} | ({"at": 1} if (v, t) in own else {}) for v, t, title in best.get(code, ())]),
             ("wishes", wanted.get(code)), ("ideas", thought.get(code))) if v}

@@ -334,6 +334,7 @@ def test_lists_and_forms_fit_and_a_screen_reader_can_use_them(page, kept_site, w
     page.locator("#days .change-form").wait_for()
     seen = page.locator(".change-form").bounding_box()
     assert seen["x"] >= 0 and seen["x"] + seen["width"] <= width and seen["y"] >= 0 and seen["y"] < 850, "the box on the map would cut it off"
+    page.evaluate("scrollTo(0, 0)")                 # else a button of the map is half under the header, as on every page that is scrolled
     checked(page)
     page.wait_for_function("""() => {            // its cross can be reached, once the map has come to rest
       const room = document.getElementById('map'), box = document.querySelector('.maplibregl-popup-content').getBoundingClientRect();

@@ -40,6 +40,31 @@ function fanLine(trip) {
   return elem("p", "hint fan", trip.guess ? `${by} ${say("The dashed line joins them; nobody recorded the way between.")}` : by);
 }
 
+// What a spot on the way is called: the nearest place within NAME_KM, else how far along it is.
+const NAME_KM = 2;
+function spotName(trip, spot, places) {
+  let best = null, km = NAME_KM;
+  for (const p of places || []) {
+    if (/^day *[0-9]+$/i.test(p.name)) continue;       // where the next day starts names nothing
+    const d = hav([p.lng, p.lat], spot.at);
+    if (p.name && d < km) [best, km] = [p, d];
+  }
+  return best ? best.name : guessed(trip, spot.day) ? say("on the way") : say("km {n}", { n: Math.round(spot.km) });
+}
+
+// Moments as a list, `step` at once: the second, "play here", and the words around it.
+function listMoments(list, rest, rows, step, videos, title, said) {
+  (function grow() {
+    const from = list.children.length;
+    for (const row of rows.slice(from, from + step)) {
+      const li = elem("li"), v = videos[row.vid];
+      li.append(videoLink(v, row.t, "at", fmtTs(row.t)), playButton(v, row.t, title), said(row));
+      list.appendChild(li);
+    }
+    showMore(rest, rows.length - list.children.length, step, grow);
+  })();
+}
+
 function svgElem(tag, attrs = {}) {
   const e = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);

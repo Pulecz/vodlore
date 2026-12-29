@@ -4,7 +4,7 @@ test_browser.py's."""
 
 import pytest
 
-from tests.test_browser import altered, assert_clean, browser, goto, moment_site, page, searched, talk_site  # noqa: F401  (fixtures)
+from tests.test_browser import altered, assert_clean, browser, goto, moment_site, page, searched, talk_site, trip_site  # noqa: F401  (fixtures)
 from tests.test_every_page import bare_site, mute_site  # noqa: F401
 from tests.test_year_page import year_site  # noqa: F401
 
@@ -106,7 +106,7 @@ def test_a_slow_index_never_answers_for_the_word_before(page, talk_site):  # noq
 def test_while_somebody_types_only_the_answer_stands_there(page, year_site):  # noqa: F811
     goto(page, year_site, "index.html")
     page.locator("#videos > li").first.wait_for()
-    greeting = ["#what", "#how-much", "#try", "#this-year", "#newcomer"]
+    greeting = ["#what", "#how-much", "#try", "#this-year", "#in-numbers", "#newcomer"]
     assert all(page.locator(x).is_visible() for x in greeting)
     page.evaluate("scrollTo(0, 300)")
     page.fill("#f-title", "cake")
@@ -156,6 +156,29 @@ def test_three_moments_for_somebody_new(page, moment_site, year_site):  # noqa: 
     box.wait_for()
     assert box.locator(".best-one strong").all_inner_texts() == ["The tree falls", "First wave"]
     page.locator("#videos > li").first.wait_for()
+
+
+def test_the_trip_with_a_way_and_four_numbers(page, trip_site, year_site):  # noqa: F811
+    """T-141: the newest trip that somebody drew, never one of which only the places are marked; each number opens what it counts."""
+    goto(page, trip_site, "index.html")
+    card = page.locator("#trip-card")
+    card.wait_for()
+    assert card.get_attribute("href") == "map.html?c=trip1" and card.locator("strong").inner_text() == "Trip One" and card.locator("svg .way path").count()
+    altered(page, trip_site, "trips", lambda t: t | {"trips": {k: v | ({"guess": [int(d) for d in v["days"]]} if "days" in v else {}) for k, v in t["trips"].items()}})
+    goto(page, trip_site, "index.html")
+    page.locator("#in-numbers a").first.wait_for()
+    assert card.is_hidden(), "nobody drew its way"
+    page.unroute("**/data/trips.json")
+    goto(page, year_site, "index.html")
+    page.locator("#in-numbers a").first.wait_for()
+    tiles = {a.locator(".side-meta").first.inner_text(): a.get_attribute("href") for a in page.locator("#in-numbers a").all()}
+    assert {"Longest stream", "Live", "Busiest week"} <= set(tiles) and tiles["Live"] == "stats.html"
+    goto(page, year_site, tiles["Longest stream"])
+    page.locator("#videos > li").first.wait_for()
+    assert page.locator("#videos > li").count() >= 1 and page.locator("#in-numbers").is_hidden(), "the list comes up"
+    goto(page, year_site, tiles["Busiest week"])
+    page.locator("#videos > li").first.wait_for()
+    assert_clean(page)
 
 
 def test_the_year_shows_its_best_moment(page, year_site):  # noqa: F811

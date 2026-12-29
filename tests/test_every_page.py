@@ -8,7 +8,7 @@ import pytest
 
 from tests.helpers import seed_archive
 from tests.test_browser import _served, assert_clean, browser, page, told_site, trip_site, wizard  # noqa: F401  (fixtures)
-from vodlore import archive, db, export
+from vodlore import archive, db, export, indexer
 
 pytestmark = pytest.mark.browser
 AXE = Path(__file__).parent / "vendor/axe.min.js"
@@ -39,6 +39,7 @@ def mute_site(tmp_path_factory):
     conn.execute("UPDATE words SET total=0")
     conn.execute("UPDATE videos SET title=NULL, stream_date=NULL, duration=NULL, subs_path=NULL, subs_status='none'")
     conn.commit()
+    indexer.index(conn, cfg, root)
     export.export(conn, cfg, root)
     with _served(root, conn, cfg) as s:
         yield s

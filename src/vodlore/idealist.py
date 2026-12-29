@@ -2,13 +2,13 @@
 say that it is done. What is typed here has the yes of the team (D-167). Each answer is one block in
 data/diary/ideas.toml with its Undo."""
 
-from . import edits, goal, ideas, moments, places, takeout, wishes
+from . import diary, edits, goal, guide, ideas, moments, places, takeout, wishes
 from .door import Refused
 
 
 def _line(text):
     """One line without what cannot be printed."""
-    return " ".join("".join(c for c in w if c.isprintable()) for w in text.split()) if isinstance(text, str) else ""
+    return " ".join(diary.visible(w) for w in text.split()) if isinstance(text, str) else ""
 
 
 class IdeaList:
@@ -30,6 +30,17 @@ class IdeaList:
                 for i, ref in zip(found, edits.KINDS["idea"].entries(text))]
         return {"ideas": sorted(reversed(rows), key=lambda r: r["video"] is not None), "world": [[c, n] for c, (n, _) in sorted(places.world().items(), key=lambda x: x[1][0])],
                 "long": ideas.LONG, "links": ideas.LINKS}
+
+    def guide(self, query):
+        """Sights out of the travel guide for a name of a town or a thing, in one country or in all (D-184)."""
+        code, text = query.get("c") or None, _line(query.get("q") or "")
+        if code is not None and code not in places.world():
+            raise Refused(422, "Write the name of a country from the list.", "guide-country")
+        never = goal.never(self.desk.root)
+        with self.desk.db() as conn:
+            blocked = takeout.blocked_of(conn)
+        some = [s for s in guide.find(text, code) if s.country not in never and takeout.clean(f"{s.name}. {s.what}", blocked) == f"{s.name}. {s.what}"]
+        return {"sights": [{"name": s.name, "what": s.what, "land": places.world()[s.country][0], "article": s.article, "link": guide.link(s)} for s in some], "from": guide.stamp()}
 
     def _ref(self, asked, text):
         if (ref := asked.get("ref")) is not None and ref not in edits.KINDS["idea"].entries(text):
@@ -58,17 +69,17 @@ class IdeaList:
             raise Refused(422, "What is it called?", "idea-name")
         links = asked.get("links")
         links = [x for x in links.split() if x] if isinstance(links, str) else []
-        if len(links) > ideas.LINKS or not all(len(x) <= ideas.ADDRESS and ideas.OUTSIDE_RE.fullmatch(x) for x in links):
+        if len(links) > ideas.LINKS or not all(diary.outside(x) and len(x) <= ideas.ADDRESS for x in links):
             raise Refused(422, f"At most {ideas.LINKS} addresses, one in a line, and each begins with https://", "idea-links")
         with self.desk.db() as conn:
-            blocked = takeout.blocked_of(conn)
+            blocked, was = takeout.blocked_of(conn), ref and (ref.get("id") or ideas.id_of(conn, ref["country"], ref["name"].strip()))
         if key := ideas.hidden(new | {"links": links}, blocked):
             raise Refused(422, "A word in it is one that never appears on the site.", f"idea-{key}")
         if any(i["country"] == code and i["name"].lower() == new["name"].lower() and block != ref for i, block in zip(found, edits.KINDS["idea"].entries(text))):
             raise Refused(409, "This idea is there already.")
         new = {k: v for k, v in (new | {"links": links}).items() if v} | {k: ref[k] for k in ("video", "t") if ref and k in ref}
-        if ref and ("id" in ref or ideas.id_of(ref["country"], ref["name"].strip()) != ideas.id_of(code, new["name"])):
-            new["id"] = ref.get("id") or ideas.id_of(ref["country"], ref["name"].strip())          # who wanted it wants it under another name, too
+        if ref and ("id" in ref or (ref["country"], ref["name"].strip()) != (code, new["name"])):
+            new["id"] = was          # who wanted it wants it under another name, too
         if new == ref:
             return self.list() | {"saved": None}
         return self._wrote(f"{'Idea changed' if ref else 'Idea'} for {places.world()[code][0]}: {new['name']}", ref, new)

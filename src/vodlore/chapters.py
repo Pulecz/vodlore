@@ -56,7 +56,7 @@ def write(conn, vid, rows):
 def youtubes(root, info_path):
     """What YouTube says, from the file that `fetch` left; [] when there is none."""
     try:
-        return of_info(json.loads((Path(root) / info_path).read_text(encoding="utf-8"))) if info_path else []
+        return of_info(db.read_info(Path(root) / info_path)) if info_path else []
     except (OSError, ValueError):
         return []
 

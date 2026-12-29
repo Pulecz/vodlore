@@ -98,6 +98,7 @@ def cmd_update(args):
         ui.warn(sentence)
     with archive.Lock(root):
         fetch_mod.discover(conn, cfg)
+        doubt = fetch_mod.in_doubt(conn)
         if sending.ready(root):
             sending.tell(conn, root)
         settle.corrections(conn, cfg, root)
@@ -115,6 +116,8 @@ def cmd_update(args):
             print("update: nothing dirty - export skipped")
             db.ran(conn, "export", time.time())        # the site shows everything there is
     conn.close()
+    if doubt:                                          # a timer tells its owner about an error, and about nothing else
+        raise SystemExit(f"update: everything else is done. {doubt} video(s) are not in the list of the channel and still on the site; what to do stands in the warning above")
 
 
 def cmd_export(args):

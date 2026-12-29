@@ -107,6 +107,23 @@ def test_update_exports_a_geo_only_edit(env, capsys):
     assert json.loads(routes.read_text())["features"][0]["properties"]["day"] == 2
 
 
+def test_update_ends_with_an_error_while_streams_are_in_doubt(env, capsys):
+    """A timer shows a warning to nobody. All the rest is done first."""
+    root, yt = env
+    ids = [c * 11 for c in "ABCDEFGHJK"]
+    yt.expect(stdout=flat(*ids))
+    for y in ids:
+        expect_video(yt, root, y)
+    cli.main(["-C", str(root), "update"])
+    yt.expect(stdout=flat(*ids[:3], "Z" * 11))
+    expect_video(yt, root, "Z" * 11, text="bear spray")
+    with pytest.raises(SystemExit, match="everything else is done. 7 video"):
+        cli.main(["-C", str(root), "update"])
+    assert len(json.loads((root / "site/data/videos.json").read_text())) == 11 and not archive.Lock(root).busy()
+    yt.expect(stdout=flat(*ids, "Z" * 11))
+    cli.main(["-C", str(root), "update"])
+
+
 def test_update_halt_exits_nonzero_lock_released(env, capsys):
     root, yt = env
     yt.expect(stdout=flat("A" * 11, "B" * 11))

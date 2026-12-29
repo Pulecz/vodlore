@@ -240,7 +240,7 @@ wheels = [
 
 [[package]]
 name = "vodlore"
-version = "0.6.0"
+version = "0.6.0.dev1"
 source = { editable = "." }
 dependencies = [
     { name = "rich" },

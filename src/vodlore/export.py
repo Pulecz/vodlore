@@ -119,7 +119,14 @@ class Writer:
     def __init__(self, conn, site_dir, gz=False, dry=False, verify=False):
         self.conn, self.site, self.gz, self.dry = conn, Path(site_dir), gz, dry
         self.verify = verify
-        self.state = dict(conn.execute("SELECT path, sha1 FROM export_state"))
+        self.state, strange = {}, []
+        for path, sha in conn.execute("SELECT path, sha1 FROM export_state").fetchall():
+            if isinstance(path, str) and path and not {"", ".", ".."} & set(path.split("/")) and "\0" not in path:
+                self.state[path] = sha
+            else:                          # an archive from somebody else: its rows say which files may be deleted
+                strange.append(path)
+        if strange:
+            ui.warn(f"archive.db: {len(strange)} row(s) of what the export wrote lead out of site/ and are left alone; this program writes no such row")
         self.generated, self.wrote, self.would = set(), 0, []
         self.pending = []
 
@@ -236,7 +243,7 @@ def _written(conn, cfg, root, full, gz, dry, today):
                          f"out - run `vodlore index` first (nothing written)")
     limit = geo_mod.place_limit(cfg, today)
     hold = takeout.Held(cfg, geo_mod.fresh(conn, geo_mod.hold_limit(cfg, today)))
-    if look := hold.due(conn)[0]:
+    if look := hold.due(conn)[0] | hold.unmarked(conn):
         raise SystemExit(f"export: {len(look)} new video(s) still show what is said about hotels "
                          f"- run `vodlore index` first (nothing written)")
     if n := translated.pending(conn):
@@ -292,7 +299,7 @@ def stopwords(cfg, root):
 
 def _export(conn, cfg, root, w, full, dry, limit, hold):
     trips = geo_mod.build(conn, limit, nights.on(cfg))  # rebuilt every run: a few sha-gated files per trip
-    tiles = tiles_mod.coverage(root, trips, conn)  # fails before anything is written
+    tiles = tiles_mod.coverage(root, trips, conn, nights.on(cfg))  # fails before anything is written
     colours = site_colours(cfg)  # so does a bad [site.colors]
     preview.picture(cfg.site)
     feed.address(cfg.site)
@@ -302,7 +309,7 @@ def _export(conn, cfg, root, w, full, dry, limit, hold):
     for title, href in preview.links(cfg.site):
         if not href.startswith("https://") and not (root / "site" / re.split("[?#]", href)[0]).exists():
             print(f"export: the menu leads to {href} ({title}), which is not in site/ yet")
-    _copy_shell(w, conn, cfg.site)
+    _copy_shell(w, conn, cfg.site, places_mod.build(conn, geo_mod.fresh(conn, limit)) is not None)
     w.emit("theme.css", colours)
     stopset = stopwords(cfg, root)
     shown, large = pictures.ready(conn, root), pictures.ready(conn, root, pictures.LARGE)
@@ -421,12 +428,12 @@ def site_colours(cfg):
     return theme.theme_css(cfg.site, theme.tokens(app))
 
 
-def _copy_shell(w, conn, site):
+def _copy_shell(w, conn, site, seen):
+    """`seen`: a country may be shown. A visit that waits is none, and nothing says that there is one."""
     shell = data_dir_resolver("site")
     # one in ten without a day: the archive is young, and the oldest day known is not its first
     n, since = conn.execute(f"SELECT COUNT(*), CASE WHEN COUNT({EFF_DATE}) * 10 >= COUNT(*) * 9 THEN "
                             f"substr(MIN({EFF_DATE}), 1, 4) END FROM videos WHERE off_site=0").fetchone()
-    (seen,) = conn.execute("SELECT EXISTS (SELECT 1 FROM visits p JOIN videos v ON v.id=p.video_id WHERE v.off_site=0)").fetchone()
     for f in sorted(shell.iterdir()):
         if f.suffix == ".html":
             page = preview.head(f.name, f.read_text(encoding="utf-8"), site, n, since)

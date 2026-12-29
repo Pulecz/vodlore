@@ -17,6 +17,7 @@ A new stream also keeps minutes back for a while, by itself (D-123): those aroun
 
 import functools, hashlib, json, re, secrets
 
+from . import nights
 from .tokenizer import tokenize
 
 SPAN = re.compile(r"^\s*(\d+(?::\d{1,2}){0,2})\s*-\s*(\d+(?::\d{1,2}){0,2})\s*$")
@@ -114,6 +115,14 @@ def names(text, words):
     return bool(words and text and _hits(tokenize(text), words)[1])
 
 
+def shut_towns(conn):
+    """A function that says whether a town may not be on the site: (name, latitude, longitude) ->
+    "word" for a blocked word in its name, "place" when it lies in a private place, else None.
+    Confirming a town and hiding it later are two days, so every reader of the towns asks here."""
+    blocked, zones = blocked_of(conn), nights.Zones(conn, nights=False)
+    return lambda name, lat, lon: "word" if clean(name, blocked) != name else "place" if zones.holds_private((lon, lat)) else None
+
+
 # Words that say where somebody sleeps tonight. `[site] hold_words` adds more, for a channel
 # in another language or for a word of its own.
 HOLD = ("hotel", "hotels", "motel", "motels", "hostel", "hostels", "airbnb", "airbnbs", "air bnb", "check in",
@@ -121,6 +130,7 @@ HOLD = ("hotel", "hotels", "motel", "motels", "hostel", "hostels", "airbnb", "ai
         "room number", "guest house", "guesthouse", "ryokan", "apartment", "landlord")
 HOLD_S = 60                  # the minute before and after such a word
 DECOYS = 2                   # random stretches for each real one
+NOT_LOOKED = '{"rev":"","spans":[]}'      # videos.held of a new stream before anybody read its words
 
 
 def hotel_words(cfg=None):
@@ -131,13 +141,15 @@ def hotel_words(cfg=None):
 def shut(t, cuts, held, quiet=(), *texts):
     """Whether second `t` of a stream may not be on the site now: it is cut or it waits, or `texts`
     that a person wrote about it name one of `quiet` while the stream is new (D-162). `held` is None
-    for a stream of which nothing waits any more."""
+    for a stream of which nothing waits any more, and for no other (Held.mark)."""
     return in_cut(t, json.loads(spans(cuts, held) or "[]")) or held is not None and any(names(x, quiet) for x in texts)
 
 
 class Held:
     """The minutes that wait. `fresh` = the ids of the videos that are new enough (geo.fresh);
-    `videos.held` = {"rev": the words they were looked for with, "spans": [[from, to], ...]}.
+    `videos.held` = {"rev": the words they were looked for with, "spans": [[from, to], ...]}. Every
+    new stream has one, also without captions: its chapters and moments wait by it (D-182). Its
+    `rev` is "" until its words were looked through.
 
     The random stretches are kept, never drawn anew: what two copies of the site had in common
     would be the real ones. So nothing in the row says which are which, either."""
@@ -150,6 +162,18 @@ class Held:
         self.fresh = set(fresh) if on else set()
         self.rev = hashlib.sha1(json.dumps([RULE, self.words]).encode()).hexdigest()[:8]
         self.rng = rng or secrets.SystemRandom()
+
+    def unmarked(self, conn):
+        """The new streams that nothing calls new yet."""
+        return self.fresh & {vid for (vid,) in conn.execute("SELECT id FROM videos WHERE held IS NULL")}
+
+    def mark(self, conn):
+        """Call every new stream new, and those without words not new any more when their time has come;
+        one with words is read again for that (due)."""
+        conn.executemany("UPDATE videos SET held=? WHERE id=?", [(NOT_LOOKED, vid) for vid in sorted(self.unmarked(conn))])
+        past = [(vid,) for (vid,) in conn.execute("SELECT id FROM videos WHERE held IS NOT NULL AND "
+                                                  "NOT (indexed_at IS NOT NULL AND subs_status IS 'fetched')") if vid not in self.fresh]
+        conn.executemany("UPDATE videos SET held=NULL, export_dirty=1 WHERE id=?", past)
 
     def due(self, conn):
         """(ids to look through, ids whose minutes may show again) among the indexed videos."""

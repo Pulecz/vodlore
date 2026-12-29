@@ -84,8 +84,9 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
     const chosen = moments.filter((m) => here.has(m.v)), used = new Set(chosen.map((m) => m.v));
     const best = [...chosen, ...(data.best || []).filter((m) => videos[m.v] && !used.has(m.v))].slice(0, BEST_HERE);
     const cols = elem("div", "country-cols"), main = elem("div"), side = elem("aside");
+    let suggest = null;                      // of send.js, once the program for ideas answers
     const thought = data.ideas || [], also = me.is === "visited", ideas = thought.length || features.send === true;      // where nobody was yet, the ideas are what the page is about
-    main.append(...[!also && ideas && ideasBox(), best.length && bestBox(best), spots.length && placesBox(), ids.length && streamsBox()].filter(Boolean));
+    main.append(...[!also && ideas && ideasBox(), best.length && bestBox(best), data.states && statesBox(), (spots.length || towns.some((t) => t.guide)) && placesBox(), ids.length && streamsBox()].filter(Boolean));
     side.append(...[wishesBox(), also && ideas && ideasBox(), tripsBox()].filter(Boolean));
     cols.append(...[main, side].filter((b) => b.childElementCount));
     if (cols.childElementCount) page.append(cols);
@@ -254,9 +255,61 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
         };
         some_();
         part.append(cards, more);
+        if (t && t.guide && !kind && features.guide !== false) part.append(guideOf(t));
         if (t) part.append(streamsOf(t));
         return part;
       }
+    }
+
+    // A few sights of the town out of the travel guide, never mixed with what was seen on a stream.
+    function guideOf(t) {
+      const box = elem("div", "from-guide"), line = elem("p", "side-meta"), all = elem("ul"), named = [...new Set(t.guide.map(([, , article]) => article))];
+      for (const [name, what, article] of t.guide) {
+        const li = elem("li"), text = elem("span"), b = elem("button", "suggest-this", say("Suggest this"));
+        text.append(elem("b", "", name), " ", elem("span", "", what));
+        b.type = "button";
+        b.hidden = !suggest;
+        b.setAttribute("aria-label", `${say("Suggest this")}: ${name}`);
+        b.addEventListener("click", () => suggest({ name: name.slice(0, 80), links: [guideLink(article)] }));
+        li.append(text, b);
+        all.append(li);
+      }
+      const credit = elem("span", "", " Wikivoyage: ");
+      named.forEach((article, i) => credit.append(i ? ", " : "", outside(guideLink(article), article)));
+      line.append(elem("b", "", say("From the travel guide, not from the streams")), credit);
+      credit.append(", ", outside("https://creativecommons.org/licenses/by-sa/4.0/", "CC BY-SA 4.0"));
+      box.append(line, all);
+      return box;
+    }
+
+    function guideLink(article) { return `https://en.wikivoyage.org/wiki/${encodeURIComponent(article.replace(/ /g, "_")).replace(/%2F/g, "/")}`; }
+
+    function outside(href, text) {
+      return Object.assign(elem("a", "", text), { href, target: "_blank", rel: "noopener noreferrer" });
+    }
+
+    // The states of the US, from the towns that are known; the capital is none and is told apart.
+    function statesBox() {
+      const box = elem("section", "panel states"), line = elem("div", "side-head"), plot = elem("div", "country-plot"), all = elem("ul"), been = data.states.filter((s) => s[3].length);
+      const count = been.filter((s) => s[2]).length, of = data.states.filter((s) => s[2]).length, capital = been.find((s) => !s[2]), left = data.states.filter((s) => s[2] && !s[3].length);
+      const svg = svgElem("svg", { viewBox: "60 10 860 520", role: "img", "aria-label": say("{n} of {all} states", { n: count, all: of }) }), tip = mapTip(plot);
+      for (const [code, name, , on, path] of data.states) {
+        const p = svgElem("path", { d: path, class: on.length ? "been" : "", "data-state": code });
+        svg.append(p);
+        tip.on(p, [name, on.length ? plural(on.length, "stream") : say("still to go")]);
+      }
+      plot.append(svg);
+      for (const [, name, , on] of been.sort((a, b) => b[3].length - a[3].length || a[1].localeCompare(b[1]))) {
+        const li = elem("li"), known = on.filter((id) => videos[id]).sort((a, b) => (videos[a].date || "").localeCompare(videos[b].date || ""));
+        li.append(known.length ? videoLink(videos[known[0]], 0, "", name) : name, " ", elem("span", "side-meta", plural(on.length, "stream")));
+        all.append(li);
+      }
+      line.append(elem("h2", "", say("{n} of {all} states", { n: count, all: of })), elem("span", "side-meta", [capital && say("and {name}, which is no state", { name: capital[1] }), say("from the towns that are known")].filter(Boolean).join(", ")));
+      const both = elem("div", "states-row");
+      both.append(plot, all);
+      box.append(line, both);
+      if (left.length && left.length <= 12) box.append(elem("p", "side-meta", say("Still to go: {names}", { names: left.map((s) => s[1]).join(", ") })));
+      return box;
     }
 
     function streamsOf(t) {
@@ -346,7 +399,10 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
         all.replaceChildren(...some.map((i) => ideaRow(i, more(i))));
       };
       draw(thought);
-      if (features.send === true) loadLater("send.js").then(() => mountSending(box, me.code, thought, draw));
+      if (features.send === true) loadLater("send.js").then(() => mountSending(box, me.code, thought, draw)).then((ready) => {
+        suggest = ready;
+        for (const b of document.querySelectorAll(".suggest-this")) b.hidden = !suggest;
+      });
       return box;
     }
 
@@ -366,11 +422,13 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
       if (i.links) {
         const links = elem("p", "idea-links");
         for (const href of i.links) {
-          const a = elem("a", "", siteOf(href));
+          const of = siteOf(href);
+          if (!of) continue;
+          const a = elem("a", "", of);
           Object.assign(a, { href, target: "_blank", rel: "noopener noreferrer nofollow", title: href });
           links.append(a);
         }
-        li.append(links);
+        if (links.childElementCount) li.append(links);
       }
       if (v) {
         const s = elem("span", "idea-done");
@@ -384,10 +442,12 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
       return li;
     }
 
-    // "Wikipedia", "YouTube" or the name of the host.
+    // "Wikipedia", "YouTube", "Google Maps" or the name of the host; "" for an address that this browser can not read.
     function siteOf(href) {
-      const host = new URL(href).hostname.replace(/^www\./, "");
-      return /(^|\.)wikipedia\.org$/.test(host) ? "Wikipedia" : /(^|\.)(youtube\.com|youtu\.be)$/.test(host) ? "YouTube" : /^(maps\.app\.goo\.gl|maps\.google\..*)$/.test(host) || href.startsWith("https://www.google.com/maps") ? "Google Maps" : host;
+      let url;
+      try { url = new URL(href); } catch (_) { return ""; }
+      const host = url.hostname.replace(/^www\./, "");
+      return /(^|\.)wikipedia\.org$/.test(host) ? "Wikipedia" : /(^|\.)(youtube\.com|youtu\.be)$/.test(host) ? "YouTube" : ["maps.app.goo.gl", "maps.google.com"].includes(host) || host === "google.com" && /^\/maps(\/|$)/.test(url.pathname) ? "Google Maps" : host;
     }
 
     // For a driver: nothing on the screen but the name, black on white in every theme.

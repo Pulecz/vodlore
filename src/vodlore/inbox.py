@@ -209,13 +209,14 @@ class Inbox:
             return next((x for x in found if c["counter"] in (counters.site_id(conn, x["id"]), x["id"])), None)
 
     def _name_of(self, c):
-        """The name of that counter as the site shows it: this goes into the answer to the helper."""
+        """The name of that counter as the site shows it, for this goes into the answer to the helper; not of one that the
+        site does not show."""
         try:
             one = self._counter(c, counters.parse(edits._text(self.desk.root / counters.FILE) or "")[0])
         except counters.Broken:
             one = None
         with self.desk.db() as conn:
-            return one and takeout.clean(one["name"], takeout.blocked_of(conn)) or "a counter"
+            return one and one["show"] and takeout.clean(one["name"], takeout.blocked_of(conn)) or "a counter"
 
     def _told(self, c):
         if c["kind"] == "subtitle":

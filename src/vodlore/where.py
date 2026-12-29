@@ -197,10 +197,12 @@ class Where:
         yid, date = {}, {}
         for vid, y, d in conn.execute(f"SELECT id, youtube_id, {EFF_DATE} FROM videos"):
             yid[vid], date[vid] = y, d
-        held, finder = checks.holding(conn, "towns"), towns.Finder(conn, codes)
+        held, finder, shut = checks.holding(conn, "towns"), towns.Finder(conn, codes), takeout.shut_towns(conn)
 
         def add(out, vid, c, town, line, sure, noted):
             t = out.setdefault((c, *town), {"name": town[0], "code": c, "country": _name(c), "at": list(town[1:]), "videos": [], "sure": False, "noted": False, "best": -1})
+            if why := shut(*town):
+                t["shut"] = why
             t["videos"].append(yid[vid])
             t["sure"], t["noted"] = t["sure"] or sure, t["noted"] or noted
             if line and line[0] > t["best"]:
@@ -231,7 +233,10 @@ class Where:
         if name is not None:
             if not isinstance(name, str) or not (meant := towns.named(code, name)):
                 raise Refused(422, f"There is no such town in the list of {_name(code)}. A quarter or a village below 1,000 people is not in it; take the next larger one.", "town-name")
-            return {"meant": [{"name": t.name, "code": code, "country": _name(code), "at": [t.lat, t.lon], "people": t.people} for t in meant[:MEANT]]}
+            with self.desk.db() as conn:
+                shut = takeout.shut_towns(conn)
+                return {"meant": [{"name": t.name, "code": code, "country": _name(code), "at": [t.lat, t.lon], "people": t.people}
+                                  | ({"shut": why} if (why := shut(t.name, t.lat, t.lon)) else {}) for t in meant[:MEANT]]}
         with self.desk.db() as conn:
             ids = dict(conn.execute("SELECT youtube_id, id FROM videos"))
             vids = [ids[y] for y in yids if y in ids]

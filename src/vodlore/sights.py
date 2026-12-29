@@ -134,10 +134,11 @@ def find(conn, never=(), waiting=(), quiet=(), other=None):
 
 def towns(conn, never=(), waiting=(), quiet=()):
     """{(video id, country, town): second} where a chapter names a town of its stream for the first time.
-    A town that only the title names has no second."""
-    of, out = defaultdict(list), {}
-    for vid, country, name in conn.execute("SELECT video_id, country, name FROM towns ORDER BY video_id, country, name"):
-        of[vid].append((country, name, f" {key(name)} "))
+    A town that only the title names has no second, and one that is hidden (takeout.shut_towns) is not in it."""
+    of, out, shut = defaultdict(list), {}, takeout.shut_towns(conn)
+    for vid, country, name, lat, lon in conn.execute("SELECT video_id, country, name, lat, lon FROM towns ORDER BY video_id, country, name"):
+        if not shut(name, lat, lon):
+            of[vid].append((country, name, f" {key(name)} "))
     for vid, t, title in _lines(conn, never, waiting, quiet) if of else ():
         for country, name, words in of.get(vid, ()):
             if (vid, country, name) not in out and words in f" {key(title)} " and not ELSEWHERE.search(fold(title)):

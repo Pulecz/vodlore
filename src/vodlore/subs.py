@@ -9,6 +9,8 @@ the footgun list - page/CLI count parity and slug determinism depend on this fil
 import functools, html, json, os, re, stat, sys
 from pathlib import Path
 
+from . import db
+
 WORD_RE = re.compile(r"[0-9a-z']+")
 # YouTube auto-caption profanity bleep "[ __ ]" - brackets around underscores; the
 # fill is often literal &nbsp; entities (pre-html.unescape) or U+00A0. Normalized to a
@@ -19,7 +21,7 @@ CENSOR_TOKEN = "[censored]"  # default; config censor_token overrides
 # Language tag before the extension: .en / .en-orig / .de-DE-orig / .yue; group 1 = tag
 SUB_SUFFIX = re.compile(r"\.([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)$")
 VTT_TS = re.compile(r"<(\d{2}):(\d{2}):(\d{2})\.(\d{3})>")  # inline word-timing tag
-VTT_TAG = re.compile(r"</?c[^>]*>")  # <c>, <c.colorE5E5E5>, </c>
+VTT_TAG = re.compile(r"</?c[^<>]*>")  # <c>, <c.colorE5E5E5>, </c>
 SRT_TS = re.compile(r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->"
                     r"(?:\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3}))?")  # SRT cue timing line
 YT_ID = re.compile(r"\[([A-Za-z0-9_-]{11})\](?=\.[^.]+(?:\.[^.]+)?$|$)")  # ...[id].en.vtt
@@ -240,9 +242,10 @@ def info_language(path):
     """The `language` field of a yt-dlp info.json (the original spoken language,
     e.g. 'en-US'), or None when the file or the field is missing or unreadable."""
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8")).get("language")
-    except (OSError, ValueError, AttributeError):
+        said = db.read_info(path).get("language")
+    except (OSError, ValueError):
         return None
+    return said if isinstance(said, str) else None
 
 
 def pick_sub(paths, orig_lang=None, warn=None):

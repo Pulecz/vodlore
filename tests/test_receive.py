@@ -4,11 +4,17 @@ spike S10 (D-161), each of which has to be refused."""
 import hashlib
 import http.client
 import json
+import os
 import re
 import socket
+import sqlite3
+import subprocess
+import sys
 import threading
 import time
+import types
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import pytest
@@ -131,7 +137,7 @@ def test_nothing_is_visible_before_a_yes(server):
     assert (row["idea"], row["name"], row["is"], row["since"]) == (IDEA, "Ben", "member", "2024-06-01")
     assert ana.post("/answer", {"id": row["id"], "yes": True, "idea": IDEA | {"what": "Without the day"}}) == (200, {})
     said = Browser(server).get("/ideas")[1]
-    assert said["ideas"] == {"GE": [{"id": row["id"], "name": "Cave town", "what": "Without the day", "links": IDEA["links"], "by": "Ben"}]}
+    assert said["ideas"] == {"GE": [{"id": row["id"], "name": "Cave town", "what": "Without the day", "links": IDEA["links"]}]} and row["named"] is False, "nobody asked for a name beside it"
     assert ben.get("/me")[1]["waiting"] == [] and ana.get("/waiting")[1]["rows"] == []
 
 
@@ -220,7 +226,7 @@ def test_i_want_to_see_this_is_one_press_for_each(server):
     ben, bob = Browser(server).login("Ben"), Browser(server).login("Bob")
     press = lambda who, on=True: who.post("/want", {"id": known[0], "on": on})  # noqa: E731
     assert [press(ben), press(ben), press(bob)] == [(200, {"want": 1}), (200, {"want": 1}), (200, {"want": 2})]
-    assert ben.get("/me")[1]["wants"] == [known[0]] and Browser(server).get("/ideas")[1]["wants"] == {known[0]: 2}
+    assert ben.get("/me")[1]["wants"] == {known[0]: 2} and Browser(server).get("/ideas")[1]["wants"] == {known[0]: 2}
     assert press(ben, False) == (200, {"want": 1}) and press(Browser(server))[0] == 401
     assert ben.post("/want", {"id": "ffffffffffff", "on": True})[0] == 404 == ben.post("/want", {"id": ["x"]})[0]
 
@@ -257,6 +263,139 @@ def test_who_is_ignored_is_not_told(server):
     assert [r["idea"]["name"] for r in ana.get("/waiting")[1]["rows"]] == ["Four"]
 
 
+def test_a_name_stands_there_only_when_it_was_asked_for(server):
+    ben = Browser(server).login("Ben")
+    assert ben.post("/send", {"idea": IDEA, "named": True})[0] == 200 and ben.post("/send", {"idea": IDEA | {"name": "Quiet"}, "named": False})[0] == 200
+    assert ben.post("/send", {"idea": IDEA, "named": "yes"})[0] == 422 == ben.post("/send", {"named": True})[0]
+    for r in waiting(server)["rows"]:
+        Browser(server).login("Ana").post("/answer", {"id": r["id"], "yes": True})
+    assert {i["name"]: i.get("by") for i in Browser(server).get("/ideas")[1]["ideas"]["GE"]} == {"Cave town": "Ben", "Quiet": None}
+    assert {i["idea"]["name"]: i["by"] for i in sync(server)["ideas"]} == {"Cave town": "Ben", "Quiet": ""}
+
+
+def test_a_press_and_a_report_of_somebody_who_is_ignored(server):
+    known = ["0123456789ab", "GE", "Cable car"]
+    sync(server, ideas=[known])
+    ben, bob, ana = (Browser(server).login(n) for n in ("Ben", "Bob", "Ana"))
+    ben.post("/send", {"idea": IDEA}), ben.post("/want", {"id": known[0], "on": True}), bob.post("/want", {"id": known[0], "on": True})
+    person = ana.get("/waiting")[1]["rows"][0]["person"]
+    ana.post("/ignore", {"person": person, "on": True})
+    assert Browser(server).get("/ideas")[1]["wants"] == {known[0]: 1} == sync(server, ideas=[known])["wants"], "a press of theirs counts for nobody"
+    assert ben.get("/me")[1]["wants"] == {known[0]: 2}, "and they see it as it was"
+    assert ben.post("/want", {"id": known[0], "on": False}) == (200, {"want": 1}) and ben.post("/want", {"id": known[0], "on": True}) == (200, {"want": 2})
+    assert ben.post("/report", {"id": known[0], "why": "read this"}) == (200, {}) and "read this" not in json.dumps(ana.get("/waiting"))
+    assert ana.get("/waiting")[1]["reported"] == []
+
+
+# --- how much of it ------------------------------------------------------------------------------
+
+def large(n=0):
+    """A file near the largest size, with a sign in it for which Python takes four bytes a letter."""
+    return a_file(*({"kind": "subtitle", "video": "dQw4w9WgXcQ", "t": i, "was": "\U0001f410" + "w" * 390, "now": f"{n} {i} " + "n" * 380, "note": "x" * 290} for i in range(200)))
+
+
+def test_nobody_fills_the_server(server, monkeypatch):
+    ben, bob, new, ana = (Browser(server).login(n) for n in ("Ben", "Bob", "new here", "Ana"))
+    assert 200_000 < len(large().encode()) < 256 * 1024
+    assert [ben.post("/send", {"file": large(n)})[0] for n in range(6)] == [200] * 4 + [503] * 2, "a megabyte for one person"
+    assert ben.post("/send", {"idea": IDEA}) == (200, {"sent": 1}), "a small one still fits"
+    assert [new.post("/send", {"file": large(n)})[0] for n in range(3)] == [200, 200, 503]
+    assert ben.get("/me")[1]["changes"] == 800
+    monkeypatch.setattr(receive, "ALL", 7 * len(large().encode()))
+    assert bob.post("/send", {"file": large()})[0] == 503 or bob.post("/send", {"file": large()})[0] == 503, "all together"
+    said = ana.get("/waiting")[1]
+    ana.post("/ignore", {"person": next(r["person"] for r in said["rows"] if r["name"] == "Ben"), "on": True})
+    assert ben.post("/send", {"file": large(9)})[0] == 503, "the same answer as before"
+
+
+def test_the_list_of_the_team_stops_and_says_how_many_are_left(server, monkeypatch):
+    ben, ana = Browser(server).login("Ben"), Browser(server).login("Ana")
+    for n in range(4):
+        ben.post("/send", {"file": large(n)})
+    monkeypatch.setattr(receive, "LIST", 500_000)
+    said = ana.get("/waiting")[1]
+    assert len(said["rows"]) == 2 and said["left"] == 2 and len(said["rows"][0]["changes"]["changes"]) == 200
+    monkeypatch.setattr(receive, "LIST", 1)
+    assert len(ana.get("/waiting")[1]["rows"]) == 1, "never none"
+
+
+def test_a_sync_stops_too_and_the_rest_comes_with_the_next(server, monkeypatch):
+    ana = Browser(server).login("Ana")
+    for n in range(4):
+        ana.post("/send", {"file": large(n)})
+    ana.post("/send", {"idea": IDEA})
+    monkeypatch.setattr(receive, "LIST", 500_000)
+    got, rounds = [], []
+    while not rounds or rounds[-1]:
+        said = sync(server, got=got)
+        got = [x["id"] for x in said["changes"] + said["ideas"]]
+        rounds.append(said["more"])
+        assert len(json.dumps(said, ensure_ascii=False).encode()) < 700_000
+    assert rounds == [True, False] and len(said["ideas"]) == 1 and sync(server, got=got)["changes"] == []
+
+
+HEAP = """
+import sys, threading
+sys.path.insert(0, sys.argv[1])
+from vodlore import receive
+s = receive.Receiver({"site": sys.argv[2], "key": sys.argv[3], "client": sys.argv[4], "server": sys.argv[5], "secret": sys.argv[6], "port": 0, "data": sys.argv[7]}, discord=sys.argv[8])
+print(s.server_port, flush=True)
+s.serve_forever()
+"""
+
+
+def test_the_most_that_fits_and_32_who_look_at_once(tmp_path, discord):
+    """The server is full, and everything is asked at the same time: the memory stays below what the unit gives (128 MB)."""
+    home = str(Path(receive.__file__).parent.parent)
+    p = subprocess.Popen([sys.executable, "-I", "-S", "-c", HEAP, home, SITE, hashlib.sha256(KEY.encode()).hexdigest(), CLIENT, SERVER, SECRET, str(tmp_path / "data"), discord.url], stdout=subprocess.PIPE, text=True, env=os.environ | {"MALLOC_ARENA_MAX": "2"})          # as the unit has it
+    try:
+        s = types.SimpleNamespace(server_port=int(p.stdout.readline()), discord=discord.url)
+        sync(s)
+        ben, bob, ana = (Browser(s).login(n) for n in ("Ben", "Bob", "Ana"))
+        assert [ben.post("/send", {"file": large(n)})[0] for n in range(5)] == [200] * 4 + [503]
+        with sqlite3.connect(tmp_path / "data/receive.db") as db:                 # 45 others did the same
+            (cols,) = db.execute("SELECT group_concat(name) FROM pragma_table_info('sent') WHERE name NOT IN ('id', 'person')").fetchone()
+            for i in range(45):
+                db.execute(f"INSERT INTO sent (id, person, {cols}) SELECT lower(hex(randomblob(6))), ?, {cols} FROM sent WHERE person NOT LIKE 'p%'", (f"p{i}",))
+        db.close()
+        with ThreadPoolExecutor(32) as pool:
+            assert {r[0] for r in pool.map(lambda i: Browser(s, ben.cookies).get("/me"), range(32))} == {200}
+            (status, said) = pool.submit(Browser(s, ana.cookies).get, "/waiting").result()
+            assert status == 200 and said["rows"] and said["left"] > 150
+            assert {r[0] for r in pool.map(lambda i: Browser(s, bob.cookies).post("/send", {"file": large(i)}), range(32))} <= {200, 429, 503}
+            for r in said["rows"]:
+                ana.post("/answer", {"id": r["id"], "yes": True})
+            assert sync(s)["more"] is False
+        assert ana.get("/waiting")[1]["left"] > 100
+        used = int(re.search(r"VmHWM:\s+(\d+) kB", Path(f"/proc/{p.pid}/status").read_text())[1])
+        print("the most it used:", used // 1024, "MB")
+        assert used < 96 * 1024, "60 MB when this was written"
+    finally:
+        p.terminate()
+        p.wait()
+        p.stdout.close()
+
+
+def test_a_full_disk_stops_one_write_and_not_the_next(server):
+    class Full:
+        """The database, whose next COMMIT finds no room."""
+        def __init__(self, db):
+            self.db, self.times = db, 1
+
+        def __getattr__(self, name):
+            return getattr(self.db, name)
+
+        def execute(self, sql, *values):
+            if sql == "COMMIT" and self.times:
+                self.times -= 1
+                raise sqlite3.OperationalError("database or disk is full")
+            return self.db.execute(sql, *values)
+    ben = Browser(server).login("Ben")
+    server.db = Full(server.db)
+    assert ben.post("/send", {"idea": IDEA})[0] == 500 and ben.get("/me")[1]["waiting"] == [], "nothing of it is there"
+    assert ben.post("/send", {"idea": IDEA})[0] == 200 and len(waiting(server)["rows"]) == 1
+
+
 # --- the owner's computer ------------------------------------------------------------------------
 
 def test_what_got_a_yes_goes_to_the_archive_once(server):
@@ -267,7 +406,7 @@ def test_what_got_a_yes_goes_to_the_archive_once(server):
         ana.post("/answer", {"id": r["id"], "yes": True})
     said = sync(server)
     (idea,), (change,) = said["ideas"], said["changes"]
-    assert idea == IDEA | {"id": idea["id"], "by": "Ben"} and change["from"] == "Ben" and change["changes"] == [MOMENT | {"note": ""}]
+    assert idea == {"idea": IDEA, "id": idea["id"], "by": ""} and change["from"] == "Ben" and change["changes"] == [MOMENT | {"note": ""}]
     assert sync(server)["ideas"] == [idea], "a sync that was cut off is asked again"
     known = [idea["id"], "GE", "Cave town"]
     ben.post("/want", {"id": idea["id"], "on": True})
@@ -509,6 +648,8 @@ def test_what_is_known_about_a_person(server, tmp_path, capfd):
     server.read("PRAGMA wal_checkpoint(TRUNCATE)")
     text = b"".join(p.read_bytes() for p in (tmp_path / "data").iterdir()).decode("latin-1")
     assert "Ben" in text and "Bob" not in text, "who only logs in leaves nothing"
+    salt = tmp_path / "data/salt"
+    assert salt.stat().st_mode & 0o77 == 0 and salt.read_text() not in b"".join(p.read_bytes() for p in (tmp_path / "data").glob("receive.db*")).decode("latin-1"), "who has the database can not try numbers"
     assert PEOPLE["Ben"]["id"] not in text and not re.search("127.0.0.1|Bearer|access_token", text)
     out, err = capfd.readouterr()
     assert "code" not in out + err and "Ben" not in out + err

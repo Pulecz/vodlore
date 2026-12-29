@@ -9,7 +9,7 @@ from tests.helpers import A, B
 from tests.test_admin import files
 from tests.test_browser import _served, assert_clean, browser, goto, page  # noqa: F401  (fixtures)
 from tests.test_way import arch, told  # noqa: F401  (fixture)
-from vodlore import admin, country, export, goal, ideas, takeout
+from vodlore import admin, country, export, goal, guide, ideas, takeout
 from vodlore.door import Refused
 
 CAVES = {"country": "GE", "name": "Cave town", "what": "600 rooms in a cliff. Who finds the way out?", "links": "https://en.wikipedia.org/wiki/Vardzia\nhttps://youtu.be/dQw4w9WgXcQ",
@@ -128,7 +128,7 @@ def test_the_page_has_the_open_ones_first_and_nothing_that_is_taken_out(arch):  
           'country = "JP"\nname = "Inn"\nlinks = ["https://x.example/HARALD-inn"]',
           'country = "GE"\nname = "Cave town"', 'country = "GE"\nname = "A long table"', 'country = "GE"\nname = "Towers"', f'country = "GE"\nname = "Bread"\nvideo = "{A}"\nt = "0:01:05"')
     vid = conn.execute("SELECT id FROM videos WHERE youtube_id=?", (B,)).fetchone()[0]
-    assert page_of(arch, "JP")["ideas"] == [{"id": ideas.id_of("JP", "Night train"), "name": "Night train", "by": "Jo"}, {"id": ideas.id_of("JP", "Old bath"), "name": "Old bath", "done": [vid, 65]}]
+    assert page_of(arch, "JP")["ideas"] == [{"id": ideas.id_of(arch[2], "JP", "Night train"), "name": "Night train", "by": "Jo"}, {"id": ideas.id_of(arch[2], "JP", "Old bath"), "name": "Old bath", "done": [vid, 65]}]
     assert "arald" not in (root / "site/data/country/JP.json").read_text()
     assert told(arch)["next"] == [{"c": "GE", "said": 2, "ideas": 3}, {"c": "BT", "said": 1}], "one that is done is not wanted any more, and Japan was visited"
     for change in ("UPDATE videos SET cuts='[[60, 70]]' WHERE id=?", "UPDATE videos SET cuts=NULL, held='{\"spans\": [[60, 70]]}' WHERE id=?", "UPDATE videos SET held=NULL, off_site=1 WHERE id=?"):
@@ -229,6 +229,37 @@ def test_an_idea_from_the_message_to_the_page(page, arch):  # noqa: F811
         assert page.locator("html").get_attribute("lang") == "ko" and page.locator(".own-name").count() == 0, "nor is it one on the Korean page"
         page.wait_for_load_state("networkidle")
         assert_clean(page)
+
+
+@pytest.mark.browser
+def test_an_idea_out_of_the_travel_guide(page, arch, monkeypatch):  # noqa: F811
+    rows = [guide.Sight("GE", 41.38, 43.28, 8, "Cliff rooms", "600 rooms, say <i>some</i>.", "Vardzia"), guide.Sight("NO", 60.4, 5.3, 8, "Cliff", "High.", "Bergen")]
+    monkeypatch.setattr(guide, "_all", lambda: {"GE": rows[:1], "NO": rows[1:]})
+    server = admin.Server(arch[0])
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    page.goto(server.address + "#wishes")
+    page.fill("#guide-country", "Nowhere")
+    page.fill("#guide-find", "cliff")
+    page.click("#guide-look")
+    page.get_by_text("Write the name of a country from the list").wait_for()
+    page.fill("#guide-country", "")
+    page.press("#guide-find", "Enter")
+    page.locator("#guide li").nth(1).wait_for()
+    page.fill("#guide-country", "Georgia")
+    page.press("#guide-country", "Enter")
+    page.get_by_text("1 sight, the best first.").wait_for()
+    assert page.locator("#guide li .text").inner_text().split("\n") == ["Cliff rooms, Vardzia, Georgia", "600 rooms, say <i>some</i>."]
+    page.get_by_role("button", name="Take Cliff rooms").click()
+    assert [page.input_value(f"#idea-{n}") for n in ("name", "country", "links", "what")] == ["Cliff rooms", "Georgia", "https://en.wikivoyage.org/wiki/Vardzia", ""]
+    assert page.evaluate("document.activeElement.id") == "idea-what", "the reason is for a person to write"
+    page.fill("#guide-find", "zzz")
+    page.click("#guide-look")
+    page.get_by_text("The guide has nothing by that name.").wait_for()
+    assert page.locator("#guide li").count() == 0
+    assert_clean(page)
+    server.shutdown()
+    server.server_close()
+    server.desk.close()
 
 
 @pytest.mark.browser

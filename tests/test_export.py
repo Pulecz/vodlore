@@ -187,6 +187,7 @@ def test_slug_migration_leaves_no_file_under_an_old_name(arch):
     conn.execute("DROP TABLE towns")                   # and v21's (D-164)
     conn.execute("DROP TABLE wished")                  # and v22's (T-127)
     conn.execute("DROP TABLE site_secret")             # and v23's (D-170)
+    conn.execute("ALTER TABLE videos DROP COLUMN missed")   # and v24's (D-191)
     conn.execute("DROP TABLE read_wished")
     conn.execute("DROP TABLE read_happened")
     conn.execute("DROP TABLE read_where")              # and v19's (D-160)

@@ -20,7 +20,7 @@ suggest.js never writes such a file. Reading it changes nothing; `Desk.accept` d
 import hashlib, json, re, unicodedata
 
 from . import diary                  # and nothing else: see diary.MAX_CLIP
-from .diary import Broken
+from .diary import Broken, JOINERS
 
 DIR = "data/suggestions"
 MAX_BYTES = 256 * 1024
@@ -33,7 +33,6 @@ KIND = {"subtitle": {"video", "t", "was", "now"}, "moment": {"video", "t", "titl
         "challenge": {"trip", "title", "status", "have", "of", "unit", "video", "t"}}
 SLUG = re.compile(r"[a-z0-9-]{1,64}")
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
-JOINERS = "\u200c\u200d"          # they stand inside words of some languages
 
 
 def parse(text):
@@ -126,7 +125,7 @@ def idea(data):
     if not isinstance(data.get("country"), str) or not re.fullmatch(r"[A-Z]{2}", data["country"]):
         raise Broken("it names no country")
     links = data.get("links", [])
-    if not isinstance(links, list) or len(links) > LINKS or not all(isinstance(x, str) and len(x) <= ADDRESS and x.isprintable() and diary.OUTSIDE_RE.fullmatch(x) for x in links):
+    if not isinstance(links, list) or len(links) > LINKS or not all(diary.outside(x) and len(x) <= ADDRESS for x in links):
         raise Broken(f"links are at most {LINKS} addresses that begin with https://")
     return {"country": data["country"], **{k: _line(data.get(k, ""), most, "the idea", empty=k != "name") for k, most in IDEA.items()}, "links": links}
 

@@ -128,7 +128,7 @@ def test_a_long_file_comes_back_byte_for_byte_too(desk, arch, monkeypatch):  # n
 
 def test_hundreds_of_stays_push_nothing_out_of_the_log(desk, arch, monkeypatch):  # noqa: F811
     monkeypatch.setattr(edits, "KEEP", 3)
-    desk.edits.make("a title", [("title", "overrides.toml", [], [{"video": yid(11), "title": "Another"}])])
+    desk.edits.make("a title", [("title", "data/overrides.toml", [], [{"video": yid(11), "title": "Another"}])])
     for d in range(11, 17):
         right(desk, [yid(d)], "JP")
     assert [i["what"].split(":")[0] for i in desk.edits.log()] == ["a title", "Japan", "Japan", "Japan"]

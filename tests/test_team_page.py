@@ -45,6 +45,11 @@ def test_the_page(root):
     assert "covers 3 streams since 2023" in text and "write to somebody on Discord" in text and "1 of 3 videos have no captions" in text
     assert "0 of 1 trips have a route" in text and "{" not in text
     assert "tell us a rough area around it, not the address" in text
+    assert "once it was missing on 3 days" in text and "previews that YouTube makes" in text
+    assert run(root).returncode == 0          # without the names: they are those of the page that is there
+    assert (root / "site/extra/team/index.html").read_text(encoding="utf-8") == page
+    assert run(root, "--name", "", "--contact", "").returncode == 0
+    assert "Every word of the streams, searchable" in (root / "site/extra/team/index.html").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("line", ["hide_nights = false", "hold_minutes = false", "keep_removed = true"])
@@ -109,3 +114,5 @@ def test_the_picture_of_a_trip_shows_one_with_a_route():
     shown = runpy.run_path(str(SCRIPT))["shown"]
     old, new, bare = ("2", {"slug": "old", "has_geo": 1}), ("10", {"slug": "new", "has_geo": 1}), ("11", {"slug": "bare"})
     assert shown([old, new, bare]) == "new" and shown([bare]) == "bare" and shown([]) == ""
+    ways = {"2": {"days": {"1": [], "2": []}, "guess": [2]}, "10": {"days": {"1": []}, "guess": [1]}}
+    assert shown([old, new, bare], ways) == "old", "the other has only lines between its places"

@@ -48,6 +48,11 @@ channel to published website.
 Install from the repo checkout: `uv tool install .` puts a `vodlore` command on
 your PATH (or run everything as `uv run vodlore …` inside the repo).
 
+**On Arch Linux** it can be a package, built with the system's own Python: `make build`
+builds it in `dist/` and runs its tests, `make install` builds and installs it and asks
+for your password, and `make uninstall` prints the line that takes it off again. It then
+needs neither uv nor this checkout.
+
 Run `vodlore check` any time to verify all of the above — it is always the first
 debugging step.
 
@@ -138,6 +143,9 @@ When YouTube answers with an empty list, or more than a tenth of your archive is
 it, nothing is marked, and a warning says how many are missing. That is nearly always a bad
 answer; the next run repairs it. Did you really delete so many?
 `vodlore discover --many-removed` marks them, and the next export takes them off the site.
+Without that it takes three days: what is missing on three different days in a row counts as
+removed. An empty list never counts. Until it is clear, `vodlore update` does everything else
+and then ends with an error, so that a timer tells you.
 
 ### `vodlore fetch`
 
@@ -391,7 +399,7 @@ Market"), each confirmed town and each chosen moment gets a small frame of its o
 `data/pictures/at/`. It comes from the sheets that YouTube keeps for its seek bar, so no video
 is touched. For a thousand places that is about ten minutes and 15 MB, once. About two of
 three show the place itself; the others show a face or the way there. To take one off the
-site, empty its file (`<youtube id>_<second>.jpg`); the page then shows the picture of the
+site, empty its file (`<youtube id>_<second>_<second of the frame>.jpg`); the page then shows the picture of the
 stream. Streams before 2024 mostly have no good frames. Only streams whose country is known
 are asked for, so confirming countries on the desk brings more of them.
 
@@ -541,7 +549,8 @@ is not good yet, in English and Korean, with pictures of your own site:
 uv run python -I scripts/team_page.py /path/to/archive --name NAME --contact "NAME on Discord"
 ```
 
-It exports the site first and writes `site/extra/team/`; send them the address
+The next time it needs neither name: it takes those of the page that is there. It exports the
+site first and writes `site/extra/team/`; send them the address
 `/extra/team/index.html`. Its pictures show the site of that day, with every word and place on
 it. So an export that changes anything **removes these pictures** and names them: remove them on
 the server too, and run the script again when you want new ones. The text stays.
@@ -553,6 +562,8 @@ sentences speak for you.
 Local preview of `site/` at `http://localhost:8000` (`--port` to change).
 Only this computer can open it. `vodlore serve --lan` lets phones and other computers
 in your network open it too, at this computer's address, for as long as it runs.
+When it says that a port of `::1` is taken, another program answers at that number: use
+another one with `--port`.
 Without `--lan` it answers only to `localhost` and `127.0.0.1`; another name for this
 computer gets "not a name of this server".
 The pages fetch data over HTTP and never work from a `file://` open.
@@ -565,6 +576,12 @@ chapters while somebody types, and says how often a single word was said. **Ente
 **Show every place** opens the Words page with all of them. The three moments are those with
 `start = true`; where there are fewer, the newest ones. The three texts beside "Try" come
 from the archive itself; `not_said_most` under `[site]` keeps a word out of them.
+
+Between that and the list stands one row that the archive fills by itself: the newest
+trip that somebody drew the way of, the country game, and the newest country. Below it
+are four numbers, each a link to what it counts. A trip of which only the places are
+marked appears there as soon as one of its days is drawn (see "The map, drawn by hand").
+The three moments for somebody new stand beside the list.
 
 Below it stands every video, the newest first. The filters narrow by year, trip, country
 and caption language; **Clear filters** resets them all. Each square of the calendar is one
@@ -618,6 +635,8 @@ It can still be searched. To remove a word from the site altogether, use `blocke
 placed by the time, between the places known for that stream, so a long stop can shift
 it; press a dot or its line for the moments. Words from streams whose way is not known
 are counted below the map. For a common word, press the button to load the dots.
+**On the big map** opens the page Map with the same word. The bars above the results count the
+years; press one for that year alone, press it again for all.
 
 **Map** appears once a trip has a route (see "Trips on the map"). All trips are on
 one globe; click one, or its name above, to open it. Its line, the start of each
@@ -626,6 +645,12 @@ the map; the pane beside it lists every day. A **time** opens the video there, a
 **name** shows the place on the map, and **Day 3** zooms to that day. In a dot's
 popup, **Words said here** shows what was said around that moment. The globe button
 zooms all the way out.
+
+**A word on this trip**, the field beside the map, shows where on the trip a word was
+said: from far away as a glow along the line, closer as dots. A press on a dot lists its
+moments. The bars say how often it was said on each day, and a press on one goes to that
+day. `one|other` finds either. The address keeps the word, so it can be shared. An empty
+field takes it away.
 
 **Trips** tells one trip on one page: hours live, kilometres, countries, words, the route,
 hours per day, challenges and moments. The newest trip opens first, **Another trip**
@@ -860,8 +885,11 @@ What it reads:
 - **Track points**, a CSV with the header `youtube_id,t_seconds,lat,lng`: where the
   streamer was at a time of a video.
 
-**A map that a fan made.** Fans mark the way of a stream on a Google map, with the link and
-the time of the stream in each pin. Take the map by its link:
+**A map that a fan made.** Fans mark the way of a stream on a Google map, with the link
+and the time of the stream in each pin. On the desk: open "Map", then "A map that a fan
+made", paste the link and press **Look at it**. You see the pins and which of them count
+as beds. Then choose a trip, or give a new one a name, and press **Take it**. "Undo"
+takes it back. Do the same again when the fan changed the map. The same with a command:
 
 ```
 vodlore geo import river-2025 "https://www.google.com/maps/d/viewer?mid=..." --new "River 2025"
@@ -940,6 +968,9 @@ lng = 16.37
 radius_km = 2         # from 0.2 to 50; 1 without this line
 ```
 
+A town that you confirmed and that lies in such a place is on no page. The same goes for a town
+with a blocked word in its name; the desk says so beside it.
+
 An export stops while this file can not be read. Keep it out of a repository that others
 see.
 
@@ -997,7 +1028,8 @@ margin all round; its outline is saved beside the tiles as
 after adding places far from the route, or after a new route file.
 
 The corridor leaves out what the site hides: private places, and the ends of a day. **When you
-name a private place after the cut**, the outline of the old corridor could show where it is.
+name a private place after the cut**, or hid the nights only later, the outline of the old
+corridor could show where that is.
 The export then leaves the file out and says so: cut it again, and delete the old one on your
 server, because an upload does not do that.
 
@@ -1323,6 +1355,11 @@ You do nothing for it. It grows with what you say elsewhere:
 - **"The best of it"** shows your chosen moments first, then chapters with an unusual name.
 - **"Next time in ..."** shows the wishes you kept on the page "Ideas".
 - **"Ideas for the next time"**, or "What to do there" where nobody was yet: see "Ideas".
+- **"From the travel guide, not from the streams"** shows up to three sights for each
+  town, out of Wikivoyage, with the article and the licence. What was seen on a stream
+  already is left out. `guide = false` under `[features]` takes them away.
+- **"28 of 50 states"**, only on the page of the United States, counts the towns you
+  confirmed. A state that is wrong is a town that is wrong: correct it on "Where".
 
 A place is sorted by the last word of its name, so some land in the wrong list. `vodlore admin`,
 then "Places", then the country: choose another list beside the place, or **Not a place**, and it
@@ -1344,6 +1381,9 @@ taken out of it. Give it a name, shorten the text to one or two sentences, and p
   "Start at"). The page then says when, and plays it. "Open again" takes that back.
 - **Change** and **Take it away** stand beside each one, and every answer has its "Undo".
 - A country on "Not going there" takes no ideas.
+- **Look in the travel guide**, below the list, finds sights by a town or by their name,
+  also in towns nobody was in. "Take it" fills in the name, the country and the link.
+  The reason is yours to write.
 
 The ideas stand in `data/diary/ideas.toml`, one block for each. A mistake typed there is said
 by the next export, and until it is repaired the site shows no ideas.
@@ -1540,6 +1580,8 @@ was asked.
   wrote down when a person will be there, or a word that must not be on the site: the server does
   not know your list of such words. A yes to changes brings them to your desk, page "Waiting", where
   you see each of them beside what stands there now.
+- **The name** of the sender stands beside an idea on the site only when they wanted that; the list
+  says "wants their name beside it".
 - **No**: it is gone, and nobody is told. Yes and no have an "Undo" as long as the page is open,
   for at most a day.
 - **Reported**: "Keep it" or "Take it away". Until then the idea stays on the page.
@@ -1549,14 +1591,19 @@ was asked.
 got a yes. Ideas come into the list on the page "Ideas", each with its "Undo".
 
 - **The server does not answer**: `update` warns and goes on. The site shows what the last export
-  wrote, without the buttons. What people sent stays on the server.
+  wrote, without the buttons. What people sent stays on the server. After "Put them on the site"
+  the desk says so in the bar on top.
+- **The team wants an idea away that you wrote**, or many at once: the page "Ideas" asks you, "Take
+  it away" or "Keep it". What came from the server goes by itself, at most five at a time.
+- **"The server does not know this list as it is now"**: you changed the team. Press **Ask the server**.
 - **A new version of vodlore**: run `receive setup` again with the same address, and copy
   `receive.pyz` to the server when `update` or the page says that something can not be read. The key
   and your numbers stay as they are. Then `systemctl restart vodlore-receive`.
 - **The key is gone or known to somebody**: move `data/sending/key.toml` away, run `receive setup`,
   and copy the new `receive.toml` to the server.
 - **What the server knows about people** is in one file, `/var/lib/vodlore-receive/receive.db`: the
-  texts, the names at Discord, and since when somebody is there. Who sent something is forgotten 90
+  texts, the names at Discord, and since when somebody is there. The file `salt` beside it belongs
+  to it; a copy of the first without the second tells less about people. Who sent something is forgotten 90
   days after the yes, and what nobody answered after 180 days.
 - `data/sending/` holds the key and the numbers of your team. Keep it out of git and off the server.
 

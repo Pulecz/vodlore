@@ -251,3 +251,7 @@
 #wishes-lines .row > input[list] { flex: 0 1 170px; min-width: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: .4rem .9rem; margin: .3rem 0 .6rem; padding: 0; list-style: none; }
 .chips [aria-current] { font-weight: 700; }
+.fan-map { width: 100%; max-width: 420px; border: 1px solid var(--line); border-radius: 6px; background: var(--sea); }
+.fan-map .land { fill: var(--panel); stroke: var(--line); }
+.fan-map .pin { fill: var(--trip); }
+.fan-map .bed { fill: none; stroke: var(--fg); stroke-width: 2; }

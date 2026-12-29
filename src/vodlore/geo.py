@@ -51,8 +51,8 @@ def _pos(lat, lng, where):
     usual sign of swapped columns, so the message says so."""
     try:
         lat, lng = float(lat), float(lng)
-    except (TypeError, ValueError):
-        raise GeoError(f"{where}: position {lat!r},{lng!r} is not a number")
+    except (TypeError, ValueError, OverflowError):
+        raise GeoError(f"{where}: position {str(lat)[:40]!r},{str(lng)[:40]!r} is not a number")
     if not -90.0 <= lat <= 90.0:
         raise GeoError(f"{where}: latitude {lat} is outside -90..90 "
                        f"(latitude and longitude swapped?)")
@@ -221,6 +221,8 @@ def read_geojson(data, name):
             raise GeoError(f"{name}: feature {i} is not an object")
         geom = f.get("geometry") or {}
         props = f.get("properties") or {}
+        if not isinstance(geom, dict) or not isinstance(props, dict) or not isinstance(geom.get("coordinates") or [], list):
+            raise GeoError(f"{name}: feature {i} is not built as GeoJSON")
         fname = str(props.get("name") or "").strip()
         where = f"{name}: feature {i} {fname!r}"
         kind, coords = geom.get("type"), geom.get("coordinates")
@@ -234,6 +236,8 @@ def read_geojson(data, name):
             out.lines.append((fname, [pos(c) for c in coords or []]))
         elif kind == "MultiLineString":
             for part in coords or []:
+                if not isinstance(part, list):
+                    raise GeoError(f"{where}: a part of the line is no list")
                 out.lines.append((fname, [pos(c) for c in part]))
         elif kind == "Point":
             out.points.append((fname, *pos(coords)))
@@ -552,7 +556,7 @@ def import_all(conn, root, told=()):
             trip["anchors"] = [a for a in trip["anchors"] if a[:2] not in late]
             trip["pins"] -= late
         resolved = {r[0] for r in trip["anchors"] + trip["track"] if r[0] in yids}
-        beds = _beds(trip, long)
+        beds = beds_of(trip, long)
         sha = _fingerprint(trip, resolved, beds)
         (old,) = conn.execute("SELECT geo_sha1 FROM collections WHERE id=?", (cid,)).fetchone()
         moments = [(yids[r[0]], *r[1:], int(r[:2] in trip["pins"])) for r in trip["anchors"] if r[0] in yids]
@@ -602,7 +606,7 @@ def import_all(conn, root, told=()):
     return done, skipped
 
 
-def _beds(trip, long):
+def beds_of(trip, long):
     """{(name, lat, lng): True where somebody slept, False where a person said no}."""
     if not trip["pins"]:
         return dict(trip["told"])
@@ -654,7 +658,9 @@ def _trip_of(conn, slug, title, order):
     return "\n".join(lines) + "\n", [r[0] for r in here]
 
 
-def _import_paths(root, slug, paths, new, conn):
+def planned(root, slug, paths, new, conn):
+    """What an import of these files would do, checked and with nothing written: {"trip": read_trip, "order": the
+    streams that the pins name, "members": those of the trip, "text": the collection file of a new one or None}."""
     if not SLUG_RE.match(slug):
         raise SystemExit(f"geo import: slug {slug!r} must match [a-z0-9-]{{1,64}}")
     toml = root / COLLECTIONS_DIR / f"{slug}.toml"
@@ -691,14 +697,22 @@ def _import_paths(root, slug, paths, new, conn):
     order = list(dict.fromkeys(yid for yid, t, *_ in trip["anchors"] if (yid, t) in trip["pins"]))
     if new is not None:
         text, members = _trip_of(conn, slug, fanmap.one_line(new), order)
+    else:
+        text, members = None, [v.get("youtube_id") for v in have.get("videos", []) if isinstance(v, dict)]
+    return {"trip": trip, "order": order, "members": members, "text": text}
+
+
+def _import_paths(root, slug, paths, new, conn):
+    plan = planned(root, slug, paths, new, conn)
+    trip, order, members, text = (plan[k] for k in ("trip", "order", "members", "text"))
+    toml, tdir = root / COLLECTIONS_DIR / f"{slug}.toml", root / DIR / slug
+    if text is not None:
         toml.parent.mkdir(parents=True, exist_ok=True)
         toml.write_text(text, encoding="utf-8")
         print(f"geo import: made {toml.relative_to(root)} with {len(members)} stream(s)")
-    else:
-        members = [v.get("youtube_id") for v in have.get("videos", []) if isinstance(v, dict)]
-        if strange := [y for y in order if y not in members]:
-            ui.warn(f"geo import: {len(strange)} stream(s) of the map are not in {toml.name}: {', '.join(strange[:5])}"
-                    f"{' ...' if len(strange) > 5 else ''}; add them there, or their pins belong to no day")
+    elif strange := [y for y in order if y not in members]:
+        ui.warn(f"geo import: {len(strange)} stream(s) of the map are not in {toml.name}: {', '.join(strange[:5])}"
+                f"{' ...' if len(strange) > 5 else ''}; add them there, or their pins belong to no day")
     if trip["twice"]:
         ui.warn(f"geo import: {trip['twice']} pin(s) name a second that has a place already - left out")
     tdir.mkdir(parents=True, exist_ok=True)
@@ -715,7 +729,7 @@ def _import_paths(root, slug, paths, new, conn):
           f"line(s) over day(s) {', '.join(map(str, days)) or '-'}, "
           f"{len(trip['points'])} point(s), {len(trip['anchors'])} moment(s), "
           f"{len(trip['track'])} track point(s); the next index/update/export loads them")
-    return names
+    return [p.name for p in paths]
 
 
 # --- export: routes.geojson, markers.json, track.json (section 21, T-022) ---------------
@@ -889,18 +903,13 @@ def hold_limit(cfg, today=None):
 
 # a video without a date counts from the day the archive first saw it
 def loud(cfg):
-    """What the operator switched off and what a visitor sees then, one sentence each (D-123)."""
-    out, days = [], cfg.site.get("place_delay_days", PLACE_DELAY_DAYS)
+    """What the operator switched off and what a visitor sees then, one sentence each (D-123). How soon
+    places show is not among it: the stream itself, open to everybody, is always ahead of the map (D-183)."""
+    out = []
     if not nights.on(cfg):
         out.append("[site] hide_nights = false: every place where the streamer slept is on the map, as the point where "
                    "a day ends, and anybody sees which one they come back to. Strongly advised against.")
     wait = cfg.site.get("hold_minutes", True)
-    if days == 0:
-        out.append("[site] place_delay_days = 0: the map and the search say where the streamer is today"
-                   + (f"; only what is said about hotels waits, {hold_days(cfg)} days." if wait else "."))
-    elif days < 7:
-        out.append(f"[site] place_delay_days = {days}: places show {days} day(s) after the last night there. "
-                   f"Whoever looks is only that far behind; 14 is safer.")
     if wait and hold_days(cfg) < 7:
         out.append(f"[site] hold_days = {hold_days(cfg)}: what is said about a hotel is found {hold_days(cfg)} day(s) after the last "
                    f"night there. 14 is safer.")

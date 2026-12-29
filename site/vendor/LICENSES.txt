@@ -335,3 +335,16 @@ Towns: their names and where they lie
 GeoNames, https://www.geonames.org, licensed under a Creative Commons Attribution 4.0 License,
 https://creativecommons.org/licenses/by/4.0/. Shortened: only names, places and numbers of people
 are used, and small places are left out.
+
+================================================================================
+Sights out of a travel guide
+
+Wikivoyage, https://en.wikivoyage.org, by its authors, licensed under a Creative Commons
+Attribution-ShareAlike 4.0 License, https://creativecommons.org/licenses/by-sa/4.0/. Shortened: only
+the name, the place and one sentence of a sight are used. Each one names its article, which lists its
+authors, and the shortened text is under the same licence.
+
+================================================================================
+The outlines of the states of the US
+
+Natural Earth, https://www.naturalearthdata.com, public domain.

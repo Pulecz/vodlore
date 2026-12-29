@@ -283,6 +283,9 @@ function answer(here) {
       el("label", { className: "row small" }, "Your name", who), el("label", { className: "tick-all" }, keys, "Keys: R right, 1 to 3 another, D do not know, U undo")));
 }
 
+// Why a town that is taken along is on no page.
+const SHUT = { word: "not on the site: its name has a blocked word", place: "not on the site: it lies in a private place" };
+
 // The towns of the answer: those of the countries that are picked, in the streams the answer is for.
 const townsOf = (here) => {
   const codes = picked.filter((p) => !p.airport).map((p) => p.code), videos = new Set(here.map((s) => s.video));
@@ -309,7 +312,7 @@ function theTowns(here) {
     const row = el("li", { className: "suggestion" }), l = t.line;
     row.append(el("div", { className: "row" }, el("label", { className: "kind" }, tick, name),
       el("div", { className: "text" }, l ? el("span", {}, `"${l.text}"`) : null,
-        el("span", { className: "muted small" }, [l && (l.by === "chapter" ? `the name of a chapter, ${shortDay(l.date)}, ${clock(l.t)}` : `the title, ${shortDay(l.date)}`), t.noted ? "noted" : l && !t.sure && "weak", here.length > 1 && plural(n, "stream")].filter(Boolean).join("; "))),
+        el("span", { className: "muted small" }, [l && (l.by === "chapter" ? `the name of a chapter, ${shortDay(l.date)}, ${clock(l.t)}` : `the title, ${shortDay(l.date)}`), t.noted ? "noted" : l && !t.sure && "weak", SHUT[t.shut], here.length > 1 && plural(n, "stream")].filter(Boolean).join("; "))),
       l && l.t !== null ? playHere(l, row, t.name) : null));
     return row;
   });

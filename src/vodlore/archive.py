@@ -4,7 +4,7 @@ The cwd IS the archive (DESIGN.md "Archive layout"): no parent-directory walking
 `-C DIR` is the only escape hatch. Every error names the file and the fix.
 """
 
-import contextlib, difflib, fcntl, os, re, tomllib
+import contextlib, difflib, fcntl, os, re, struct, tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -40,18 +40,55 @@ site/data/
 PRIVATE = ("data/private.toml", "data/desk.json", "data/suggestions/", "data/sending/")          # never in a commit (D-171)
 
 
+def _in_index(path):
+    """The names of the files in one of git's indexes; [] when there is none. Version 4 writes only what a name
+    does not have in common with the one before, so looking for a name in the bytes misses some."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return []
+    for size in (20, 32):                                    # bytes of a checksum: SHA-1, or SHA-256
+        try:
+            return _entries(data, size)
+        except (IndexError, ValueError, struct.error):
+            continue
+    ui.warn(f"{path} can not be read, so nobody knows whether git holds a private place")
+    return []
+
+
+def _entries(data, size):
+    mark, version, count = struct.unpack(">4sLL", data[:12])
+    if mark != b"DIRC" or version not in (2, 3, 4):
+        raise ValueError("no index")
+    at, name, out = 12, b"", []
+    for _ in range(count):
+        begin, (flags,) = at, struct.unpack_from(">H", data, at + 40 + size)
+        at += 42 + size + (2 if flags & 0x4000 else 0)
+        if version == 4:
+            byte = data[at]
+            cut, at = byte & 127, at + 1
+            while byte & 128:
+                byte = data[at]
+                cut, at = (cut + 1 << 7) + (byte & 127), at + 1
+            if cut > len(name):
+                raise ValueError("no index")
+        end = data.index(b"\0", at)
+        name = (name[:len(name) - cut] if version == 4 else b"") + data[at:end]
+        if not name or flags & 0xFFF != min(len(name), 0xFFF):
+            raise ValueError("no index")
+        at = end + 1 if version == 4 else begin + (end - begin + 8) // 8 * 8
+        out.append(name.decode("utf-8", "surrogateescape"))
+    return out
+
+
 def git_tells(root):
     """One sentence for each way in which the operator's own git gives a private place away. Read from
     git's files: this program never runs git (D-016)."""
     git, out = Path(root) / ".git", []
     if not git.is_dir():
         return out
-    try:
-        index = (git / "index").read_bytes()
-    except OSError:
-        index = b""
-    short = index[4:8] == b"\0\0\0\4"                    # this kind of index leaves out what a name has in common with the one before
-    if held := [p for p in PRIVATE if (p.strip("/").rpartition("/")[2] if short else p).encode() in index]:
+    names = [n for f in (git / "index", *sorted(git.glob("sharedindex.*"))) for n in _in_index(f)]
+    if held := [p for p in PRIVATE if any(n == p or p.endswith("/") and n.startswith(p) for n in names)]:
         out.append(f"git holds {', '.join(held)}: exact private places, or a key. Take it out with  git rm -r --cached {' '.join(p.rstrip('/') for p in held)}  "
                    f"and commit. The older commits keep it, so this repository must never leave this computer.")
     try:
@@ -118,6 +155,7 @@ title = ""
 
 [features]              # page gates -> meta.json (default-on; set false to hide)
 # count_failed = false  # a trip's page then shows no number of failed challenges
+# guide = false         # the page of a country shows no sights out of the travel guide
 # send = true           # visitors send ideas and changes; first see "The team and what people send" in the manual
 
 [ytdlp]

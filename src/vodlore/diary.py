@@ -11,6 +11,8 @@ DIR = Path("data") / "diary"
 LATEST = 10 ** 6              # seconds, 11 days: a later second is in no stream
 YID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
 OUTSIDE_RE = re.compile(r"https://[^\s\"'<>\\/?#]+(?:[/?#][^\s\"'<>\\]*)?")
+HOST_RE = re.compile(r"(?:[^\W_](?:[\w-]{0,61}\w)?\.)+(?:[^\W\d_]{2,63}|xn--[a-z0-9-]{1,59})\.?", re.I)
+JOINERS = "\u200c\u200d"        # they stand inside the words of some languages, and make one emoji out of several
 # These three stand here and not where they are used, because the program on the server (receive.py) reads what
 # people send with suggestions.py and this file, and nothing else goes with it.
 COUNTER_RE = re.compile(r"[a-z0-9-]{1,64}")
@@ -67,11 +69,30 @@ def append(path, first, lines):
         f.write(text + "\n".join(lines) + "\n")
 
 
+def visible(text):
+    """A line without what can not be seen or turns other text around. The one rule for all that people write and for
+    the files it goes to: what one place takes, the next one can read (JOINERS)."""
+    return "".join(c for c in text if c.isprintable() or c in JOINERS)
+
+
+def outside(href):
+    """Whether every browser can open this address: https, a host with a name, a port that there is. `new URL` in
+    the pages takes less than OUTSIDE_RE."""
+    if not isinstance(href, str) or not OUTSIDE_RE.fullmatch(href) or not href.isprintable():
+        return False
+    host, _, port = re.split(r"[/?#]", href[8:], maxsplit=1)[0].partition(":")
+    try:
+        host.encode("idna").decode("idna")
+    except UnicodeError:
+        return False
+    return bool(HOST_RE.fullmatch(host)) and bool(re.fullmatch(r"\d{0,5}", port, re.A)) and int(port or 0) < 65536
+
+
 def quoted(text):
     """A TOML basic string: JSON's escapes are a subset of it."""
-    return json.dumps("".join(c for c in text if c.isprintable()), ensure_ascii=False)
+    return json.dumps(visible(text), ensure_ascii=False)
 
 
 def comment(date, title):
     """'2024-03-01 The title' as the comment beside an id."""
-    return "".join(c for c in f"{date or 'undated'} {title or ''}" if c.isprintable())
+    return visible(f"{date or 'undated'} {title or ''}")

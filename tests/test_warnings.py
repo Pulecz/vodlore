@@ -65,6 +65,15 @@ def test_a_marker_that_others_can_write_is_not_run(tmp_path, monkeypatch, what, 
     tool.chmod(what[0])
     tool.parent.chmod(what[1])
     assert test_browser._is_mine(tool) == mine
+    if mine:                                                    # a folder further up, and a link to a tool of somebody else
+        tmp_path.chmod(0o777)
+        assert not test_browser._is_mine(tool)
+        tmp_path.chmod(0o755)
+        (tmp_path / "open").mkdir()
+        (tmp_path / "open/marker.py").write_text("print(1)")
+        (tmp_path / "open").chmod(0o777)
+        (tmp_path / "link.py").symlink_to(tmp_path / "open/marker.py")
+        assert not test_browser._is_mine(tmp_path / "link.py")
     monkeypatch.setenv(test_browser.MARKER_ENV, str(tool))
     if mine:
         test_browser._check_bench_marker()

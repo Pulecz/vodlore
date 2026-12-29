@@ -279,3 +279,34 @@ def test_a_corridor_cut_before_the_place_was_named_is_not_published(trip, tmp_pa
     nights.refresh(conn, root)
     run_export(trip)
     assert (root / "site/data/tiles/trip1.pmtiles").exists()
+
+
+def test_a_file_without_its_region_is_asked_by_its_bounds(trip, capsys):
+    root, _, _ = trip
+    with_a_home(trip)
+    f = put(tdir(root) / "trip1.pmtiles", pmtiles_bytes(0, 12, (15.9, 47.9, 16.3, 49.3)))
+    run_export(trip)
+    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "off the server" in capsys.readouterr().err
+    put(f, pmtiles_bytes(0, 12, COVERS))                            # one that ends where the site does
+    run_export(trip)
+    assert (root / "site/data/tiles/trip1.pmtiles").exists()
+
+
+def test_a_corridor_cut_before_nights_were_hidden_is_not_published(trip, tmp_path, capsys):
+    """The bed lies 100 m inside the next cell, and only the way to it leads there."""
+    root, cfg, conn = trip
+    x, y = next((x, y) for x, y in tiles.corridor_cells([[(16.2, 48.6)]], []) if tiles._inside(16.2, 48.6, tiles.cell_box(x, y)))
+    bed = tiles.cell_box(x, y)[1] + 0.001
+    put(root / geo.DIR / "trip1" / "route.gpx", ROUTE.replace(FAR, FAR + f"<trkpt lat=\"{bed}\" lon=\"16.2\"></trkpt>"))
+    geo.import_all(conn, root)
+    script, _ = fake_pmtiles(tmp_path)
+    tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script), hide=False)
+    run_export(trip)
+    assert (root / "site/data/tiles/trip1.pmtiles").exists(), "nights are shown here, by the setting"
+    cfg.site = {}
+    capsys.readouterr()
+    run_export(trip)
+    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "a night of today" in capsys.readouterr().err
+    tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script), hide=True)
+    run_export(trip)
+    assert (root / "site/data/tiles/trip1.pmtiles").exists()

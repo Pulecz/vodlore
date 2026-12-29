@@ -6,7 +6,7 @@ import pytest
 
 from tests.helpers import A, seed_archive, tick_all
 from tests.test_geo import write
-from vodlore import export, recap, year
+from vodlore import export, indexer, recap, year
 
 DAY = "COALESCE(date_override, stream_date)"
 
@@ -31,6 +31,7 @@ def test_every_number_equals_a_query(arch):
         add(conn, n, date, title, hours)
     add(conn, 30, "2024-07-07", "hidden", 50, hidden=1)
     conn.commit()
+    indexer.index(conn, cfg, root)                        # a stream without a date is a new one, and only the index calls it so
     export.export(conn, cfg, root)
     out = json.loads((root / "site" / year.NAME).read_text(encoding="utf-8"))
     assert sorted(out) == ["2023", "2024", "2025"], "a video without a date is in no year"

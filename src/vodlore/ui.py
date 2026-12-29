@@ -9,7 +9,7 @@ import contextlib
 import sys
 
 from rich.console import Console
-from rich.markup import escape  # noqa: F401 - re-exported for callers
+from rich.markup import escape as _marks
 from rich.progress import (BarColumn, MofNCompleteColumn, Progress, TextColumn,
                            TimeElapsedColumn, TimeRemainingColumn)
 from rich.text import Text
@@ -22,6 +22,12 @@ SIGNS = {c: None for c in (*range(32), *range(127, 160), *range(0x202A, 0x202F),
 def plain(text):
     """A text from outside without the signs that a terminal obeys."""
     return text.translate(SIGNS)
+
+
+def escape(text):
+    """A text from outside, to stand between the marks of rich. The signs go first: one of them in the middle of
+    a mark would hide it from the function that makes marks safe, and `print` takes it out afterwards."""
+    return _marks(plain(text))
 
 
 class Plain:

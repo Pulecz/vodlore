@@ -58,7 +58,7 @@
   function row(r) {
     const li = elem("li", "panel"), from = elem("p", "side-meta"), body = elem("div"), near = toldLine(), foot = elem("div", "change-row");
     let idea = r.idea, edit = null;
-    from.append(...[elem("b", "", r.name), r.is === "new" ? elem("span", "new-here", say("new here")) : "", elem("span", "", say("on the server since {day}", { day: dayWords(r.since, { day: "numeric", month: "short", year: "numeric" }) }))].filter(Boolean));
+    from.append(...[elem("b", "", r.name), r.is === "new" ? elem("span", "new-here", say("new here")) : "", elem("span", "", say("on the server since {day}", { day: dayWords(r.since, { day: "numeric", month: "short", year: "numeric" }) })), r.idea && r.named ? elem("span", "", say("wants their name beside it")) : ""].filter(Boolean));
     const write = () => {
       if (r.changes) return body.replaceChildren(changes(r.changes.changes));
       const links = elem("p", "idea-links");

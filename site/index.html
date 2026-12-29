@@ -40,7 +40,12 @@
     </div>
     <section id="this-year" hidden></section>
   </section>
-  <section id="newcomer" aria-labelledby="newcomer-name" hidden><div class="side-head"><h2 id="newcomer-name">New here? Start with one of these</h2><a href="moments.html">All moments</a></div><div class="best best-3"></div></section>
+  <section id="shown" aria-label="Worth a look" hidden>
+    <a id="trip-card" class="panel" hidden></a>
+    <a id="guess-card" class="panel" href="guess.html" hidden><span><strong>Which country is this?</strong><span class="side-meta">Ten pictures, new ones every day</span></span></a>
+    <a id="lately-card" class="panel" hidden></a>
+  </section>
+  <section id="in-numbers" class="stat-row" aria-label="In numbers"></section>
   <main>
     <section id="facets" class="filters" aria-label="filters">
       <div id="jump"><a id="to-start" class="pill" href="#newcomer" hidden>Start here</a><a class="pill" href="#heatmap">Calendar</a><a id="to-trips" class="pill" href="#trips" hidden>Trips</a>
@@ -60,8 +65,8 @@
     <p id="feed" class="hint" hidden><a href="feed.xml">New streams as a feed, for a feed reader</a></p>
   </main>
   <div class="beside-list">
+    <section id="newcomer" aria-labelledby="newcomer-name" hidden><div class="side-head"><h2 id="newcomer-name">New here? Start with one of these</h2><a href="moments.html">All moments</a></div><div class="best best-3"></div></section>
     <aside id="trips" class="panel" aria-label="trips" hidden></aside>
-    <a id="guess-card" class="panel" href="guess.html" hidden><span><strong>Which country is this?</strong><span class="side-meta">Ten pictures, new ones every day</span></span></a>
     <aside id="this-day" class="panel" aria-label="on this day" hidden><h2>On this day</h2></aside>
     <aside id="heatmap" class="panel" aria-label="stream calendar">
       <div class="side-head"><h2>Calendar</h2><span class="hint">one square is one week<span id="trip-hint" hidden>, <b class="key-week">&nbsp;</b> = a trip week</span></span></div>

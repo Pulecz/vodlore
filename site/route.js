@@ -3,14 +3,13 @@
 "use strict";
 
 const DOT_GAP = 12;       // px between two dots of the 420 px map; closer ones are one dot
-const NAME_KM = 2;        // a dot is called by the nearest place within this many km
 const SPOTS = 5;          // places listed at once
 const MOMENTS = 20;       // moments of one place listed at once
 
 // -> {hide(), show(counts, rows, load)}. counts: [[video id, n], ...] after the filters;
 // rows: the moments, or null when they are many and load(trip) fetches them on a press.
-// said(row) makes the text of a moment.
-function mountRoute(box, { trips, videos, said }) {
+// said(row) makes the text of a moment, asked() is what was searched for.
+function mountRoute(box, { trips, videos, said, asked }) {
   const routed = trips.filter((t) => t.days);
   const markers = new Map();    // trip -> its places, for the names
   let search = null;            // {counts, rows, load}; a newer search replaces it
@@ -52,6 +51,9 @@ function mountRoute(box, { trips, videos, said }) {
     const map = miniMap({ width: 420, height: 300, bbox: trip.bbox, land: trip.land,
       trips: [trip], label: say("the route of {trip}", { trip: trip.title }) });
     box.appendChild(map.svg);
+    const large = pageLink(onMap(trip), say("On the big map"));
+    large.className = "do-it to-map";
+    box.append(large);
     const fan = fanLine(trip);
     if (fan) box.append(fan);
     if (!mine.rows) {
@@ -109,14 +111,11 @@ function mountRoute(box, { trips, videos, said }) {
     return b;
   }
 
-  function nameOf(trip, spot) {
-    let best = null, km = NAME_KM;
-    for (const p of markers.get(trip) || []) {
-      if (/^day *[0-9]+$/i.test(p.name)) continue;       // where the next day starts names nothing
-      const d = hav([p.lng, p.lat], spot.at);
-      if (p.name && d < km) [best, km] = [p, d];
-    }
-    return best ? best.name : guessed(trip, spot.day) ? say("on the way") : say("km {n}", { n: Math.round(spot.km) });
+  const nameOf = (trip, spot) => spotName(trip, spot, markers.get(trip));
+
+  // The same word on the map page, at that day.
+  function onMap(trip, day) {
+    return `map.html?${new URLSearchParams({ c: trip.slug, ...(day !== undefined && { d: day }), q: asked() })}`;
   }
 
   // One line per spot, most often first; a dot opens its line and a line lights its dot.
@@ -130,7 +129,7 @@ function mountRoute(box, { trips, videos, said }) {
         `${onDay(nameOf(trip, spot), spot.day)}: ${plural(spot.rows.length, "time")}`;
       dot.addEventListener("click", () => {
         while (list.children.length <= i) grow();
-        const line = list.children[i];
+        const line = list.children[i].firstChild;
         line.open = !line.open;
         line.scrollIntoView({ block: "nearest" });
       });
@@ -148,34 +147,24 @@ function mountRoute(box, { trips, videos, said }) {
   }
 
   function spotLine(trip, spot, dot) {
-    const line = elem("details");
+    const both = elem("div", "spot"), line = elem("details");      // a link inside a summary is no link for a screen reader
     const sum = elem("summary");
     sum.append(elem("b", "", fmtN(spot.rows.length)), " ", nameOf(trip, spot), " ",
       elem("span", "hint", say("day {n}", { n: spot.day })));
     line.appendChild(sum);
+    const large = pageLink(onMap(trip, spot.day), say("on the map"));
+    large.setAttribute("aria-label", `${say("on the map")}: ${onDay(nameOf(trip, spot), spot.day)}`);
+    both.append(line, large);
     line.addEventListener("toggle", () => {
       dot.classList.toggle("on", line.open);
       if (!line.open || line.children.length > 1) return;
       const list = elem("ol", "moments");
       const rest = elem("div", "more");
       const rows = [...spot.rows].sort((a, b) => a.vid - b.vid || a.t - b.t);
-      function grow() {
-        const from = list.children.length;
-        for (const row of rows.slice(from, from + MOMENTS)) {
-          const li = elem("li");
-          const v = videos[row.vid];
-          li.append(videoLink(v, row.t, "at", fmtTs(row.t)),
-            playButton(v, row.t, nameOf(trip, spot)), said(row));
-          list.appendChild(li);
-        }
-        showMore(rest, rows.length - list.children.length, MOMENTS, grow);
-      }
-      grow();
-      const map = elem("a", "", say("on the map"));
-      map.href = `map.html?${new URLSearchParams({ c: trip.slug, d: spot.day })}`;
-      line.append(list, rest, map);
+      listMoments(list, rest, rows, MOMENTS, videos, nameOf(trip, spot), said);
+      line.append(list, rest);
     });
-    return line;
+    return both;
   }
 
   return { hide, show };

@@ -3,7 +3,7 @@
 
 import sqlite3
 
-from . import archive, edits, sending, team
+from . import archive, diary, edits, ideas, places, sending, team
 from .door import Refused
 
 
@@ -20,8 +20,31 @@ class TeamList:
     def list(self, query=None):
         if not sending.ready(self.desk.root):
             return {"ready": False}
-        said = team.state(self.desk.root)
-        return {"ready": True, "team": self._file()[1], "waiting": said["waiting"], "at": said["at"], "site": sending.site(self.desk.root)}
+        said, people = team.state(self.desk.root), self._file()[1]
+        return {"ready": True, "team": people, "told": said["team"] == team.mark(people), "waiting": said["waiting"], "at": said["at"], "site": sending.site(self.desk.root), "asks": self._asks(said)}
+
+    def _asks(self, said):
+        """[{id, name, land}] that the team wants to take away and a sync may not."""
+        if not said["asks"]:
+            return []
+        try:
+            with self.desk.db() as conn:
+                return [{"id": i["id"], "name": i["name"], "land": places.world()[i["country"]][0]} for i in ideas.known(conn, self.desk.root) if i["id"] in said["asks"]]
+        except ideas.Broken as e:
+            raise Refused(409, f"{ideas.FILE} can not be read: {e}. Correct it by hand first.")
+
+    def away(self, asked):
+        """Yes or no of the owner to one of them."""
+        i, yes = asked.get("id"), asked.get("yes")
+        if i not in team.state(self.desk.root)["asks"] or not isinstance(yes, bool):
+            raise Refused(409, "This was answered already.", ask="reload")
+        try:
+            with archive.Lock(self.desk.root), self.desk.db() as conn:
+                saved = sending.take_away(conn, self.desk.root, self.desk.edits, i) if yes else None
+                sending.settle(self.desk.root, i)
+        except SystemExit as e:                       # another command works on the archive
+            raise Refused(409, str(e))
+        return self.list() | {"saved": saved}
 
     def person(self, asked):
         """Put somebody on the list, or take them off it (`away`: their number). It counts with the next sync."""
@@ -32,7 +55,7 @@ class TeamList:
                 raise Refused(409, "The file changed meanwhile.", ask="reload")
             return self._wrote(f"Off the team: {old[0]['name']}", old, [])
         name, number = (asked.get(k).strip() if isinstance(asked.get(k), str) else "" for k in ("name", "number"))
-        if not 0 < len(name) <= 60 or not name.isprintable():
+        if not 0 < len(name) <= 60 or diary.visible(name) != name:
             raise Refused(422, "Write a name.", "team-name")
         if not team.NUMBER.fullmatch(number):
             raise Refused(422, "That is the number of a Discord account: 15 to 20 digits. The person reads it on the page team.html of the site after they logged in.", "team-number")

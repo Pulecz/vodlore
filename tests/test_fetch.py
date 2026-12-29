@@ -726,6 +726,26 @@ def test_a_scan_that_lost_most_of_the_channel_removes_nothing(arch, capsys):
     assert scan(ids)[1:] == (0, 0) and gone() == 0
 
 
+def test_many_that_are_missing_on_three_days_are_gone(arch, capsys):
+    """Who takes their streams away wants them off the site, and nobody may read the warning."""
+    root, cfg, conn, yt = arch
+    ids = [f"{n:011d}" for n in range(100)]
+
+    def scan(day, some):
+        yt.expect(stdout=flat(*({"id": y} for y in some)))
+        removed = fetch.discover(conn, cfg, ytdlp=str(yt.bin), now=1_700_000_000 + day * 86400)[2]
+        return removed, fetch.in_doubt(conn)
+    assert scan(0, ids) == (0, 0)
+    assert scan(1, ids[:50]) == scan(1, ids[:50]) == (0, 50) and "Day 1 of 3" in capsys.readouterr().err, "twice on one day is one day"
+    assert scan(2, ids[:50]) == (0, 50) and "Day 2 of 3" in capsys.readouterr().err
+    assert scan(3, []) == (0, 100) and "An empty scan is never believed" in capsys.readouterr().err
+    assert scan(4, ids[:30]) == (50, 20), "each for itself: the 20 went later"
+    assert scan(5, ids[:30]) == (0, 20) and scan(6, ids[:30]) == (20, 0)
+    assert conn.execute("SELECT COUNT(*) FROM videos WHERE missed IS NOT NULL").fetchone() == (0,)
+    assert scan(7, ids) == (0, 0) and scan(8, ids[:50]) == scan(9, ids[:50]) == (0, 50)
+    assert scan(10, ids) == (0, 0) and scan(11, ids[:50]) == (0, 50), "a good scan starts it anew"
+
+
 def test_one_channel_of_two_that_comes_back_empty(arch, capsys):
     root, cfg, conn, yt = arch
     cfg.urls = [*cfg.urls, "https://www.youtube.com/@second/streams"]

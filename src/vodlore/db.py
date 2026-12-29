@@ -13,6 +13,7 @@ from datetime import date as _date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import nights
+from .diary import JOINERS
 
 SCHEMA_V1 = """
 CREATE TABLE videos (
@@ -277,6 +278,10 @@ def _schema_v23(conn):
     conn.execute("INSERT INTO site_secret VALUES (?)", (secrets.token_hex(16),))
 
 
+# v24 (D-191): the days on which a scan that nobody trusts did not list a video, as JSON; a scan that lists it empties them
+SCHEMA_V24 = "ALTER TABLE videos ADD COLUMN missed TEXT;"
+
+
 def ran(conn, what, began):
     """Note that `what` ('index' or 'export') went through; `began` = time.time() at its start."""
     with conn:
@@ -297,7 +302,7 @@ def _schema_v12(conn):
 MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, _schema_v3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
               SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
               _schema_v12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
-              SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, _schema_v23]
+              SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, _schema_v23, SCHEMA_V24]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 FTS_DDL = ("CREATE VIRTUAL TABLE fts USING fts5(text, content='', contentless_delete=1,"
@@ -404,12 +409,31 @@ _LIVE = ("was_live", "is_live", "post_live")
 
 def text_of(v, most=300):
     """A text of an info.json as one line without signs that do something; None when it is no text."""
-    return " ".join("".join(c for c in v if c.isprintable() or c.isspace() or c in "\u200c\u200d").split())[:most] if isinstance(v, str) else None
+    return " ".join("".join(c for c in v if c.isprintable() or c.isspace() or c in JOINERS).split())[:most] if isinstance(v, str) else None
 
 
 def number_of(v, below=10 ** 6):
     """A number of an info.json from 0 to `below`, None for all else: NaN, a word, 400 digits."""
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < below else None
+
+
+MAX_INFO = 64 << 20                   # bytes of an info.json; one of a long stream has about 10 MB
+
+
+def read_info(path):
+    """The object in an info.json. It can come from anybody: no pipe, nothing endless, and an object, or a ValueError."""
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError("it is no file")
+    if st.st_size > MAX_INFO:
+        raise ValueError(f"it is larger than {MAX_INFO >> 20} MB")
+    try:
+        info = json.loads(Path(path).read_bytes())
+    except RecursionError as e:
+        raise ValueError("it is nested without an end") from e
+    if not isinstance(info, dict):
+        raise ValueError("it is no object")
+    return info
 
 
 def of_info(info):
@@ -506,7 +530,7 @@ def apply_title_dates(conn, cfg, root, only_id=None, today=None):
             want = (None, None)
             if info_path:
                 try:
-                    info = json.loads((Path(root) / info_path).read_text(encoding="utf-8"))
+                    info = read_info(Path(root) / info_path)
                     want = stream_date_from_info(info)[1:]
                 except (OSError, ValueError):
                     pass

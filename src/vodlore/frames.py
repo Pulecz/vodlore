@@ -3,20 +3,21 @@
 YouTube has a frame for every ten seconds or so of a stream, nine to a sheet, and `fetch` left the
 addresses of the sheets in data/info/. For each place, town and chosen moment that a page may show
 the sheet is asked for once, without cookies, and one frame is cut out of it and kept as
-`data/pictures/at/<youtube_id>_<second>.jpg`. The export places it beside the page, so a visitor never
+`data/pictures/at/<youtube_id>_<second>_<second of the frame>.jpg`. The export places it beside the page, so a visitor never
 asks YouTube. The frame is looked for four minutes after the place is named, and of a minute and a half
 the one with the most detail is taken: a face alone shows no place. An empty file says that there is none; delete it to ask again. The page then
 shows the picture of the stream.
 
 A frame of a second that is taken out or waits is not asked for and not shown, and `picture =
-false` in overrides.toml holds for it, too.
+false` in overrides.toml holds for it, too. The frame lies up to some minutes after its place, and where
+depends on the chapters of that day: so the second of the frame itself is asked against the cuts each time.
 """
 
-import json, random, re, shutil, subprocess, time
+import random, re, shutil, subprocess, time
 from collections import defaultdict
 from pathlib import Path
 
-from . import moments, pictures, sights, takeout, ui
+from . import db, moments, pictures, sights, takeout, ui
 
 DIR = f"{pictures.DIR}/at"
 WIDE = 320                        # half of that is what older streams have, and too coarse to know anything on it
@@ -25,9 +26,11 @@ OPENING = 600                     # so long the picture says that the stream is 
 LONG, SHORT = 90, 30              # seconds in which its frame may be; from a chosen moment on, which begins where it is worth looking
 AROUND = 10                       # seconds: so far a frame may be from the second that it is asked for
 MAX_BYTES = 3_000_000             # a sheet has 40 to 200 KB
+SHEETS = 5_000                    # of one stream; a day has about 1,000
 BLANK = 2_500                     # bytes; a frame of one colour is smaller
 IN_A_ROW = 3                      # so many streams refused or failed one after another end the run
 SHEET = re.compile(r"https://i\.ytimg\.com/sb/[A-Za-z0-9_-]{11}/storyboard3_L[0-9]/(?:M[0-9]+|default)\.jpg\?[!-~]+")
+KEPT = re.compile(r"([A-Za-z0-9_-]{11})_([0-9]{1,9})(?:_([0-9]{1,9}))?")
 MAGIC = {b"\xff\xd8\xff": "jpeg_pipe", b"RIFF": "webp_pipe"}
 
 
@@ -38,7 +41,7 @@ def board(info):
             if f.get("format_note") == "storyboard" and f["width"] == WIDE:
                 sheets = [x["url"] for x in f["fragments"]]
                 out = {k: int(f[k]) for k in ("rows", "columns", "width", "height")} | {"step": 1 / float(f["fps"]), "sheets": sheets}
-                if (0 < out["rows"] <= 25 and 0 < out["columns"] <= 25 and 0 < out["height"] <= 640 and 1 <= out["step"] <= 2 * AROUND
+                if (0 < out["rows"] <= 25 and 0 < out["columns"] <= 25 and 0 < out["height"] <= 640 and 1 <= out["step"] <= 2 * AROUND and len(sheets) <= SHEETS
                         and all(isinstance(u, str) and SHEET.fullmatch(u) for u in sheets)):
                     return out
         except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError):
@@ -87,33 +90,61 @@ def spots(conn, never=(), waiting=(), quiet=(), other=None):
 
 
 def _asked(root):
-    folder = Path(root) / DIR
-    return {p.stem: p for p in folder.glob("*.jpg")} if folder.is_dir() else {}
+    """{(youtube id, second): (second of the frame, file)}; None for the second of an empty file, and of one from
+    before it was kept."""
+    folder, out = Path(root) / DIR, {}
+    for p in sorted(folder.glob("*.jpg")) if folder.is_dir() else ():
+        if m := KEPT.fullmatch(p.stem):
+            key = m[1], int(m[2])
+            if m[3] or key not in out:
+                out[key] = m[3] and int(m[3]), p
+    return out
+
+
+def _open(t, second, cuts, held):
+    """Whether nothing around a frame is taken out or waits. Without its second: around every one it can be."""
+    a, b = (t, max(t + THERE, OPENING) + LONG) if second is None else (second, second)
+    return not (cuts or held) or not any(takeout.shut(x, cuts, held) for x in range(a - 2 * AROUND, b + 2 * AROUND + 1))
+
+
+def _none(folder, name):
+    """Note that there is no picture."""
+    _others(folder, name)
+    (folder / f"{name}.jpg").write_bytes(b"")
+
+
+def _others(folder, name, but=None):
+    for p in (folder / f"{name}.jpg", *folder.glob(f"{name}_*.jpg")):
+        if p != but:
+            p.unlink(missing_ok=True)
 
 
 def ready(conn, root, found):
     """{(video id, second): file} of those of `spots` that are here."""
-    have = {k: p for k, p in _asked(root).items() if p.stat().st_size}
-    return {(vid, t): have[f"{yid}_{t}"] for vid, yid in conn.execute("SELECT id, youtube_id FROM videos WHERE off_site=0 AND no_picture=0 ORDER BY id")
-            for t in found.get(vid, ()) if f"{yid}_{t}" in have}
+    have = {k: x for k, x in _asked(root).items() if x[1].stat().st_size}
+    return {(vid, t): have[yid, t][1] for vid, yid, cuts, held in conn.execute("SELECT id, youtube_id, cuts, held FROM videos WHERE off_site=0 AND no_picture=0 ORDER BY id").fetchall()
+            for t in found.get(vid, ()) if (yid, t) in have and _open(t, have[yid, t][0], cuts, held)}
 
 
 def wanted(conn, root, found):
-    """([(youtube id, address of a sheet, (width, height), [(file, [places on the sheet]), ...]), ...], [file, ...]
-    of those without a good frame) of what nobody asked about yet, the newest stream first."""
+    """([(youtube id, address of a sheet, (width, height), [(file, {place on the sheet: its second}), ...]), ...], [file, ...]
+    of those without a good frame) of what nobody asked about yet, the newest stream first. A picture from a
+    minute that is taken out now is asked for anew: its place may show another one."""
     root, sheets, none, have = Path(root), {}, [], _asked(root)
-    for vid, yid, path in conn.execute("SELECT id, youtube_id, info_path FROM videos WHERE off_site=0 AND no_picture=0 AND yt_removed_at IS NULL "
+    for vid, yid, path, cuts, held in conn.execute("SELECT id, youtube_id, info_path, cuts, held FROM videos WHERE off_site=0 AND no_picture=0 AND yt_removed_at IS NULL "
                                        "ORDER BY COALESCE(date_override, stream_date) DESC, id DESC").fetchall():
-        todo = {f"{yid}_{t}": at for t, at in found.get(vid, {}).items() if f"{yid}_{t}" not in have}
+        todo = {f"{yid}_{t}": at for t, at in found.get(vid, {}).items()
+                if (yid, t) not in have or have[yid, t][1].stat().st_size and not _open(t, have[yid, t][0], cuts, held)}
         if not todo or not pictures.YID_RE.fullmatch(yid):
             continue
         try:
-            b = board(json.loads((root / path).read_text(encoding="utf-8"))) if path else None
-        except (OSError, ValueError, AttributeError, RecursionError):
+            b = board(db.read_info(root / path)) if path else None
+        except (OSError, ValueError):
             b = None
         for name, at in todo.items():
             if here := b and on_sheet(b, *at):
-                sheets.setdefault((yid, b["sheets"][here[0]], (b["width"], b["height"])), []).append((name, here[1]))
+                sheets.setdefault((yid, b["sheets"][here[0]], (b["width"], b["height"])), []).append(
+                    (name, {n: int((here[0] * b["rows"] * b["columns"] + n) * b["step"]) for n in here[1]}))
             else:
                 none.append(name)
     return [(*k, v) for k, v in sheets.items()], none
@@ -121,18 +152,24 @@ def wanted(conn, root, found):
 
 def cut(sheet, size, frames, folder):
     """Cut the frames out of a sheet and keep the best for each file; -> how many are pictures, None when
-    it is no sheet. A frame without detail is a small file: one of one colour is no picture at all."""
+    it is no sheet, or one that takes too long. A frame without detail is a small file: one of one colour is no picture at all."""
     head = sheet.read_bytes()[:4]
     kind = next((v for k, v in MAGIC.items() if head.startswith(k)), None)
-    said = kind and subprocess.run(["ffprobe", "-v", "error", "-f", kind, "-show_entries", "stream=width,height", "-of", "csv=p=0", f"file:{sheet}"],
-                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout.strip().split(",")
-    if not said or len(said) != 2 or not all(x.isdecimal() and int(x) for x in said):
+    try:
+        said = kind and subprocess.run(["ffprobe", "-v", "error", "-f", kind, "-show_entries", "stream=width,height", "-of", "csv=p=0", f"file:{sheet}"],
+                                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout.strip().split(",")
+        # a small file can say that it is huge, and unpacking it takes the memory for that
+        if not said or len(said) != 2 or not all(x.isdecimal() and len(x) < 6 and 0 < int(x) <= 25 * most for x, most in zip(said, size)):
+            return None
+        across, down = int(said[0]) // size[0], int(said[1]) // size[1]          # the last sheet of a stream has fewer rows
+        parts = [folder / f"frame{n + 1}.part" for n in range(across * down)]
+        if parts:
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", kind, "-i", f"file:{sheet}", "-vf", f"crop={across * size[0]}:{down * size[1]}:0:0,untile={across}x{down}",
+                            "-frames:v", str(len(parts)), "-q:v", "4", "-map_metadata", "-1", "-c:v", "mjpeg", "-f", "image2", f"file:{folder}/frame%d.part"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        for p in folder.glob("frame*.part"):
+            p.unlink()
         return None
-    across, down = int(said[0]) // size[0], int(said[1]) // size[1]          # the last sheet of a stream has fewer rows
-    parts = [folder / f"frame{n + 1}.part" for n in range(min(across * down, 625))]
-    if parts:
-        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", kind, "-i", f"file:{sheet}", "-vf", f"crop={across * size[0]}:{down * size[1]}:0:0,untile={across}x{down}",
-                        "-q:v", "4", "-map_metadata", "-1", "-c:v", "mjpeg", "-f", "image2", f"file:{folder}/frame%d.part"], stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     detail = [p.stat().st_size if p.exists() else 0 for p in parts]
     if parts and not any(detail):
         return None                          # it broke off on the way
@@ -141,10 +178,12 @@ def cut(sheet, size, frames, folder):
         best = max((n for n in places if n < len(parts)), key=lambda n: detail[n], default=None)
         if best is not None and detail[best] >= BLANK:
             shutil.copyfile(parts[best], folder / f"{name}.part")
-            (folder / f"{name}.part").replace(folder / f"{name}.jpg")
+            made = folder / f"{name}_{places[best]}.jpg"
+            (folder / f"{name}.part").replace(made)
+            _others(folder, name, made)
             got += 1
         else:
-            (folder / f"{name}.jpg").touch()
+            _none(folder, name)
     for p in parts:
         p.unlink(missing_ok=True)
     return got
@@ -162,7 +201,7 @@ def fetch(conn, root, found, limit=None, dry=False):
     folder = Path(root) / DIR
     folder.mkdir(parents=True, exist_ok=True)
     for name in none:
-        (folder / f"{name}.jpg").touch()
+        _none(folder, name)
     if not todo:
         return True
     tmp, got, blank, why = folder / "sheet.part", 0, 0, ""
@@ -187,7 +226,7 @@ def fetch(conn, root, found, limit=None, dry=False):
             else:
                 got, blank = got + new, blank + len(frames) - new
                 for name in (x for names in refused.values() for x in names or ()):
-                    (folder / f"{name}.jpg").touch()             # others are answered: the address of these is too old
+                    _none(folder, name)                          # others are answered: the address of these is too old
                     blank += 1
                 refused = {}
             time.sleep(random.uniform(*pictures.PAUSE))

@@ -10,7 +10,7 @@ import pytest
 from tests.helpers import give_pictures, seed_archive
 from tests.test_browser import _served, altered, assert_clean, browser, goto, page  # noqa: F401  (fixtures)
 from tests.test_every_page import told
-from vodlore import export, places
+from vodlore import export, indexer, places
 
 pytestmark = pytest.mark.browser
 KO = json.loads(Path("site/lang/ko.json").read_text(encoding="utf-8"))
@@ -34,6 +34,7 @@ def guess_site(tmp_path_factory):
             places.add(conn, root, code, [yid])
     give_pictures(root, *[y for y, *_ in asked + others if y != "nopicture01"])
     cfg.site = {"title": "The Slow Road"}
+    indexer.index(conn, cfg, root, now=1_769_947_200)         # 1 February 2026
     export.export(conn, cfg, root, today=datetime.date(2026, 2, 1))
     with _served(root, conn, cfg) as s:
         s["asked"] = {y: codes[0] for y, codes, _ in asked}

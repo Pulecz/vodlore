@@ -1,23 +1,19 @@
 // Words page: word / phrase / |-alternation search over the exported index.
-// Single word -> shard lookup -> cold file or v.json+year pages (precomputed
-// occurrences). Phrase -> the same files of its rarest word -> sentenceAt; tokens/<id>.json
-// only where the words around a moment do not reach, or for very common words alone.
+// Finding is said.js; here is what the filters leave of it, how much is looked in at once, and
+// the drawing.
 // URL params (?q=&y=&c=&l=) are the permalink API - never rename them.
 "use strict";
 
 const AT_ONCE = 150000; // moments of a sentence's rarest word looked through before asking, 4 MB
 const OPEN_AT_ONCE = 20; // streams opened before asking, 4 MB
-const LEAD = 0.4;       // s a word takes: a sentence begins that much earlier for each word before
-const COLD_MAX = 2000;  // above it a word has v.json + year pages, not one file
-const T_DS = 10;        // exported timestamps are deciseconds
 const ROWS = 200;       // result rows shown at once; "Show more" adds as many again
 const TRIPS = 4;        // trips whose words stand on the empty page before "Show more"
 
 (async function () {
   const [meta, videos, collections] = await Promise.all(
     ["meta", "videos", "collections"].map((n) => loadData(`${n}.json`)));
-  const stop = new Set(meta.stopwords || []);
   mountPage(meta, "Words", collections);
+  const index = mountSaid({ meta, videos }), { stop, perVideo, openStreams } = index;
 
   const byId = (id) => document.getElementById(id);
   const summary = byId("summary"), results = byId("results"), more = byId("more");
@@ -59,8 +55,9 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
   for (const f of [fy, fc, fl]) f.addEventListener("change", submit);
 
   const { trips } = await loadTrips(collections, videos);
-  const route = mountRoute(byId("route"), { trips, videos, said });
+  const route = mountRoute(byId("route"), { trips, videos, said, asked: () => q.value });
   let latest = 0;       // a newer search makes the running one stop drawing
+  let drawnFor = null, pressed = null;       // what the bars count, and the year whose bar was just pressed
   if (features.suggest_changes === true) loadLater("suggest.js").then(() => mountSuggestions(byId("suggestions")));
   await run();
 
@@ -70,10 +67,11 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     const mine = ++latest;
     const live = () => mine === latest;
     results.textContent = more.textContent = summary.textContent = byId("translated").textContent = "";
-    byId("per-year").hidden = byId("to-translated").hidden = true;
+    byId("to-translated").hidden = true;
+    if (drawnFor !== q.value) byId("per-year").hidden = true;      // another year or trip of the same word: they stay
     route.hide();
     for (const f of [fy, fc, fl]) f.classList.toggle("on", f.value !== "");
-    const alts = String(q.value).split("|").map(tokenize).filter((a) => a.length);
+    const alts = askedWords(q.value);
     document.body.classList.toggle("asking", !alts.length);
     byId("before").hidden = true;
     if (!alts.length) {
@@ -100,9 +98,13 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
   }
 
   function facetPass(vid) {
+    return anyYear(vid) && (!fy.value || yearOf(videoOf(vid)) === fy.value);
+  }
+
+  // The filters without the year: the bars count every year, whichever is chosen.
+  function anyYear(vid) {
     const v = videos[String(vid)];
-    return v && videoMatches(v, fy.value || null, fc.value ? bySlug[fc.value] : null,
-      fl.value || null);
+    return v && videoMatches(v, null, fc.value ? bySlug[fc.value] : null, fl.value || null);
   }
 
   // Newest day first, undated last; one day's streams in the home page's order.
@@ -115,87 +117,47 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     return rows.sort((a, b) => byDay(a.vid, b.vid) || b.t - a.t);
   }
 
-  function toRow([vid, t, ctx, nth]) {
-    return { vid, t: t / T_DS, ctx, nth };
-  }
-
   async function runWord(word, live) {
-    const entry = await shardEntry(word);
+    const found = await index.wordOf(word);
     if (!live()) return;
-    if (!entry) {
+    if (!found) {
+      byId("per-year").hidden = true;
       summary.textContent = say(stop.has(word) ? "that word is too common for the index" : "not said (or not indexed yet)");
       return;
     }
-    const [count, slug] = entry;
-    if (count <= COLD_MAX) {
-      const { occ } = await loadData(`words/${slug}.json`);
+    const all = found.counts.filter(([vid]) => anyYear(vid)), v = all.filter(([vid]) => facetPass(vid));
+    if (!found.hot) {
+      const rows = newestFirst(await found.rows(null, facetPass));
       if (!live()) return;
-      const rows = newestFirst(occ.filter(([vid]) => facetPass(vid)).map(toRow));
-      renderCounts(perVideo(rows));
+      renderCounts(v, { all });
       renderRows(rows, rows.length, live);
-      await route.show(perVideo(rows), rows, null, fc.value);
+      await route.show(v, rows, null, fc.value);
       return;
     }
-    // hot: counts come from v.json; the moments load a year at a time, newest first
-    const v = (await loadData(`words/${slug}/v.json`))
-      .filter(([vid]) => facetPass(vid));
-    if (!live()) return;
-    renderCounts(v);
+    // hot: the moments load a year at a time, newest first
+    renderCounts(v, { all });
     const inHits = new Set(v.map(([vid]) => yearOf(videoOf(vid))));
     const queue = years.filter((y) => inHits.has(y));
     renderRows([], v.reduce((sum, [, n]) => sum + n, 0), live, async () => {
       const year = queue.shift();
-      return year ? newestFirst(await yearRows(slug, year, facetPass)) : null;
+      return year ? newestFirst(await found.rows(year, facetPass)) : null;
     });
     await route.show(v, null, async (trip) => {
-      const here = v.filter(([vid]) => trip.videos[vid]).map(([vid]) => vid);
-      const ofTrip = new Set(here);
-      const rows = [];
-      for (const year of new Set(here.map((vid) => yearOf(videoOf(vid))))) {
-        rows.push(await yearRows(slug, year, (vid) => ofTrip.has(vid)));
-      }
-      return rows.flat();
+      const ofTrip = new Set(v.filter(([vid]) => trip.videos[vid]).map(([vid]) => vid));
+      const some = [...new Set([...ofTrip].map((vid) => yearOf(videoOf(vid))))];
+      return (await Promise.all(some.map((year) => found.rows(year, (vid) => ofTrip.has(vid))))).flat();
     }, fc.value);
-  }
-
-  // The moments of a hot word in one year, from its numbered pages.
-  async function yearRows(slug, year, keep) {
-    let occ = [];
-    for (let i = 0; ; i++) {
-      const page = await loadData(`words/${slug}/${year}-${i}.json`, null);
-      if (page) occ = occ.concat(page.filter(([vid]) => keep(vid)));
-      if (!page || page.length < meta.page_occ) break;      // only the last one is not full
-    }
-    return occ.map(toRow);
   }
 
   // A sentence (D-117): the moments of its rarest word, a year at a time and newest first,
   // where the rest of it stands around. Only when a sentence has none but very common words
   // are the streams themselves opened, some at a time.
   async function runPhrase(alts, live) {
-    const { wanted, mixed } = splitAlts(alts);
     const query = alts.map((a) => a.join(" ")).join("|");
-    const plans = [];
-    const common = wanted.some((words) => words.every((t) => stop.has(t)));
-    for (const words of common ? [] : wanted) {
-      const rare = [...new Set(words.filter((t) => !stop.has(t)))];
-      const entries = await Promise.all(rare.map((t) => shardEntry(t)));
-      if (entries.some((e) => !e)) continue;                  // one of its words was never said
-      const least = entries.reduce((a, b) => (b[0] < a[0] ? b : a));
-      plans.push(await momentsOf(words, rare[entries.indexOf(least)], least));
-    }
+    const { common, perYear, find } = await index.sentences(query, facetPass);
     if (!live()) return;
-    const steps = common ? portions(query) : years.filter((y) => !fy.value || y === fy.value)
-      .map((year) => ({ year, cost: plans.reduce((sum, p) => sum + (p.perYear[year] || 0), 0),
-        run: async () => {
-          const each = await Promise.all(plans.map((p) => sentencesOf(p, year)));
-          const seen = new Set(), both = new Set();
-          for (const rows of mixed ? each : []) {
-            const here = new Set(rows.map((r) => r.vid));
-            for (const vid of here) (seen.has(vid) ? both : seen).add(vid);
-          }
-          return each.flat().filter((r) => !both.has(r.vid)).concat(await openStreams([...both], query));
-        } }))
+    const steps = (common ? portions(query) : years.filter((y) => !fy.value || y === fy.value)
+      .map((year) => ({ year, cost: perYear[year] || 0, run: () => find(year) })))
       .filter((s) => s.cost);
 
     const found = [];
@@ -217,9 +179,10 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     function count() {
       const all = done === steps.length;
       const looked = steps.slice(0, done).reduce((sum, s) => sum + s.cost, 0);
-      renderCounts(perVideo(found), (said) => (all ? said : common
+      renderCounts(perVideo(found), { whole: (said) => (all ? said : common
         ? `${said} - ${say("looked in the newest {videos}: such common words are in no index", { videos: plural(looked, "video") })}`
-        : say("{found} since {year}", { found: said, year: yearName(steps[Math.max(0, done - 1)].year) })), all ? [] : common ? null : steps.slice(done).map((s) => s.year));
+        : say("{found} since {year}", { found: said, year: yearName(steps[Math.max(0, done - 1)].year) })),
+      unseen: [...(all ? [] : common ? years : steps.slice(done).map((s) => s.year)), ...(fy.value ? years.filter((y) => y !== fy.value) : [])] });
     }
     async function go() {
       for (let spent = 0; done < steps.length && (!spent || (!common && spent + steps[done].cost <= AT_ONCE));) {
@@ -238,36 +201,6 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     await go();
   }
 
-  // The moments of one word of a sentence: how many in each year, and those of a year.
-  async function momentsOf(words, word, [count, slug]) {
-    const perYear = {};
-    const add = (vid, n) => { if (facetPass(vid)) perYear[yearOf(videoOf(vid))] = (perYear[yearOf(videoOf(vid))] || 0) + n; };
-    if (count <= COLD_MAX) {
-      const { occ } = await loadData(`words/${slug}.json`);
-      for (const [vid] of occ) add(vid, 1);
-      const rows = occ.filter(([vid]) => facetPass(vid)).map(toRow);
-      return { words, word, perYear, rows: (year) => rows.filter((r) => yearOf(videoOf(r.vid)) === year) };
-    }
-    for (const [vid, n] of await loadData(`words/${slug}/v.json`)) add(vid, n);
-    return { words, word, perYear, rows: (year) => (perYear[year] ? yearRows(slug, year, facetPass) : []) };
-  }
-
-  async function sentencesOf({ words, word, rows }, year) {
-    const byStream = new Map();
-    for (const row of await rows(year)) {
-      if (!byStream.has(row.vid)) byStream.set(row.vid, []);
-      byStream.get(row.vid).push(row);
-    }
-    const out = [], open = [];
-    const lead = LEAD * words.indexOf(word);
-    for (const [vid, own] of byStream) {
-      const at = sentenceAt(own.map((r) => [r.t, r.ctx, r.nth]), words, word);
-      if (at) for (const i of at) out.push({ ...own[i], t: Math.max(0, own[i].t - lead) });
-      else open.push(vid);
-    }
-    return out.concat(await openStreams(open, words.join(" ")));
-  }
-
   // The newest streams, some at a time, for a sentence no index can find.
   function portions(query) {
     const all = Object.keys(videos).map(Number).filter((vid) => videoOf(vid).lang && facetPass(vid)).sort(byDay);
@@ -276,28 +209,6 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
       const some = all.slice(i, i + OPEN_AT_ONCE);
       out.push({ cost: some.length, run: () => openStreams(some, query) });
     }
-    return out;
-  }
-
-  // Where a query stands in whole streams, read a few at the same time.
-  async function openStreams(vids, query) {
-    const out = [], todo = [...vids];
-    await Promise.all(Array.from({ length: 6 }, async () => {
-      for (let vid = todo.shift(); vid !== undefined; vid = todo.shift()) {
-        const blob = await loadData(`tokens/${vid}.json`, null);
-        if (!blob) continue;                                  // fetched, but not indexed yet
-        const entries = blob.map(([t, raw]) => [t / T_DS, raw]);
-        const starts = entries.map((e) => e[0]);
-        const toks = [], tokAt = [];
-        entries.forEach(([, raw], i) => {
-          for (const tk of tokenize(raw)) { toks.push(tk); tokAt.push(i); }
-        });
-        for (const m of slideMatchAny(toks, query)) {
-          const t = entries[tokAt[m.i]][0];
-          out.push({ vid, t, ctx: ctxWindow(entries, starts, t, meta.ctx_pad, entries[tokAt[m.i + m.n - 1]][0]) });
-        }
-      }
-    }));
     return out;
   }
 
@@ -353,41 +264,35 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     const v = videoOf(row.vid);
     const original = elem("span", "tr-line", row.original);
     if (v.lang) original.lang = v.lang;
-    li.append(marked(elem("span", "said"), row.text), titleOf(v), original);
+    li.append(markedText(elem("span", "said"), row.text, q.value), titleOf(v), original);
     return li;
   }
 
-  function perVideo(rows) {
-    const n = new Map();
-    for (const r of rows) n.set(r.vid, (n.get(r.vid) || 0) + 1);
-    return [...n];
-  }
-
-  // The summary line and the bars, from [[video id, count], ...] after the filters. `unseen`:
-  // years not looked in yet; null = no year is known whole, so there are no bars.
-  function renderCounts(counts, whole = (said) => said, unseen = []) {
+  // The summary line, from [[video id, count], ...] after the filters, and the bars: `all` counts the
+  // years that are not chosen, too. `unseen`: years not looked in yet; every year = no bars.
+  function renderCounts(counts, { whole = (said) => said, unseen = [], all = counts } = {}) {
     const total = counts.reduce((sum, [, n]) => sum + n, 0);
     summary.textContent = whole(say("{times} in {videos}", { times: plural(total, "time"), videos: plural(counts.length, "video") })) +
       (fl.value ? ` - ${say("{language} tracks only", { language: langName(fl.value) })}` : "");
     const per = {};
-    for (const [vid, n] of counts) {
+    for (const [vid, n] of all) {
       const y = yearOf(videoOf(vid));
       per[y] = (per[y] || 0) + n;
     }
-    const shown = years.filter((y) => y !== "undated").reverse();
-    byId("per-year").hidden = !total || !unseen || fy.value !== "" || shown.length < 2;
-    const max = Math.max(1, ...shown.map((y) => per[y] || 0));
-    const bars = byId("bars");
-    bars.textContent = "";
-    for (const y of shown) {
-      const col = document.createElement("div");
-      col.appendChild(elem("span", "", unseen && unseen.includes(y) ? "?" : fmtN(per[y] || 0)));
-      const bar = elem("span", "bar");
-      bar.style.height = `${Math.round((per[y] || 0) / max * 48 + 2)}px`;
-      col.appendChild(bar);
-      col.appendChild(elem("span", "", y));
-      bars.appendChild(col);
-    }
+    const shown = years.filter((y) => y !== "undated").reverse(), known = shown.filter((y) => !unseen.includes(y));
+    byId("per-year").hidden = !known.some((y) => per[y]) || shown.length < 2;
+    drawnFor = q.value;
+    if (byId("per-year").hidden) return;
+    bars(byId("bars"), shown.map((y) => [yearName(y), known.includes(y) ? per[y] || 0 : null, () => {
+      fy.value = fy.value === y ? "" : y;
+      pressed = y;
+      submit();
+    }]), word("{n} times"), { every: true, short: (n) => (n === null ? "?" : fmtN(n)) });
+    [...byId("bars").querySelectorAll("button")].forEach((b, i) => {
+      b.setAttribute("aria-pressed", String(shown[i] === fy.value));
+      if (shown[i] === pressed) b.focus();
+    });
+    pressed = null;
   }
 
   // Draw the first ROWS rows and a "Show more" button. `next` loads the next batch of
@@ -447,21 +352,8 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     return trip ? onDay(trip.title, trip.videos[vid].day) : streamName(videoOf(vid)).name;
   }
 
-  // The words around a moment, the searched ones marked.
-  function said({ ctx }) {
-    const line = marked(elem("span", "said", "… "), ctx);
-    line.append(" …");
-    return line;
-  }
-
-  function marked(line, text) {
-    let at = 0;
-    for (const [from, to] of markRanges(text, q.value)) {
-      line.append(text.slice(at, from), elem("mark", "", text.slice(from, to)));
-      at = to;
-    }
-    line.append(text.slice(at));
-    return line;
+  function said(row) {
+    return saidLine(row, q.value);
   }
 
   // --- before a search: what one can ask, and what this archive is about ---------------

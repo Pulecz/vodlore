@@ -12,7 +12,11 @@ Who only logs in leaves nothing here: who they are stands in a signed cookie of 
     POST /send         an idea or changes     POST /want     I want to see this
     POST /report       tell the team          POST /out      log out
     GET  /waiting      the team's list        POST /answer   yes, or no
-    POST /ignore       a person, for good     POST /sync     the owner's computer
+    POST /ignore       a person               POST /sync     the owner's computer
+
+The unit gives it 128 MB (sending.SERVICE). So what lies here has a limit in bytes, a list stops at LIST bytes and says
+what is left, and stored JSON goes out as it lies, without being read: Python takes four bytes a letter for a text with
+one emoji in it.
 """
 
 import base64
@@ -36,7 +40,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import suggestions
-from .diary import Broken
+from .diary import Broken, visible
 
 DISCORD = "https://discord.com"
 HOUR, DAY = 3600, 86400
@@ -45,16 +49,19 @@ NEW_HERE, NEW_ACCOUNT = 7 * DAY, 30 * DAY
 A_DAY = {"send": {"team": 200, "member": 20, "new": 3}, "want": {"team": 200, "member": 100, "new": 30},
          "report": {"team": 50, "member": 10, "new": 3}}
 WAITS, WAITS_NEW = 2000, 300               # things that wait, all together; and those of new people
-SHOWN = 100                                # of them on one page of the team
+SHOWN, WHYS = 100, 20                      # of them on one page of the team; reasons of one report
+MB = 1024 * 1024
+ROOM, ALL = {"team": 8 * MB, "member": MB, "new": MB // 2}, 50 * MB          # bytes that lie here of one person, and of all together
+LIST = 2 * MB                              # bytes of one answer to the team, and of one to the owner's computer
 NAMES, FORGOTTEN = 90 * DAY, 180 * DAY     # who sent it is known so long after a yes; what nobody answers goes
 ANSWER, WAIT = 64 * 1024, 5                # bytes and seconds that Discord gets
-SMALL, SYNC = 4096, 8 * 1024 * 1024        # bytes of a press; of what the owner's computer says
-AT_ONCE, LOGINS, PATIENCE = 32, 8, 10      # requests worked at the same time, and logins; seconds for a silent connection
+SMALL, SYNC = 4096, 8 * MB        # bytes of a press; of what the owner's computer says
+AT_ONCE, LOGINS, LARGE, PATIENCE = 32, 8, 4, 10      # requests worked at the same time, logins, and files that are read; seconds for a silent connection
 PAGE = re.compile(r"[a-z-]{1,40}\.html(\?[A-Za-z0-9=&%._-]{0,200})?")
 ID, NUMBER, COUNTRY = re.compile(r"[0-9a-f]{12}"), re.compile(r"\d{15,20}"), re.compile(r"[A-Z]{2}")
 TABLES = """
 CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY, at REAL, kind TEXT, body TEXT, person TEXT, name TEXT, was TEXT, since TEXT,
-    state TEXT, by TEXT, answered REAL);
+    state TEXT, by TEXT, answered REAL, size INTEGER, n INTEGER, named INTEGER);
 CREATE TABLE IF NOT EXISTS known (id TEXT PRIMARY KEY, country TEXT, name TEXT);
 CREATE TABLE IF NOT EXISTS wants (idea TEXT, person TEXT, PRIMARY KEY (idea, person));
 CREATE TABLE IF NOT EXISTS reports (idea TEXT, person TEXT, why TEXT, at REAL, PRIMARY KEY (idea, person));
@@ -63,7 +70,6 @@ CREATE TABLE IF NOT EXISTS team (number TEXT PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS ignored (person TEXT PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS gone (idea TEXT PRIMARY KEY, at REAL);
 CREATE TABLE IF NOT EXISTS countries (code TEXT PRIMARY KEY);
-CREATE TABLE IF NOT EXISTS kept (key TEXT PRIMARY KEY, value TEXT);
 """
 
 
@@ -81,7 +87,7 @@ def b64(raw):
 
 def one_line(text, most=60):
     """A name without what can not be seen or turns other text around."""
-    text = "".join(c for c in str(text)[:10 * most] if c.isprintable())
+    text = visible(str(text)[:10 * most])
     return " ".join(text.split())[:most] or "somebody"
 
 
@@ -96,12 +102,12 @@ class Receiver(ThreadingHTTPServer):
         self.origin = f"{at.scheme}://{at.netloc}"
         self.key, self.lock, self.busy = secrets.token_bytes(32), threading.RLock(), threading.BoundedSemaphore(AT_ONCE)
         self.logins = threading.BoundedSemaphore(LOGINS)          # they wait for Discord, and nobody else has to
+        self.large = threading.BoundedSemaphore(LARGE)            # a file of the largest size takes some MB while it is read
         home = Path(conf["data"])
         home.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(home / "receive.db", check_same_thread=False, isolation_level=None)
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; " + TABLES)
-        self.db.execute("INSERT OR IGNORE INTO kept VALUES ('salt', ?)", (secrets.token_hex(32),))
-        self.salt = bytes.fromhex(self.db.execute("SELECT value FROM kept WHERE key='salt'").fetchone()[0])
+        self.salt = _salt(home / "salt")
         self.public = None                   # the answer to /ideas until something changes
         super().__init__(("127.0.0.1", conf["port"]), Answer)
 
@@ -119,11 +125,13 @@ class Receiver(ThreadingHTTPServer):
             self.db.execute("BEGIN IMMEDIATE")
             try:
                 yield self.db
+                self.db.execute("COMMIT")            # a full disk says so here
             except BaseException:
-                self.db.execute("ROLLBACK")
+                if self.db.in_transaction:            # SQLite ends some of them itself
+                    self.db.execute("ROLLBACK")
                 raise
-            self.db.execute("COMMIT")
-            self.public = None
+            finally:
+                self.public = None
 
     def read(self, sql, *values):
         with self.lock:
@@ -143,7 +151,8 @@ class Receiver(ThreadingHTTPServer):
         return what if what.pop("cookie") == kind and what.pop("until") > self.now() else None
 
     def person(self, number):
-        """What stands for somebody in the database: nobody can get the Discord number back from it alone."""
+        """What stands for somebody in the database. The secret for it lies in a file beside it: who has only the
+        database can not try out the numbers of all members."""
         return hmac.digest(self.salt, number.encode(), "sha256").hex()[:32]
 
     def is_team(self, who):
@@ -214,25 +223,29 @@ class Receiver(ThreadingHTTPServer):
 
     def send(self, who, asked):
         try:
-            if not isinstance(asked, dict) or len(asked) != 1 or not asked.keys() <= {"idea", "file"}:
+            named = asked.pop("named", False)
+            if len(asked) != 1 or not asked.keys() <= {"idea", "file"} or not isinstance(named, bool):
                 raise Broken("it is neither an idea nor a file of changes")
             kind, body = ("idea", suggestions.idea(asked["idea"])) if "idea" in asked else ("changes", suggestions.parse(asked["file"] if isinstance(asked["file"], str) else ""))
         except Broken as e:
             raise No(422, f"This can not be taken: {e}.")
+        n, body, country = 1 if kind == "idea" else len(body["changes"]), json.dumps(body, ensure_ascii=False), body.get("country")
+        size, person = len(body.encode()), self.person(who["number"])
         with self.write() as db:
-            if kind == "idea" and not db.execute("SELECT 1 FROM countries WHERE code=?", (body["country"],)).fetchone():
+            if kind == "idea" and not db.execute("SELECT 1 FROM countries WHERE code=?", (country,)).fetchone():
                 raise No(422, "This country takes no ideas.")
             self.count(db, who, "send")
-            ignored = db.execute("SELECT 1 FROM ignored WHERE person=?", (self.person(who["number"]),)).fetchone()
+            team, ignored = self.is_team(who), db.execute("SELECT 1 FROM ignored WHERE person=?", (person,)).fetchone()
             waits = dict(db.execute("SELECT was='new', COUNT(*) FROM sent WHERE state='waiting' GROUP BY 1"))
-            if not self.is_team(who) and sum(waits.values()) >= WAITS or who["is"] == "new" and waits.get(1, 0) >= WAITS_NEW:
+            mine, all_ = db.execute("SELECT TOTAL(size) FILTER (WHERE person=?), TOTAL(size) FROM sent WHERE state!='yes' OR by!=''", (person,)).fetchone()
+            if (not team and sum(waits.values()) >= WAITS or who["is"] == "new" and waits.get(1, 0) >= WAITS_NEW
+                    or mine + size > ROOM["team" if team else who["is"]] or all_ + size > ALL):
                 raise No(503, "Too much waits already. Try again in a few days.")
-            team = self.is_team(who)
-            db.execute("INSERT INTO sent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                       (secrets.token_hex(6), self.now(), kind, json.dumps(body, ensure_ascii=False), self.person(who["number"]), who["name"], who["is"], who["since"],
+            db.execute("INSERT INTO sent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                       (secrets.token_hex(6), self.now(), kind, body, person, who["name"], who["is"], who["since"],
                         "yes" if team else "ignored" if ignored else "waiting",          # who is ignored gets the same answer
-                        who["name"] if team else None, self.now() if team else None))
-        return {"sent": 1 if kind == "idea" else len(body["changes"])}
+                        who["name"] if team else None, self.now() if team else None, size, n, int(named)))
+        return {"sent": n}
 
     def _there(self, db, asked):
         """The id of an idea that the page shows."""
@@ -250,7 +263,11 @@ class Receiver(ThreadingHTTPServer):
                 db.execute("INSERT OR IGNORE INTO wants VALUES (?, ?)", (i, person))
             else:
                 db.execute("DELETE FROM wants WHERE idea=? AND person=?", (i, person))
-            return {"want": db.execute("SELECT COUNT(*) FROM wants WHERE idea=?", (i,)).fetchone()[0]}
+            return {"want": self._wants_of(person, i)}
+
+    def _wants_of(self, person, idea):
+        """How many want it, for one who looks: who is ignored counts for nobody else, and sees no difference."""
+        return self.read("SELECT COUNT(*) FROM wants WHERE idea=? AND (person=? OR person NOT IN (SELECT person FROM ignored))", idea, person)[0][0]
 
     def report(self, who, asked):
         try:
@@ -268,39 +285,55 @@ class Receiver(ThreadingHTTPServer):
         with self.lock:
             if self.public is None:
                 found = {}
-                for i, body, name in self.db.execute("SELECT id, body, name FROM sent WHERE state='yes' AND kind='idea' ORDER BY answered"):
+                for i, body, name in self.db.execute("SELECT id, body, name FROM (SELECT id, body, CASE WHEN named THEN name END AS name, answered FROM sent WHERE state='yes' AND kind='idea') ORDER BY answered"):
                     body = json.loads(body)
-                    found.setdefault(body.pop("country"), []).append({"id": i} | {k: v for k, v in body.items() if v} | {"by": name})
+                    found.setdefault(body.pop("country"), []).append({"id": i} | {k: v for k, v in body.items() if v} | ({"by": name} if name else {}))
                 gone = [i for (i,) in self.db.execute("SELECT idea FROM gone")]
                 self.public = json.dumps({"ideas": found, "wants": self._wants(), "gone": gone}, ensure_ascii=False).encode()
             return self.public
 
     def _wants(self):
-        return dict(self.db.execute("SELECT idea, COUNT(*) FROM wants WHERE idea NOT IN (SELECT idea FROM gone) GROUP BY idea ORDER BY idea"))
+        return dict(self.db.execute("SELECT idea, COUNT(*) FROM wants WHERE idea NOT IN (SELECT idea FROM gone) AND person NOT IN (SELECT person FROM ignored) GROUP BY idea ORDER BY idea"))
 
     def me(self, who):
         person = self.person(who["number"])
-        mine = self.read("SELECT kind, body FROM sent WHERE person=? AND state IN ('waiting', 'ignored') ORDER BY at DESC LIMIT 50", person)
+        waits = "FROM sent WHERE person=? AND state IN ('waiting', 'ignored') AND kind="
         return {"name": who["name"], "is": "team" if self.is_team(who) else who["is"], "number": who["number"],
-                "waiting": [json.loads(body) for kind, body in mine if kind == "idea"],
-                "changes": sum(len(json.loads(body)["changes"]) for kind, body in mine if kind == "changes"),
-                "wants": [i for (i,) in self.read("SELECT idea FROM wants WHERE person=?", person)]}
+                "waiting": [json.loads(body) for (body,) in self.read(f"SELECT body {waits}'idea' ORDER BY at DESC LIMIT 50", person)],
+                "changes": self.read(f"SELECT COALESCE(SUM(n), 0) {waits}'changes'", person)[0][0],
+                "wants": {i: self._wants_of(person, i) for (i,) in self.read("SELECT idea FROM wants WHERE person=?", person)}}
 
     # --- the team -------------------------------------------------------------------------
 
     def waiting(self):
-        """What waits, the people that are here for longer first; then the ideas that somebody reported."""
-        rows = self.read("SELECT id, at, kind, body, person, name, was, since FROM sent WHERE state='waiting' ORDER BY was='new', at LIMIT ?", SHOWN)
+        """What waits, the people that are here for longer first; then the ideas that somebody reported. As bytes."""
+        waits = "FROM sent WHERE state='waiting'"
+        rows = self._some(f"SELECT id, size {waits} ORDER BY was='new', at LIMIT ?", SHOWN)
         told = self.read("SELECT r.idea, COALESCE(k.name, json_extract(s.body, '$.name')), COALESCE(k.country, json_extract(s.body, '$.country')), r.why FROM reports r "
-                         "LEFT JOIN known k ON k.id=r.idea LEFT JOIN sent s ON s.id=r.idea WHERE r.idea NOT IN (SELECT idea FROM gone) ORDER BY r.at")
+                         "LEFT JOIN known k ON k.id=r.idea LEFT JOIN sent s ON s.id=r.idea WHERE r.idea NOT IN (SELECT idea FROM gone) AND r.person NOT IN (SELECT person FROM ignored) ORDER BY r.at LIMIT ?", SHOWN * WHYS)
         reported = {}
         for i, name, country, why in told:
+            if len(reported) == SHOWN and i not in reported:
+                continue
             reported.setdefault(i, {"id": i, "name": name, "country": country, "times": 0, "why": []})
             reported[i]["times"] += 1
-            reported[i]["why"] += [why] if why else []
-        return {"rows": [{"id": i, "at": int(at), kind: json.loads(body), "person": person, "name": name, "is": was, "since": since} for i, at, kind, body, person, name, was, since in rows],
-                "left": self.read("SELECT COUNT(*) FROM sent WHERE state='waiting'")[0][0] - len(rows), "reported": list(reported.values()),
-                "ignored": [{"person": p, "name": n} for p, n in self.read("SELECT person, name FROM ignored ORDER BY name")]}
+            reported[i]["why"] += [why] if why and len(reported[i]["why"]) < WHYS else []
+        lines = []
+        for i in rows:
+            for at, kind, body, person, name, was, since, named in self.read("SELECT at, kind, CAST(body AS BLOB), person, name, was, since, named FROM sent WHERE id=? AND state='waiting'", i):
+                lines.append(_with({"id": i, "at": int(at), "person": person, "name": name, "is": was, "since": since, "named": bool(named)}, kind, body))
+        return _with({"left": self.read(f"SELECT COUNT(*) {waits}")[0][0] - len(rows), "reported": list(reported.values()),
+                      "ignored": [{"person": p, "name": n} for p, n in self.read("SELECT person, name FROM ignored ORDER BY name")]}, "rows", _list(lines))
+
+    def _some(self, sql, *values):
+        """The first ids of a question for (id, size) that LIST bytes hold, at least one."""
+        out, room = [], LIST
+        for i, size in self.read(sql, *values):
+            if out and size > room:
+                break
+            out.append(i)
+            room -= size
+        return out
 
     def _away(self, db, idea):
         """An idea that was on the site goes, here at once and in the archive with the next sync."""
@@ -346,8 +379,8 @@ class Receiver(ThreadingHTTPServer):
         return {}
 
     def ignore(self, asked):
-        """Nothing of a person is shown any more, and what the site took from them goes; `on` false takes that back
-        for what they send from then on."""
+        """Nothing of a person is shown any more, and what the site took from them goes; their presses and reports stay and
+        count for nobody. `on` false takes that back for what they send from then on."""
         person, on = asked.get("person"), asked.get("on")
         if not isinstance(person, str) or not isinstance(on, bool):
             raise No(422, "Whom?")
@@ -362,8 +395,6 @@ class Receiver(ThreadingHTTPServer):
             db.execute("UPDATE sent SET state='ignored' WHERE person=? AND (state='waiting' OR state='yes' AND kind='changes')", (person,))
             for (i,) in db.execute("SELECT id FROM sent WHERE person=? AND state='yes'", (person,)).fetchall():
                 self._away(db, i)
-            db.execute("DELETE FROM wants WHERE person=?", (person,))
-            db.execute("DELETE FROM reports WHERE person=?", (person,))
         return {}
 
     # --- the owner's computer -------------------------------------------------------------
@@ -371,7 +402,8 @@ class Receiver(ThreadingHTTPServer):
     def sync(self, asked):
         """{"team": [[number, name]], "ideas": [[id, country, name]] of the archive, "countries": [codes that take
         ideas], "got": [ids that the archive has taken or does not show], "back": [ids that were taken away and stay after all]}
-        -> {"ideas": [...], "changes": [...], "wants": {}, "gone": [ids], "waiting": n}"""
+        -> {"ideas": [...], "changes": [...], "wants": {}, "gone": [ids], "waiting": n, "more": whether something with a
+        yes did not fit; it comes when `got` has named what did}. As bytes."""
         try:
             team = [(n, one_line(name)) for n, name in asked["team"] if NUMBER.fullmatch(n)]
             known = [(i, c, one_line(name, 80)) for i, c, name in asked["ideas"] if ID.fullmatch(i) and COUNTRY.fullmatch(c)]
@@ -395,12 +427,37 @@ class Receiver(ThreadingHTTPServer):
                 db.execute(f"DELETE FROM {table} WHERE idea NOT IN (SELECT id FROM known) AND idea NOT IN (SELECT id FROM sent WHERE state='yes')")
             db.execute("UPDATE sent SET person=NULL, since=NULL WHERE state='yes' AND answered<?", (now - NAMES,))
             db.execute("DELETE FROM sent WHERE state IN ('waiting', 'ignored') AND at<?", (now - FORGOTTEN,))
-            rows = db.execute("SELECT id, kind, body, name, answered FROM sent WHERE state='yes' AND by!='' ORDER BY answered").fetchall()
-            return {"ideas": [{"id": i, "by": name} | json.loads(body) for i, kind, body, name, _ in rows if kind == "idea"],
-                    "changes": [{"id": i, "from": name, "day": datetime.fromtimestamp(at, timezone.utc).date().isoformat(), "changes": json.loads(body)["changes"]}
-                                for i, kind, body, name, at in rows if kind == "changes"],
-                    "wants": self._wants(), "gone": [i for (i,) in db.execute("SELECT idea FROM gone")],
-                    "waiting": db.execute("SELECT COUNT(*) FROM sent WHERE state='waiting'").fetchone()[0]}
+            said, found = "FROM sent WHERE state='yes' AND by!=''", {"idea": [], "changes": []}
+            rows = self._some(f"SELECT id, size {said} ORDER BY answered, rowid")
+            for i in rows:
+                kind, body, name, named, at = db.execute("SELECT kind, CAST(CASE kind WHEN 'idea' THEN body ELSE json_extract(body, '$.changes') END AS BLOB), name, named, answered FROM sent WHERE id=?", (i,)).fetchone()
+                found[kind].append(_with({"id": i, "by": name if named else ""}, "idea", body) if kind == "idea"
+                                   else _with({"id": i, "from": name, "day": datetime.fromtimestamp(at, timezone.utc).date().isoformat()}, "changes", body))
+            rest = {"wants": self._wants(), "gone": [i for (i,) in db.execute("SELECT idea FROM gone")],
+                    "waiting": db.execute("SELECT COUNT(*) FROM sent WHERE state='waiting'").fetchone()[0], "more": db.execute(f"SELECT COUNT(*) {said}").fetchone()[0] > len(rows)}
+            return _with(rest, "ideas", _list(found["idea"]), "changes", _list(found["changes"]))
+
+
+def _with(what, *more):
+    """An object as bytes; `more` are names, each with a value that is JSON already."""
+    parts = [json.dumps(what, ensure_ascii=False).encode("utf-8", "replace")[:-1]]
+    for name, value in zip(more[::2], more[1::2]):
+        parts += [b", " if len(parts) > 1 or what else b"", json.dumps(name).encode(), b": ", value]
+    return b"".join([*parts, b"}"])
+
+
+def _list(rows):
+    return b"[" + b", ".join(rows) + b"]"
+
+
+def _salt(path):
+    """The secret for the marks of people, made at the first start and readable for this program alone."""
+    with contextlib.suppress(FileExistsError), open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(secrets.token_hex(32))
+    said = path.read_text(encoding="utf-8")
+    if not re.fullmatch(r"[0-9a-f]{64}", said):
+        raise SystemExit(f"receive: {path} was cut off. Move it away: a new one is made, and nobody is known by their old mark")
+    return bytes.fromhex(said)
 
 
 class Straight(urllib.request.HTTPRedirectHandler):
@@ -451,7 +508,7 @@ class Answer(BaseHTTPRequestHandler):
         return who
 
     def body(self, most):
-        """What was sent: with a length and not too long."""
+        """What was sent, as bytes: with a length and not too long."""
         if self.headers.get("Transfer-Encoding") or not re.fullmatch(r"\d{1,9}", self.headers.get("Content-Length", "")):
             raise No(411, "It has no length.")
         n = int(self.headers["Content-Length"])
@@ -463,6 +520,9 @@ class Answer(BaseHTTPRequestHandler):
             if not part or time.monotonic() > end:
                 raise No(408, "It was cut off.")
             got += part
+        return got
+
+    def object(self, got):
         try:
             found = json.loads(got)
         except (ValueError, RecursionError):
@@ -554,7 +614,7 @@ class Answer(BaseHTTPRequestHandler):
                 raise No(401, "This is not the key.")
             asked = self.body(SYNC)
             with self.turn():
-                return self.say(200, s.sync(asked))
+                return self.say(200, s.sync(self.object(asked)))
         if self.headers.get("Origin") != s.origin:
             raise No(403, "This did not come from the site.")
         do = {"/send": (s.send, False), "/want": (s.want, False), "/report": (s.report, False), "/answer": (s.answer, True), "/ignore": (lambda _, x: s.ignore(x), True),
@@ -564,8 +624,8 @@ class Answer(BaseHTTPRequestHandler):
         if self.path == "/out":
             return self.say(200, {}, [self.set("me", "", 0)])
         who, asked = self.who(team=do[1]), self.body(suggestions.MAX_BYTES + SMALL if self.path == "/send" else SMALL)
-        with self.turn():
-            return self.say(200, do[0](who, asked))
+        with self.turn(s.large if len(asked) > SMALL else s.busy):          # read only now: 32 of the largest at once would need more than there is
+            return self.say(200, do[0](who, self.object(asked)))
 
 
 def settings(path):

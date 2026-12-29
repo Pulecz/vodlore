@@ -136,11 +136,11 @@ def trip_inputs(trip):
 
 # --- the export's check ------------------------------------------------------------
 
-def _private_cells(conn, cid, trip):
-    """The cells that a corridor has only because of a private place."""
+def _hidden_cells(conn, cid, trip, hide):
+    """The cells that a corridor has only because of what the site hides: a private place, and with `hide` a night."""
     from . import geo
     whole = geo.build(conn, hide=None, only=cid).get(cid)
-    return corridor_cells(*trip_inputs(whole)) - corridor_cells(*trip_inputs(geo.build(conn, hide=False, only=cid).get(cid, trip))) if whole else set()
+    return corridor_cells(*trip_inputs(whole)) - corridor_cells(*trip_inputs(geo.build(conn, hide=hide, only=cid).get(cid, trip))) if whole else set()
 
 
 def _in_cells(cells, boxes):
@@ -151,16 +151,18 @@ def _in_cells(cells, boxes):
     return False
 
 
-def coverage(root, trips, conn):
+def coverage(root, trips, conn, hide=True):
     """Check every trip's markers against its corridor before the export writes
     anything (D-068). Returns {"corridors": {collection_id: file name}, "world" and
     "satellite": file name or None}; a marker outside its corridor fails the export, naming the
-    trip and the places. A trip with no corridor file gets the globe only."""
+    trip and the places. A trip with no corridor file gets the globe only. A file whose shape has
+    more than what may show (`hide` as for geo.build) stays off the site; without a region file its
+    shape is not known, and its bounds are taken."""
     tdir = Path(root) / TILES
     out = {"corridors": {}, **{key: f"{key}.pmtiles" if (tdir / f"{key}.pmtiles").is_file()
                                else None for key in ("world", "satellite")}}
     failures, bare = [], []
-    private = conn.execute("SELECT 1 FROM hidden_zones WHERE kind='private' AND used=1").fetchone()
+    hidden = conn.execute(f"SELECT 1 FROM hidden_zones WHERE used=1{'' if hide else ' AND kind=\'private\''}").fetchone()
     for cid, trip in trips.items():
         slug = trip["slug"]
         tiles = tdir / f"{slug}.pmtiles"
@@ -177,8 +179,8 @@ def coverage(root, trips, conn):
         region = tdir / f"{slug}.region.geojson"
         boxes = (_rects(json.loads(region.read_text(encoding="utf-8")))
                  if region.is_file() else [head["bounds"]])
-        if private and region.is_file() and _in_cells(_private_cells(conn, cid, trip), boxes):
-            ui.warn(f"{tiles.relative_to(root)} was cut when a private place of today still showed, so its shape tells where that is. It is NOT on "
+        if hidden and _in_cells(_hidden_cells(conn, cid, trip, hide), boxes):
+            ui.warn(f"{tiles.relative_to(root)} was cut when a private place or a night of today still showed, so its shape tells where that is. It is NOT on "
                     f"the site any more; if it was uploaded, take data/tiles/{tiles.name} off the server. `vodlore tiles {slug} --source ...` cuts a new one")
             continue
         outside = [m["name"] or f"{m['lat']:.4f},{m['lng']:.4f}" for m in trip["markers"]

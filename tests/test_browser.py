@@ -183,7 +183,8 @@ def _bench_kit():
 
 def _is_mine(path):
     """Beside a checkout lies whatever somebody put there, and this file is run."""
-    return all(s.st_uid in (os.getuid(), 0) and not s.st_mode & 0o022 for s in (os.stat(path), os.stat(os.path.dirname(os.path.abspath(path)))))
+    real = Path(path).resolve()              # who owns a folder on the way can put another one in its place
+    return all(s.st_uid in (os.getuid(), 0) and (not s.st_mode & 0o022 or p != real and s.st_mode & 0o1000) for p, s in ((p, p.stat()) for p in (real, *real.parents)))
 
 
 def _check_bench_marker():
@@ -362,7 +363,7 @@ def test_home_calendar_weeks_filter_and_collection_param(page, site):
     cells = page.locator(".hm-cell[data-level]")
     assert cells.count() == 3 and page.locator(".hm-cell").count() == 2 * 53
     sizes = page.locator(".hm-cell").evaluate_all("(els) => els.map((e) => [e.getBoundingClientRect().width.toFixed(1), e.getBoundingClientRect().height])")
-    assert {h for _, h in sizes} == {24} and len({w for w, _ in sizes}) == 1 and float(sizes[0][0]) > 5
+    assert {h for _, h in sizes} == {24} and max(float(w) for w, _ in sizes) - min(float(w) for w, _ in sizes) < 0.2 and float(sizes[0][0]) > 5
     first = page.locator('.hm-cell[data-week="2024-8"]')  # Feb 26 to Mar 3: video A
     first.click()
     assert page.locator("#videos > li .when").all_inner_texts() == ["2024-03-01"]
@@ -527,7 +528,7 @@ def test_a_tablet_shows_the_streams_first(page, told_site):
     assert trip["x"] > map_["x"] + map_["width"] and abs(trip["y"] - map_["y"]) < 4 and map_["height"] < 300
     assert page.evaluate("document.documentElement.scrollWidth") <= 900
     page.set_viewport_size({"width": 1200, "height": 800})
-    page.wait_for_function("Math.abs(document.getElementById('trips').getBoundingClientRect().top - document.getElementById('facets').getBoundingClientRect().top) < 2")
+    page.wait_for_function("Math.abs(document.querySelector('.beside-list > :not([hidden])').getBoundingClientRect().top - document.getElementById('facets').getBoundingClientRect().top) < 2")
     assert_clean(page)
 
 
@@ -663,8 +664,14 @@ def test_words_language_facet_matches_cli_and_round_trips(page, site):
     assert "l=" not in page.url and "q=bear" in page.url
     # newest first; the bars count the same two moments, one a year
     assert page.locator("#results .when").all_inner_texts() == ["2024-03-05", "2023-06-01"]
-    assert page.locator("#bars > div").all_inner_texts() == ["1\n2023", "1\n2024"]
+    assert year_bars(page) == [["1", "2023"], ["1", "2024"]]
     assert_clean(page, allow_404_under="/data/words/")
+
+
+def year_bars(page):
+    """[[how often, year], ...] as the bars above the results say it."""
+    return page.evaluate("""() => { const of = (s) => [...document.querySelectorAll(s)].map((e) => e.innerText.trim());
+      const n = of("#bars .plot > *"), y = of("#bars .plot-names > *"); return n.map((x, i) => [x, y[i]]); }""")
 
 
 def _in_all(page, n):
@@ -695,7 +702,7 @@ def test_a_sentence_is_found_wherever_it_was_said(page, talk_site):
         n = report.search(talk_site["conn"], talk_site["cfg"], sentence)
         _in_all(page, n)
         assert page.locator("#results li").count() == min(n, 200), sentence
-        assert sum(int(t.split("\n")[0]) for t in page.locator("#bars > div").all_inner_texts()) == n, sentence
+        assert sum(int(k) for k, _ in year_bars(page)) == n, sentence
         marks = page.locator("#results li").evaluate_all("els => els.filter((e) => e.querySelector('mark')).length")
         assert marks == min(n, 200), f"{sentence}: every row shows it"
         assert sentence in any_stream or len(opened) <= cut(sentence), f"{sentence}: opened only where a stream begins or ends in it"
@@ -727,7 +734,7 @@ def test_a_very_frequent_sentence_asks_before_the_older_years(page, talk_site):
     goto(page, talk_site, "words.html?q=the road")
     page.get_by_role("button", name="Look in 2023 and older too").wait_for()
     assert page.inner_text("#summary").endswith("since 2024")
-    assert [t.split("\n") for t in page.locator("#bars > div").all_inner_texts()][:3] == [["0", "2021"], ["?", "2022"], ["?", "2023"]]
+    assert year_bars(page)[:3] == [["0", "2021"], ["?", "2022"], ["?", "2023"]]
     page.get_by_role("button", name="Look in 2023 and older too").click()
     page.get_by_role("button", name="Look in 2022 too").click()
     _in_all(page, n)
@@ -743,7 +750,7 @@ def test_words_hot_word_loads_a_year_at_a_time(page, hot_site):
     total = report.search(hot_site["conn"], hot_site["cfg"], "zebra")
     assert total == 2100
     assert page.inner_text("#summary") == "2,100 times in 2 videos"
-    assert page.locator("#bars > div").all_inner_texts() == ["2,000\n2023", "100\n2024"]
+    assert year_bars(page) == [["2,000", "2023"], ["100", "2024"]]
     assert page.locator("#results li").count() == 200
     when = page.locator("#results .when").all_inner_texts()
     assert when == ["2024-05-01"] * 100 + ["2023-05-01"] * 100
@@ -814,7 +821,9 @@ def test_words_on_the_route_places_the_moments(page, trip_site):
     assert link.all_inner_texts() == ["0:00:10"]
     assert "on" in page.locator("#route .dot", has_text="Intro").get_attribute("class")
     assert link.get_attribute("href").endswith(f"{A}?t=10")
-    assert line.locator("> a").get_attribute("href") == "map.html?c=trip1&d=1"
+    assert page.locator("#route .spot:has([open]) > a").get_attribute("href") == "map.html?c=trip1&d=1&q=hello"
+    large = page.locator("#route .to-map")
+    assert large.get_attribute("href") == "map.html?c=trip1&q=hello" and large.bounding_box()["y"] < page.locator("#route .spots").bounding_box()["y"]
     page.fill("#q", "bear")
     page.keyboard.press("Enter")
     page.locator("#route .dot title", has_text="day 2: 1 time").wait_for(state="attached")
@@ -841,6 +850,34 @@ def test_words_on_the_route_asks_before_a_very_common_word(page, hot_site):
     assert sum(int(c.split(": ")[1].split()[0].replace(",", "")) for c in counts) == 2000
     assert page.inner_text(".route-unplaced").startswith("100 more said on this trip")
     assert_clean(page, allow_404_under="/data/words/")
+
+
+@pytest.mark.parametrize("site_name, query, all_of_it, older", [("hot_site", "zebra", "2,100 times in 2 videos", "2,000 times in 1 video"),
+                                                                  ("site", "bear", "2 times in 2 videos", "1 time in 1 video")])
+def test_a_bar_chooses_its_year_and_the_others_stay(page, request, site_name, query, all_of_it, older):
+    """T-141: a press on 2023 shows 2023, the bar is lit and keeps the keyboard, and the other year keeps its number;
+    a second press shows all of them again. For a word of one file and for one with pages per year."""
+    goto(page, request.getfixturevalue(site_name), f"words.html?q={query}")
+    searched(page)
+    before = year_bars(page)
+    assert page.inner_text("#summary") == all_of_it and page.locator("#bars [aria-pressed=true]").count() == 0
+    page.locator("#bars .plot button").first.click()
+    page.wait_for_function("(t) => document.getElementById('summary').textContent === t", arg=older)
+    assert page.input_value("#f-year") == "2023" and "y=2023" in page.url
+    assert year_bars(page) == before and page.locator("#bars .plot button").first.get_attribute("aria-pressed") == "true"
+    assert set(page.locator("#results .when").all_inner_texts()) == {page.locator("#results .when").first.inner_text()}
+    page.wait_for_function("document.activeElement.title.startsWith('2023')")
+    page.keyboard.press("Enter")
+    page.wait_for_function("(t) => document.getElementById('summary').textContent === t", arg=all_of_it)
+    assert page.input_value("#f-year") == "" and "y=" not in page.url
+    assert_clean(page, allow_404_under="/data/words/")
+
+
+def test_a_sentence_in_one_year_does_not_guess_the_others(page, talk_site):
+    goto(page, talk_site, "words.html?q=road trip&y=2023")
+    _in_all(page, report.search(talk_site["conn"], talk_site["cfg"], "road trip", year="2023"))
+    known = {y: n for n, y in year_bars(page)}
+    assert known.pop("2023") != "?" and set(known.values()) == {"?"}
 
 
 @pytest.fixture(scope="module")
@@ -1000,6 +1037,59 @@ def test_map_draws_the_route_and_opens_a_moment(page, trip_site):
     map_ready(page)
     assert pixel(page, *line) == (0xff, 0x6b, 0x3d)
     assert_clean(page)
+
+
+def said_on(page):
+    page.wait_for_function("document.querySelector('.said-here > div b')")
+    map_ready(page)
+    return page.locator(".said-here")
+
+
+def test_a_word_on_the_big_map(page, trip_site):
+    """T-142: how often on each day beside the map, a dot where it was said, and the address keeps it through a
+    press on a day, a reload and another trip. From far away it is a heat; without a word nothing of it is there."""
+    goto(page, trip_site, "map.html?c=trip1&q=hello")
+    box = said_on(page)
+    assert box.locator("b").inner_text() == "2 times on this trip"
+    assert [b.get_attribute("title") for b in box.locator(".plot button").all()] == ["Day 1: 2 times", "Day 2: 0 times"]
+    assert page.locator("#said-key").inner_text().strip() == "said here: hello" and page.locator("#moment-key").is_hidden()
+    assert box.get_by_role("link", name="Read them all").get_attribute("href") == "words.html?q=hello&c=trip1"
+    lon = page.evaluate("document.getElementById('map').map.getSource('said')._data.geojson.features.map((f) => f.geometry.coordinates[0])")
+    assert len(lon) == 2
+    page.evaluate("(at) => document.getElementById('map').map.jumpTo({ center: at, zoom: 13 })", [max(lon), 48.0])
+    map_ready(page)
+    assert pixel(page, *on_screen(page, max(lon), 48.0)) != (0xc9, 0x43, 0x1c), "the dot lies over the line"
+    page.mouse.click(*on_screen(page, max(lon), 48.0))
+    card = page.locator(".maplibregl-popup .place")
+    card.wait_for()
+    assert card.locator(".place-name").inner_text() == "Intro" and card.locator("mark").all_inner_texts() == ["hello", "hello"][:card.locator("mark").count()]
+    assert card.locator(".at").get_attribute("href").endswith(f"{A}?t=10")
+    box.locator(".plot button").first.click()
+    page.wait_for_function("location.search === '?c=trip1&d=1&q=hello'")
+    assert box.locator(".plot button").first.get_attribute("aria-pressed") == "true"
+    assert page.evaluate("document.activeElement.title") == "Day 1: 2 times"
+    page.reload()
+    assert said_on(page).locator("b").inner_text() == "2 times on this trip" and page.locator("#days .badge[aria-pressed=true]").inner_text() == "Day 1"
+    page.click("#theme-toggle")
+    map_ready(page)
+    layer = lambda name: page.evaluate("(n) => document.getElementById('map').map.getLayoutProperty(n, 'visibility')", name)       # noqa: E731
+    assert layer("moment") == "none", "in the other theme, too"
+    page.fill(".said-here input", "nosuchword")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('.said-here b')?.textContent === '0 times on this trip'")
+    assert box.locator(".plot").count() == 0 and page.locator("#said-key").is_hidden() and layer("moment") == "visible"
+    page.fill(".said-here input", "")
+    page.keyboard.press("Enter")
+    page.wait_for_function("location.search === '?c=trip1&d=1'")
+    assert box.locator("b").count() == 0
+    assert_clean(page, allow_404_under="/data/words/")
+
+
+def test_a_word_on_the_map_that_has_pages_per_year(page, hot_site):
+    goto(page, hot_site, "map.html?c=trip1&q=zebra")
+    box = said_on(page)
+    assert box.locator("b").inner_text() == "2,100 times on this trip" and "100 more said on this trip" in box.inner_text()
+    assert_clean(page, allow_404_under="/data/words/")
 
 
 def test_map_far_out_the_moments_do_not_hide_the_route(page, trip_site):

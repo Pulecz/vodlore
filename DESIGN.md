@@ -608,7 +608,11 @@ Re-running `discover` upserts
 new videos (a backfilled 2020 stream included) and stamps `yt_removed_at` on ids that
 vanished from the channel. When a scan comes back empty, or more than a tenth of the
 archive (and more than five) is not in it, it stamps nothing and says so;
-`--many-removed` is the answer when it is true (D-177).
+`--many-removed` is the answer when it is true (D-177). Nobody may read that, and who takes
+many streams away at once wants them gone. So `videos.missed` keeps the days on which such a
+scan did not list a video: on the third day in a row it counts as removed, each video for
+itself (D-191). A scan that lists it starts anew, and an empty scan never counts. Until then
+`update` does all the rest and ends with an error, which a timer passes on.
 
 **What others wrote is checked where it comes in.** An id is eleven signs, or it is no
 id: it becomes the name of files. A title is one line without control characters, a
@@ -616,7 +620,18 @@ number is a real one within limits: a day up to 9999, a second below 1,000,000, 
 date that exists. What a file of somebody else says beyond that refuses the file; what
 YouTube says beyond that counts as missing. `ui.plain_output` stands around every
 command: what it prints reaches the terminal without the signs that a terminal obeys.
-Map files are asked for a DOCTYPE by the parser and not by a look at the text.
+Map files are asked for a DOCTYPE by the parser and not by a look at the text. An
+`info.json` is read by `db.read_info` alone: a real file, up to 64 MB, with an object in it.
+`ui.escape` takes the signs out before it makes the marks of rich safe.
+
+**An archive can come from somebody else, too (D-194).** Two of its lists name files that
+this program then writes or deletes. The log of the desk: `edits.WHERE` says which file a
+change of each kind writes, and "Undo" refuses every other one. The table of what the export
+wrote: a row that leads out of `site/` is left alone, and a warning counts them. A sheet of
+frames that takes too long, or says that it is huge, counts as a failed answer and ends no
+run. Both servers for this computer hold their port of `::1`, since a browser that opens
+`localhost` asks there first. Whether git holds a private file is read from the entries of
+its index, in all of its versions.
 
 **Operational reality** (pacing model proven in another tool): YouTube
 throttles yt-dlp - the subtitle endpoint hardest. Rules that keep runs healthy:
@@ -1064,11 +1079,19 @@ for two weeks. The command line searches the same index, so it does not find the
 An export refuses to run while a stream that has to wait was indexed without it.
 `[site] hold_minutes = false` turns it off, and the export then says so.
 
+**New is a matter of the day (D-182)** `[built 2026-12-29]`. The mark for "new" used to
+come with the captions, and a stream that has none yet was read as old: the name of a
+chapter about a hotel showed at once. Now the index marks every new stream by its date,
+also one without captions or without a date. "Not looked yet" and "nothing found" are
+two things (`takeout.NOT_LOOKED`), so captions that come a day later are still looked
+through. An export refuses to run while a new stream has no mark.
+
 **A wait of its own (D-162)** `[built 2026-12-29]`. A country and a bed are not the same
 secret. Somebody who streams the whole day says where they are; which door they go through
 at night is another matter. So `[site] hold_days` (14) counts for these minutes alone, and
 `place_delay_days = 0` shows countries, places and moments at once while the minutes go on
-waiting. The longer of the two holds. What a person writes by hand waits as well: a moment,
+waiting; nothing warns about that setting any more (D-183), the desk only says how it
+stands. The longer of the two holds. What a person writes by hand waits as well: a moment,
 a challenge, a clip or a counted "yes" inside such a minute, and a title that names a hotel
 (`takeout.shut`). Before, the whole stream waited, so nothing had to look for that.
 
@@ -1786,9 +1809,9 @@ others with a bar. The whole list of ideas, of which the first two are built:
 - Country count tiers, such as 10, 25, 50, 100 (100 is the travel clubs' mark).
 - Completion of a set: x of y in a continent, a region or a named set (the Nordic
   countries, the Baltic states), x of 193 UN members.
-- Admin-1 completion: US states first (x of 50; Washington DC and the territories in a
-  column of their own, as state collectors keep them), then the countries the streamer
-  returns to.
+- Admin-1 completion: US states first (built, D-185: x of 50; Washington DC and the
+  territories in a column of their own, as state collectors keep them), then the
+  countries the streamer returns to.
 - Cities: N cities over the population line in one country ("5 cities in Norway").
 - Parks and heritage sites, from their lists.
 - Firsts and returns: first stream in a country, back in a country in N different
@@ -2014,8 +2037,9 @@ nothing. A place belongs to its nearest day. While a trip is incomplete its stre
 stay off the site too: the shape of the corridor would give the rest away. The days that may
 show are part of `geo_rev`, so `update` exports on the day the next one is due.
 A corridor is cut from what the site shows, so its outline tells nothing more. One that was
-cut before a private place was named, and has cells only because of it, is left out of the
-export with a warning until it is cut again. A line across 180 degrees is hidden like any
+cut before a private place was named or before nights were hidden, and has cells only
+because of them, is left out of the export with a warning until it is cut again (D-193). A
+file without its region is asked by its bounds. A line across 180 degrees is hidden like any
 other.
 
 **Nights and private places (D-123; T-058, T-064, T-066)** `[built 2026-12-25]`. On a
@@ -2055,7 +2079,9 @@ still shown. So:
 - **Private places** (`data/private.toml`: a name, a position, a radius): home, family.
   The same circles, on every day of every trip, and inside them nothing at all is shown.
   Neither the name nor the circle is ever written to the site; an export stops while the
-  file can not be read.
+  file can not be read. A confirmed town that lies in one is on no page either, like one
+  with a blocked word in its name: `takeout.shut_towns` is what every reader of the towns
+  asks, and the desk says it beside the town.
 - **A stay counts as one.** While the streamer sleeps in one place for days, every day
   that belongs to the stay waits until `place_delay_days` after its last night. While
   nobody knows where the next day began, the days at the last spot wait for the trip's
@@ -2641,7 +2667,9 @@ asked for one stream on the desk, or with `vodlore read --limit N` for the newes
 stream is kept when all of it is read. **No export reads these two tables**: a line can
 name a hotel. What a person makes of one goes the way of every moment.
 
-## 27. Sending with a login (D-161, D-178) `[built 2026-12-29: T-118; on no server yet]`
+## 27. Sending with a login (D-161, D-178, D-189, D-190) `[built 2026-12-29: T-118]`
+
+On no server yet: it waits for the security review (D-180).
 
 A helper saves a file and hands it over (section 24). That is one step too many for most
 people, and the file does not say who made it. So a button sends, and a login with Discord
@@ -2669,12 +2697,14 @@ without it no page asks for the program.
 **What can be sent:** an idea for a country, the list of changes of section 24, one press "I
 want to see this" for each person and idea, and a report, which tells the team and hides
 nothing. Who sent something sees it as "waiting", and nobody else does. A no is not
-explained and not announced.
+explained and not announced. The team reads who sent an idea; visitors read it only when
+the sender ticked "Show my name beside it" (D-190).
 
 **The list of the team** is a page of the site, `team.html`. Who is not on the team
 reads their own Discord number there, to give it to the owner. The team can correct the
 text of an idea before the yes, take an answer back while the page is open, and ignore a
-person: what they sent goes, what they send comes to nobody, and they are not told.
+person: what they sent goes, what they send comes to nobody, and they are not told. Their
+presses and reports stay in the database and count for nobody but themselves.
 
 **The way of an idea:**
 
@@ -2693,19 +2723,36 @@ asked about once more (section 24).
 **Who asks whom (D-178).** The owner's computer asks, the server answers. It can not
 reach the archive. It proves itself with a key of 43 letters; the server knows only what
 the key adds up to. What the server says is read like a stranger's file. Is it taken
-over, it can put ideas on the list, which a person can take back, and nothing else.
+over, it can put ideas on the list, and take back a few of those it had sent, each with an
+Undo, and nothing else.
+
+**What the team may take away (D-189).** A sync takes at most 5 ideas away, and only
+ones that came from the server; `came` in `data/sending/state.json` knows them. For all
+others, those typed on the desk above all, the desk asks the owner: "Take it away" or
+"Keep it". These changes have a group of their own in the log, so new ideas push none of
+them out.
 
 - The server does not know which words are hidden on the site, or it would hold the list of
   them. An idea with such a word is on the page from the yes until the next sync, which
   tells the server to let go of it. The person who says yes is who looks for it.
-- An idea has an id. One that was typed on the desk gets it from its country and name, and
-  keeps it when its name is changed, so that nobody has to press "I want to see this" again.
-- A sync that is cut off is repeated by the next one. The archive writes down what it took
-  before it writes the idea: twice the same is refused, none is lost.
+- An idea has an id. One that was typed on the desk gets it from its country, its name
+  and the secret of the archive (as counters do), and keeps it when its name is changed.
+  Nobody can work a hidden name out from it. Of what the site hides, the server hears
+  only the ids that came from it.
+- A sync that is cut off is repeated by the next one. The archive writes the idea first
+  and then writes down that it has it. Cut off after any single write, nothing is lost,
+  nothing comes twice, and nothing that was taken away is back (a test does it).
+- One idea that can not be written costs only itself: it stays on the server, and the
+  run says so. `diary.visible` is the one rule for signs that can not be seen; a joined
+  emoji passes it everywhere.
+- A sync has 90 seconds for everything, and 20 for one answer, also when the server
+  sends one byte now and then. The desk says when "Put them on the site" did not reach
+  the server, and when the server does not know the list of the team as it is now.
 
 **What is kept on the server:** for each thing that was sent the text, the name at Discord,
-since when, the kind, and a mark in the place of the number: the number can not be got back
-from the database alone. 90 days after a yes the mark and "since when" go. What nobody
+since when, the kind, and a mark in the place of the number. The secret that makes the
+marks lies in a file of its own, `salt`, so whoever has only the database can not try out
+the numbers of all members. 90 days after a yes the mark and "since when" go. What nobody
 answered in 180 days goes whole, a no after one day. No mail address, no list of servers, no
 address of a computer. Who only logs in leaves nothing: who they are stands in a signed
 cookie of their own browser, for an hour. Discord's key is given back before the page
@@ -2718,6 +2765,14 @@ reader of suggestions, together under 50 KB, for the Python of the server, with 
 install. It listens on 127.0.0.1 alone. systemd gives it a user of its own, one folder, 128
 MB of memory, and no way to the rest of the server.
 
+**Room for all (D-189).** What lies there is counted in bytes: 1 MB of one person, half
+of that of a new one, 8 MB of one on the team, 50 MB of all together. The list of the
+team and the answer to a sync stop at 2 MB and say that there is more; a sync asks again
+at once, up to 10 times. At most 4 files are read at the same time, and stored text goes
+out without being read, since Python takes four bytes a letter for a text with one
+emoji. Measured with a full server, 32 people who look, 32 who send the largest file,
+the list and a sync at once: 60 MB.
+
 **What somebody can try**, and what stands against it (each row is a test):
 
 | Attempt | Against it |
@@ -2729,16 +2784,19 @@ MB of memory, and no way to the rest of the server.
 | a file that is too large, without a length, or no suggestions | at most 256 KB, read by the same strict reader as a file (section 24) |
 | many new accounts | behind all others, 3 times a day each, and room is kept for the others |
 | many old accounts, or a member who sends nonsense | 20 times a day; ignore, which takes back everything of that person |
+| a member who sends the largest files until nothing works | 1 MB of one person, 50 MB of all, lists that stop at 2 MB |
+| a link that no browser can open, so that the page breaks | host and port are looked at when it is sent, and the page leaves out what it can not read |
 | somebody of the team who turns, or whose Discord is stolen | off the list, and it ends with the next sync; each answer has a name |
 | somebody who wants to know where a night was | a refusal is never explained, and only the team sees the list |
 | a flood of connections | nginx in front, 32 requests at a time, 10 seconds for a silent one |
 | Discord down, slow or endless | 5 seconds and 64 KB, then "try again later"; 8 logins at a time, others do not wait |
-| the server is taken over | it holds what waits and the application's secret, and nothing of the archive |
+| the server is taken over | it holds what waits and the application's secret, and nothing of the archive; it takes at most 5 ideas away in a sync, all of them its own |
+| a full disk | the write that fails is taken back whole, and the next one works |
 
 **Not proven:** whether the real Discord does what its pages say. The first login on the
 owner's server shows it.
 
-## 28. Countries, towns and ideas (D-164 to D-176) `[built 2026-12-29, without what
+## 28. Countries, towns and ideas (D-164 to D-188) `[built 2026-12-29, without what
 members send]`
 
 The globe looks back and counts. This section is about two questions it does not answer:
@@ -2817,6 +2875,12 @@ samples of 30 places:
 the stream there. Nothing within 20 seconds of a minute that is taken out or waits is asked
 for or shown, and `picture = false` holds here, too.
 
+The frame lies up to some minutes after its place, and a new chapter moves the stretch that
+it would be looked for in today. So the name of the file has the second of the frame itself,
+and that second is asked against the cuts at every export (D-192). A file from before that
+has none: it stays as long as nothing is taken out in all the time that it can be from, and
+is fetched anew otherwise.
+
 **Wishes** `[on the desk since 2026-12-29: T-127]`. Sentences like "next time I come to",
 found by words alone and kept by `index`; S11 showed that the model does not sort them well
 enough. The desk's page "Ideas" shows them by country, those not on the globe first, each
@@ -2882,11 +2946,116 @@ the one that is wanted most. Who searches does not see it.
   on the globe has a name and nothing else. One with a stream stays. "193 UN members" does
   not change with it.
 
+**The first page shows what else there is (D-188)** `[built 2026-12-29: T-141]`. Beside
+the list stands help for somebody new; between the search and the list one row: the
+newest trip that somebody drew the way of, the country game, the newest country. Under
+it four numbers that stand nowhere above: the longest stream, the hours live, the
+busiest week, the kilometres of the trips. Each opens what it counts. The archive
+chooses, nobody keeps a list: a trip of which only the places are marked has nothing to
+show yet and comes by itself with its first drawn day. The row may not push the list of
+streams further down than it was.
+
+**Sights out of a travel guide (D-184)** `[built 2026-12-29: T-130]`. The guide is
+Wikivoyage in English, CC BY-SA 4.0. `scripts/guide.py` makes `src/vodlore/guide.tsv.gz`
+of its monthly download once: 64,000 sights with a place, a name and one sentence (3.7
+MB), chosen by what Wikipedia knows. The page of a country shows up to three for each
+town where a stream was, in a frame that says "From the travel guide, not from the
+streams", with the article and the licence.
+- What was seen on a stream or is an idea already is left out, also under a longer name;
+  a word that never appears on the site keeps a sight away. A place that waits shows no
+  sights. - "Suggest this" stands beside each where the program for ideas runs. It fills
+  in the name and the link; the reason stays empty, because a person has to have one,
+  and because a copied sentence would need the credit of the guide. - The desk looks
+  through all 64,000, also for towns nobody was in. - Nobody asks the guide while the
+  site or the desk runs. The list is as old as its first line says; a new one is a new
+  run of the script.
+
+**The states of the US (D-185)** `[built 2026-12-29: T-131]`. "n of 50 states" with a
+map on the page of the United States, out of the towns that are known, and never out of
+a title. Outlines: Natural Earth, 1:50 million, public domain, `scripts/states.py` from
+a pinned checksum; only the code, the name and the kind are read. Washington DC is told
+apart, as those who collect states do. A stream that only passed through counts for no
+state. The map is drawn once by the script, with Alaska smaller and Hawaii moved, so a
+page needs no map library.
+
+**A fan's map without a terminal (D-187)** `[built 2026-12-29: T-099]`. The desk's page
+"Map" takes the link (section 21, D-146), shows the pins and the beds it found, and
+writes nothing until "Take it". It uses the same check as `geo import`. A map comes and
+goes as a whole file with its Undo; the log keeps only the checksum, because the places
+of a stranger's map do not belong into a log. A trip that is made of a map never writes
+over another one.
+
 **No invented stories (T-129).** The local model wrote ten, a goal, an obstacle and an
 ending for one place each, in 88 seconds. They were one story ten times: something hidden is
 looked for and mostly not found, and a friendly stranger has tea. Five led into rain or fog
 on a path, which the question forbade, and one into a country nobody would go to. The owner
 read them on 2026-12-29 and does not want such missions.
+
+## 29. Another computer, another host, another person `[designed 2026-12-29, only the
+package is built]`
+
+Owner, 2026-12-29: somebody else may look after the site one day. They bring their own
+computer, maybe with Windows, and maybe another host. What each of the three needs:
+
+### The program on another Linux
+
+`uv tool install .` from a checkout, or the Arch package (D-195, `dist/PKGBUILD`). Both need
+yt-dlp, ffmpeg and curl beside them. `pmtiles` and gdal are for street maps and the
+satellite globe, a graphics card for `listen` and `translate`; without them these commands
+say what is missing, and all others work.
+
+### Windows
+
+Nothing was tried there. Read from the code, this is what stops it:
+
+| What | Where | What it takes |
+|---|---|---|
+| the program does not start: `fcntl` exists on Unix only | `archive.py`, `edits.py` | a lock of its own for Windows (`msvcrt.locking`), behind the same two functions |
+| `O_NOFOLLOW` does not exist | `archive.py`, the lock file | leave the flag out there |
+| files are for their owner alone by umask and mode, which do nothing there | `archive.py`, `db.py`, `edits.py` | the folder of a user is closed to others already; `check` warns when the archive lies elsewhere |
+| a line ends with two signs when a text is written | 19 places that write text | `newline="\n"`, or the export differs from the one made on Linux |
+| a path is written with the other slash | 10 places that keep a path in the database or in a page | `as_posix()`, or an archive can not move between the two |
+| a file that somebody reads can not be replaced | `os.replace` in the export, while the preview serves the file | ask again a few times, then say which file |
+| the upload needs bash and rsync | a script outside of this repo | `rclone copy` over SSH: it sends only what changed and deletes nothing |
+
+Two ways, in this order:
+1. **WSL**, the Linux that Windows brings along. No line of the program changes, and the
+   browser on Windows opens the desk at `localhost`. It costs one evening of trying and a
+   page in the manual. Against it: the archive lies in a disk image that the file manager
+   shows only in a corner, and it is one more thing to keep up to date.
+2. **The program itself**, by the table above, with the tests run on a Windows computer. It
+   is worth it when somebody without any Linux looks after an archive for months.
+
+Before either: a run there with what `make demo` makes, never with the real archive.
+
+### Another host
+
+The site is files and nothing else. A host fits when it can hold them (one archive here:
+about 230,000 files, 5 GB; free plans often stop at 20,000 files), answers with a part of
+a file when asked for one (the street maps need that), and compresses JSON and JavaScript.
+A password for all is the host's own affair. Every address inside the site is relative, so
+it runs in any folder, and old links keep working when the old address points to the new
+one. The program that takes what people send (section 27) needs more: Python 3.12, a
+service that runs all the time, and a line in the web server. Without it the site is
+whole, and changes come as files.
+
+### Another person
+
+| What goes over | How | What does not |
+|---|---|---|
+| the archive | the whole folder, stopped timers first (manual, "Moving an archive") | the cookies file: it is the login of one person, and the next one makes their own |
+| the program | a checkout or the package | |
+| the server | an account of their own on it, then the old one is closed; or a new host | the private key of the one before |
+| the password for visitors | a new one, and the old one stops | |
+| the login with Discord | a new application of their own: two values in the settings of the server | the secret of the old one |
+| the list of the team | goes along in `data/sending/`, the new person puts their own id on it | |
+
+**One archive has one desk.** Two copies that are both edited can not be put together
+again. While somebody only helps, they use the desk of the one who has the archive through
+an SSH tunnel (the manual says how for `setup`, `admin` takes the same), and T-119 makes
+that easier. The archive moves once, on one day, and the old copy is then only a backup.
+
+A person who only changes pages and code needs no archive: `make demo` makes one.
 
 ## Scope ladder
 
@@ -3006,7 +3175,15 @@ decision ever leans on it.
 
 Owner questions:
 
-(None open.)
+- **Q-9 OPEN** Do minutes with hotel talk stay out for good in towns that the streamer came
+  back to? Today they wait 14 days. In one large archive that is a fifth of the towns with
+  700 of 2,500 streams, and about 180 hours around such words; with the random stretches
+  that hide which gaps are real, up to three times that. For it: the same motel may be
+  booked again. Against it: these minutes are lost for the search, and the video still has
+  them. Nothing changes before the answer.
+- **Q-10 OPEN** May the browser tests run while another project runs a check, but no timed
+  run? D-054 lets them start only on a free machine, so they often wait for somebody
+  else's checks. The shared marker allows several checks at once.
 
 Design questions:
 
@@ -3264,6 +3441,20 @@ the dates of the revision that locked them.
 | D-179 | 2026-12-29 | The program on the server is one file for Python alone, written by `vodlore receive setup` with its settings, its systemd unit and the lines for nginx. A yes and a no can be taken back for a day; who sent something is known for 90 days after a yes; what nobody answers goes after 180 | 27 | Nothing to install and nothing to update but one file. Ruled out: a web framework, whose updates somebody would have to follow on a server that strangers reach. Against it: the owner copies files as root |
 | D-180 | 2026-12-29 | The program on the server goes online only after a security review by somebody who did not write it (owner). Until then `[features] send` stays off, and the site shows nothing of it |
 | D-181 | 2026-12-29 | A session may push the public copy, but only a commit that carries a valid stamp of the security review; everything else waits on this computer. Changes "a session never pushes" for that repo alone | 2 | Owner, 2026-12-29. The stamp says that every commit up to it was read and that nothing is open. Ruled out: the owner pushes each time, who then has to know what was read. Against it: a small correction of a text waits as long as a new program |
+| D-182 | 2026-12-29 | Every new stream is marked as new by its date when the index runs, also without captions or without a date; an export refuses while one has no mark | 9 | Found by the security review, 2026-12-29: the mark came with the captions. Ruled out: asking the date at every place that shows something, since one of them would be forgotten |
+| D-183 | 2026-12-29 | Nothing warns about `place_delay_days = 0` any more; the desk names it among the protections as it stands. A new archive still starts with 14 days | 21, 24 | Owner, 2026-12-29: a place that was on a public stream is known, and what matters is where somebody sleeps, again and again. Hotels, nights and private places keep their own protection |
+| D-184 | 2026-12-29 | The free travel guide is packaged as a shortened list, `guide.tsv.gz`, under its own licence CC BY-SA 4.0, and always shown apart from what was seen on a stream | 28 | Owner, 2026-12-29: sights of the visited towns, and a help for suggestions. Ruled out: asking its server from the page (D-004) or at each export; the whole text, 130 MB; pictures, whose licences differ one by one |
+| D-185 | 2026-12-29 | The states of the US are counted from the known towns, x of 50, Washington DC apart; outlines from Natural Earth | 19, 28 | Section 19 planned it. Ruled out: states from titles, which name plans; other countries at once, since nobody asked |
+| D-186 | 2026-12-29 | A word can be shown on the map of a trip, `map.html?c=&d=&q=`: heat from far away, dots near by, the count of each day beside it | 21 | Owner, 2026-12-29: the old tool had it. Ruled out: the heat on the small map of the Words page, which is too small for 1,600 km |
+| D-187 | 2026-12-29 | The desk takes a fan's map by its link: look first, then take, with Undo; the log keeps no text of it | 21, 24 | Owner, 2026-12-28 and 2026-12-29. Ruled out: a second check beside the one of `geo import` |
+| D-188 | 2026-12-29 | Between the search and the list the first page has one row that the archive fills by itself: newest trip with a drawn way, the game, the newest country; and four numbers. Help for somebody new stands in the sidebar | 28, 17 | Owner, 2026-12-29: more of what the site can do. Ruled out: a list of news that somebody has to keep; a trip of points alone, which shows no way |
+| D-189 | 2026-12-29 | What the server program holds has a limit in bytes, for one person and for all; an answer stops at 2 MB and the rest is asked for again. A sync takes away at most 5 ideas, all of them ones that came from the server; about the others the desk asks | 27 | Security review, 2026-12-29. Ruled out: a larger memory limit, which only moves the end; a limit in things, since one thing has up to 256 KB; that the team removes what the owner wrote |
+| D-190 | 2026-12-29 | The name of a sender stands beside an idea only when they ticked it, and the box is empty at the start. The team always sees who sent it | 27 | Security review, 2026-12-29: nobody was told that the name becomes public. Ruled out: a line that says so, which people do not read |
+| D-191 | 2026-12-29 | What a doubtful scan does not list on three different days in a row counts as removed, each video for itself; an empty scan never counts; until then `update` ends with an error after everything else is done | 9 | Security review, 2026-12-29: D-177 alone kept deleted streams on the site for as long as nobody read a warning. Ruled out: counting empty scans, since three days of a broken downloader would empty the site; three runs instead of three days, which an hour of failures fills. Against it: a list that is cut short for three days takes streams off that are still there; the first good scan brings them back |
+| D-192 | 2026-12-29 | The second of a frame is part of its file name and is asked against the cuts at every export | 28 | Security review, 2026-12-29. Ruled out: fetching the old ones again, hundreds of requests for pictures that nothing is wrong with; a table in the database, which a copied folder does not bring along |
+| D-193 | 2026-12-29 | A street map whose shape has cells only because of a hidden night is left out like one with a private place; without a region file its bounds are asked | 21 | Security review, 2026-12-29. Ruled out: cutting it again by itself, which needs a map of the planet and minutes. Against it: one cell of 14 km says little about a bed, and the map of that trip is gone until somebody cuts it |
+| D-194 | 2026-12-29 | A change on the desk may write and take back only the files of its kind, by a list in the program; rows of the export that lead out of `site/` are never deleted | 9, 23 | Security review, 2026-12-29: both lists lie in the archive, and an archive can come from somebody else. Ruled out: asking only whether a path stays below the archive, which still lets a log rewrite the settings and with them the arguments for the downloader |
+| D-195 | 2026-12-29 | An Arch package, built from the checkout with the system's Python, its tests run on the installed program; version 0.6.0.dev1 until 0.6.0 is published | 29 | Owner, 2026-12-29. Ruled out: uv inside of the package (a missing file would stay hidden); the version 0.6.0 now (two different programs would have one number) |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

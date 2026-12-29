@@ -11,7 +11,7 @@ when it finds sub files); discover/fetch own the metadata columns - ingest
 fills those only where still NULL and never nulls anything.
 """
 
-import hashlib, json, re, shutil, time
+import hashlib, re, shutil, time
 from pathlib import Path
 
 from . import chapters, db, ui
@@ -123,10 +123,8 @@ def _apply_info(conn, root, yid, info_file, now):
     """Copy the sidecar into data/info/ and fill still-NULL metadata columns.
     A complete yt-dlp dir leaves nothing for `fetch` to do (meta_fetched_at set)."""
     try:
-        info = json.loads(info_file.read_text(encoding="utf-8"))
-        if not isinstance(info, dict):
-            raise ValueError("it is no object")
-    except (OSError, ValueError, RecursionError) as e:
+        info = db.read_info(info_file)
+    except (OSError, ValueError) as e:
         ui.warn(f"{yid}: unreadable info.json ({e}) - metadata left for `fetch`")
         return
     dst = root / "data" / "info" / f"{yid}.info.json"

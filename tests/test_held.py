@@ -89,6 +89,36 @@ def test_places_at_once_and_hotels_later(arch):
     assert {"hotel", "check"} <= words(files) and len(json.loads(files["data/moments.json"])) == 3 and "Find a bed" in files["data/recap.json"]
 
 
+def test_a_new_stream_without_captions_is_new_too(arch):
+    """D-182: its chapters, moments and challenges about a hotel wait like those of the others, and what comes
+    later, its captions too."""
+    root, cfg, conn = arch
+    cfg.site["place_delay_days"] = 0
+    subs = root / "data/subs" / f"{A}.en.srt"
+    text = subs.read_text(encoding="utf-8")
+    subs.unlink()
+    conn.execute("UPDATE videos SET subs_status='none', subs_path=NULL, indexed_at=NULL, held=NULL WHERE id=1")
+    conn.commit()
+    (root / "data/diary").mkdir(exist_ok=True)
+    (root / "data/diary/moments.toml").write_text(f"[[moment]]\nvideo = \"{A}\"\nt = 1810\ntitle = \"Our hotel lobby\"\n", encoding="utf-8")
+    settle.corrections(conn, cfg, root)
+    with pytest.raises(SystemExit, match="1 new video.s. still show"):
+        export.export(conn, cfg, root, today=DAY)
+    files = run(arch, DAY + datetime.timedelta(days=1))
+    assert held(conn) == [] and not any("lobby" in t for t in files.values())
+    run(arch, DAY + datetime.timedelta(days=2))
+    assert conn.execute("SELECT held FROM videos WHERE id=1").fetchone() == (takeout.NOT_LOOKED,), "nobody read its words"
+    subs.write_text(text, encoding="utf-8")
+    conn.execute("UPDATE videos SET subs_status='fetched', subs_path=?, index_dirty=1 WHERE id=1", (f"data/subs/{A}.en.srt",))
+    conn.commit()
+    files = run(arch, DAY + datetime.timedelta(days=3))
+    assert len(held(conn)) == 3 and not {"hotel", "check"} & words(files)
+    conn.execute("UPDATE videos SET subs_status='none', subs_path=NULL, indexed_at=NULL WHERE id=1")
+    conn.commit()
+    files = run(arch, DAY + datetime.timedelta(days=14))
+    assert held(conn) is None and "Our hotel lobby" in files["data/moments.json"] and "Long lobby talk" in files["data/titles.json"]
+
+
 def test_the_longer_wait_holds(arch):
     cfg = arch[1]
     today = datetime.date(2024, 3, 31)
@@ -173,10 +203,10 @@ def test_the_switch_and_what_it_says(arch, capsys):
 
 
 @pytest.mark.parametrize("site, says", [
-    ({}, []), ({"place_delay_days": 30}, []), ({"hide_nights": False}, ["hide_nights"]), ({"place_delay_days": 0}, ["place_delay_days"]),
-    ({"place_delay_days": 3}, ["place_delay_days"]), ({"hold_minutes": False}, ["hold_minutes"]),
-    ({"hide_nights": False, "place_delay_days": 0, "hold_minutes": False}, ["hide_nights", "place_delay_days", "hold_minutes"]),
-    ({"hold_days": 5}, []), ({"hold_days": 5, "place_delay_days": 2}, ["place_delay_days", "hold_days"])])
+    ({}, []), ({"place_delay_days": 30}, []), ({"hide_nights": False}, ["hide_nights"]), ({"place_delay_days": 0}, []),
+    ({"hold_minutes": False}, ["hold_minutes"]),
+    ({"hide_nights": False, "place_delay_days": 0, "hold_minutes": False}, ["hide_nights", "hold_minutes"]),
+    ({"hold_days": 5}, []), ({"hold_days": 5, "place_delay_days": 2}, ["hold_days"])])
 def test_every_switch_has_its_sentence_in_the_export_and_in_status(arch, capsys, site, says):
     root, cfg, conn = arch
     cfg.site = site

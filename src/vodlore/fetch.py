@@ -8,7 +8,7 @@ A rate-limit HALTS the whole run (cooldowns are minutes-to-hours; backoff just
 burns quota); everything else parks the single row and the batch moves on.
 """
 
-import json, hashlib, math, random, re, subprocess, sys, threading, time
+import datetime, json, hashlib, math, random, re, subprocess, sys, threading, time
 from pathlib import Path
 
 from . import db
@@ -197,6 +197,9 @@ def _cookie_args(cfg):
 
 
 FEW_GONE = 5          # so many can go at once without a question, in an archive of any size
+DAYS_GONE = 3         # on so many different days a scan has to miss more than that before it is believed
+MISSING = "discovered_at IS NOT NULL AND yt_removed_at IS NULL AND youtube_id NOT IN (SELECT id FROM seen_ids)"
+DAYS = "json_array_length(COALESCE(missed, '[]'))"
 
 
 # --- discover ----------------------------------------------------------------------
@@ -209,7 +212,9 @@ def discover(conn, cfg, ytdlp="yt-dlp", now=None, many=False):
     not mass-tombstone the archive) and only over discovered_at rows (ingest-only
     videos need not be on the channel). A scan that comes back empty, or without more than a tenth of what was
     there, is more likely wrong than true, and the next export would take all of it off the site: nothing is
-    stamped then, unless `many` says that it is so.
+    stamped then, unless `many` says that it is so. But who takes many streams away at once wants them gone: what is
+    missing on DAYS_GONE different days in a row counts as gone, and `in_doubt` has the number until then. An empty
+    scan never counts: it says nothing about any of them.
     """
     if not cfg.urls:
         raise SystemExit("vodlore.toml [channel] urls is empty - add the channel, e.g.\n"
@@ -253,7 +258,7 @@ def discover(conn, cfg, ytdlp="yt-dlp", now=None, many=False):
                      channel_name  = COALESCE(excluded.channel_name, channel_name),
                      duration      = COALESCE(excluded.duration, duration),
                      discovered_at = COALESCE(discovered_at, excluded.discovered_at),
-                     yt_removed_at = NULL""",
+                     yt_removed_at = NULL, missed = NULL""",
                 (yid, title, channel, name, duration, now, now))
             n_new += not known
             seen.append(yid)
@@ -265,21 +270,31 @@ def discover(conn, cfg, ytdlp="yt-dlp", now=None, many=False):
     conn.executemany("INSERT OR IGNORE INTO seen_ids VALUES (?)", ((i,) for i in seen))
     there, gone = conn.execute("SELECT COUNT(*), COALESCE(SUM(youtube_id NOT IN (SELECT id FROM seen_ids)), 0) FROM videos "
                                "WHERE discovered_at IS NOT NULL AND yt_removed_at IS NULL").fetchone()
-    if gone and not many and (empty or gone > max(FEW_GONE, there // 10)):
-        conn.commit()
-        warn(f"discover: {gone} of {there} videos are not in this scan. That is more likely a scan that went wrong than the truth, so NONE is noted as "
-             "removed. Did they really go? `vodlore discover --many-removed` notes them, and the next export takes them off the site")
-        print(f"discover: {len(seen)} on channel, {n_new} new, none noted as removed")
-        return len(seen), n_new, 0
-    removed = conn.execute(
-        """UPDATE videos SET yt_removed_at=? WHERE discovered_at IS NOT NULL
-           AND yt_removed_at IS NULL AND youtube_id NOT IN (SELECT id FROM seen_ids)
-           RETURNING youtube_id""", (now,)).fetchall()
+    doubt = gone and not many and (empty or gone > max(FEW_GONE, there // 10))
+    if doubt and not empty:
+        _note_missed(conn, now)
+    removed = conn.execute(f"UPDATE videos SET yt_removed_at=?, missed=NULL WHERE {MISSING}" + (f" AND {DAYS} >= {DAYS_GONE}" if doubt else "") + " RETURNING youtube_id", (now,)).fetchall()
+    if left := gone - len(removed):
+        days = conn.execute(f"SELECT MAX({DAYS}) FROM videos WHERE {MISSING}").fetchone()[0]
+        wait = "An empty scan is never believed." if empty else f"Day {days} of {DAYS_GONE}: what is missing on {DAYS_GONE} different days in a row counts as removed."
+        warn(f"discover: {left} of {there} videos are not in this scan. That is more likely a scan that went wrong than the truth, so NONE of them is noted as "
+             f"removed. {wait} Did they really go? `vodlore discover --many-removed` notes them now, and the next export takes them off the site")
     conn.commit()
     print(f"discover: {len(seen)} on channel, {n_new} new, {len(removed)} newly removed")
     for (yid,) in removed:
         print(f"  removed from channel: {yid} (kept in the archive; leaves the site at the next export unless [site] keep_removed)")
     return len(seen), n_new, len(removed)
+
+
+def _note_missed(conn, now):
+    day = datetime.date.fromtimestamp(now).isoformat()
+    for vid, missed in conn.execute(f"SELECT id, missed FROM videos WHERE {MISSING}").fetchall():
+        conn.execute("UPDATE videos SET missed=? WHERE id=?", (json.dumps(sorted({*json.loads(missed or "[]"), day})), vid))
+
+
+def in_doubt(conn):
+    """How many videos the last scan of this run did not list although they still count as there."""
+    return conn.execute(f"SELECT COUNT(*) FROM videos WHERE {MISSING}").fetchone()[0]
 
 
 # --- combined fetch (meta + subs, ONE yt-dlp call per video) ------------------------
@@ -449,7 +464,7 @@ def _playable(formats):
 def _apply_info(conn, cfg, root, vid, info_path, now):
     """Fill one video's metadata and chapters from its info.json; returns the dict."""
     from . import chapters, db  # local: avoid import cycle at module load
-    info = json.loads(info_path.read_text(encoding="utf-8"))
+    info = db.read_info(info_path)
     ts, date, src = db.stream_date_from_info(info)
     conn.execute(
         """UPDATE videos SET title=COALESCE(?, title), channel_id=COALESCE(?, channel_id),

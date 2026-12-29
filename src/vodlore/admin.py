@@ -6,10 +6,10 @@ line under "Done today" with an "Undo". Nothing it writes is on the site before 
 presses "Put them on the site", which runs `vodlore index` and `vodlore export`.
 """
 
-import contextlib, datetime, functools, hashlib, http.server, io, json, math, os, re, sqlite3, subprocess, sys, threading, time
+import contextlib, datetime, functools, hashlib, io, json, math, os, re, sqlite3, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import archive, chapters, checklist, checks, collections, counters, counting, db, door, edits, fixes, geo, goal, happened, idealist, ideas, inbox, moments, nights, overrides, placelist, places, proposals, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, trips, twitch, where, wishes, wishlist, yearly
+from . import archive, chapters, checklist, checks, collections, counters, counting, db, door, edits, fanlist, fixes, geo, goal, happened, idealist, ideas, inbox, moments, nights, overrides, placelist, places, proposals, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, trips, twitch, where, wishes, wishlist, yearly
 from .door import Refused
 from .export import data_dir_resolver
 from .listen import HEARD, is_heard
@@ -40,6 +40,7 @@ class Desk:
         self.wishlist = wishlist.Wishlist(self)
         self.placelist = placelist.Placelist(self)
         self.idealist = idealist.IdeaList(self)
+        self.fanlist = fanlist.FanMaps(self)
         self.teamlist = teamlist.TeamList(self)
         self.happened = happened.Reading(self)
         self.checklist = checklist.Checklist(self)
@@ -507,9 +508,7 @@ class Desk:
         """The address at which this computer shows the finished site, None before there is one."""
         folder = self.root / "site"
         if self.site is None and (folder / "index.html").is_file():
-            self.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Quiet, directory=str(folder)))
-            self.site.daemon_threads = True
-            threading.Thread(target=self.site.serve_forever, args=(0.1,), daemon=True).start()
+            self.site = door.Server(functools.partial(_Quiet, directory=str(folder))).open()       # it holds the port of ::1, too
         return self.site and f"http://{NAME}:{self.site.server_port}/"
 
     def close(self):
@@ -553,23 +552,23 @@ class _Quiet(serve.RangeHandler):
 class Job:
     """`vodlore index`, then `vodlore export`, as programs of their own: what they need of memory
     is given back, and what they say is shown when they fail. Before them the server is asked, when there is one:
-    without an answer the site is written all the same."""
+    without an answer the site is written all the same, and the desk says so."""
 
     STEPS = (("receive sync", "Asking the server"), ("index", "Reading the captions"), ("export", "Writing the pages"))
 
     def __init__(self, root):
-        self.root, self.thread, self.said, self.failed, self.began = Path(root).absolute(), None, None, None, 0.0
+        self.root, self.thread, self.said, self.failed, self.silent, self.began = Path(root).absolute(), None, None, None, None, 0.0
 
     @property
     def runs(self):
         return self.thread is not None and self.thread.is_alive()
 
     def state(self):
-        return {"runs": self.runs, "said": self.said, "failed": self.failed, "seconds": round(time.monotonic() - self.began)}
+        return {"runs": self.runs, "said": self.said, "failed": self.failed, "silent": self.silent, "seconds": round(time.monotonic() - self.began)}
 
     def start(self):
         if not self.runs:
-            self.failed, self.said, self.began = None, self.STEPS[1][1], time.monotonic()
+            self.failed, self.silent, self.said, self.began = None, None, self.STEPS[1][1], time.monotonic()
             self.thread = threading.Thread(target=self._run)
             self.thread.start()
 
@@ -582,9 +581,13 @@ class Job:
             # that, but not an empty entry in PYTHONPATH ("/usr/x:"), which means the same folder: so it starts in /.
             r = subprocess.run([sys.executable, "-P", "-m", "vodlore.cli", "-C", str(self.root), *step.split()], cwd="/", umask=archive.usual_umask(), stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=os.environ | {"NO_COLOR": "1"})
-            if r.returncode and not asks:
-                self.failed = "\n".join(r.stdout.decode("utf-8", "replace").strip().splitlines()[-6:]) or f"{step} ended with {r.returncode}"
+            if not r.returncode:
+                continue
+            why = "\n".join(r.stdout.decode("utf-8", "replace").strip().splitlines()[-6:]) or f"{step} ended with {r.returncode}"
+            if not asks:
+                self.failed = why
                 return
+            self.silent = why
 
 
 # --- small things --------------------------------------------------------------------------
@@ -608,13 +611,14 @@ def protected(conn, cfg):
     (days,) = conn.execute("SELECT count(*) FROM geo_routes").fetchone()
     (words,) = conn.execute("SELECT count(*) FROM blocked_words").fetchone()
     delay = cfg.site.get("place_delay_days", geo.PLACE_DELAY_DAYS)
-    loud = {k: s.split(": ", 1)[1] for s in geo.loud(cfg) for k in ("hide_nights", "place_delay_days", "hold_minutes") if k in s.split(":")[0]}
+    loud = {k: s.split(": ", 1)[1] for s in geo.loud(cfg) for k in ("hide_nights", "hold_minutes") if k in s.split(":")[0]}
 
     def row(key, name, text):
         return {"on": key not in loud, "name": name, "text": loud.get(key, text)}
     return [row("hide_nights", "Nights are not on the map", f"{_n(days, 'day')} of the routes, {_n(zones.get('night', 0), 'hidden zone')}"),
             row("hold_minutes", "Minutes about hotels wait", f"{_n(geo.hold_days(cfg), 'day')}, with others by chance"),
-            row("place_delay_days", "Places wait until a stay is over", _n(delay, "day")),
+            row("place_delay_days", "Places wait until a stay is over", _n(delay, "day")) if delay else
+            row("place_delay_days", "Places show at once", f"what is said about hotels still waits {_n(geo.hold_days(cfg), 'day')}" if cfg.site.get("hold_minutes", True) else "0 days"),
             {"on": bool(zones.get("private")), "none": not zones.get("private"), "name": "Private places",
              "text": f"{_n(zones['private'], 'place')}, on no page" if zones.get("private") else
              "none given: a home on a route shows until it is marked on the map"},
@@ -707,7 +711,7 @@ def _line_of(text):
 FILES = {"": ("admin_page/index.html", "text/html"), "door.js": ("setup_page/door.js", "text/javascript"),
          "player.js": ("site/player.js", "text/javascript"),
          "app.css": ("site/app.css", "text/css"), "admin.css": ("admin_page/admin.css", "text/css"),
-         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "counters", "year", "where", "sheet", "happened", "wishes", "ideas", "team", "placelist")}}
+         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "where", "sheet", "happened", "wishes", "ideas", "team", "placelist")}}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
          ".pbf": "application/x-protobuf"}
 
@@ -768,6 +772,8 @@ class Handler(door.Handler):
             return lambda: d.streams_page.list(query), False
         if name == "places":
             return lambda: d.counting.places(query), False
+        if name == "guide":
+            return lambda: d.idealist.guide(query), False
         if name == "ideas":
             return lambda: d.idealist.list(query), False
         if name == "team":
@@ -791,7 +797,7 @@ class Handler(door.Handler):
         do = do or {n: getattr(d.counting, n) for n in ("counter", "count", "challenge")}.get(name)
         do = do or {n: getattr(d.years, n) for n in ("pick", "word")}.get(name)
         do = do or {n: getattr(d.where, n) for n in ("right", "rights", "aside", "goal", "own", "never", "nobody", "towns")}.get(name)
-        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "person": d.teamlist.person, "ask-server": d.teamlist.ask}.get(name)
+        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "person": d.teamlist.person, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away}.get(name)
         do = do or {"tick": d.checklist.tick, "letread": d.happened.start, "noline": d.happened.refuse}.get(name)
         return do and (lambda: do(asked))
 

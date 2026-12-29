@@ -130,6 +130,7 @@ function pending(page = "") {
     watch();
   }, { className: "go", id: `write${page}` }));
   if (n && opened.has("pending")) bar.append(el("ul", { className: "list small" }, ...list.map((w) => el("li", {}, w))));
+  if (job.silent) bar.append(el("p", { className: "bad", id: `silent${page}` }, "The site is written, but the server was not reached: what people sent is not here yet, and it does not know a new list of the team. It said:"), el("pre", {}, job.silent));
   if (job.failed) bar.append(el("p", { className: "bad" }, "The site was not written. The program said:"), el("pre", {}, job.failed));
   return bar;
 }

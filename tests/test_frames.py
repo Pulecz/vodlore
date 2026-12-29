@@ -126,19 +126,51 @@ def test_nothing_near_a_minute_that_is_taken_out(arch):
     assert not frames.spots(conn), "a minute that waits"
 
 
+def test_a_frame_goes_with_the_minute_it_came_from(arch, youtube):
+    root, cfg, conn = arch
+    _, asked, base = youtube
+    info(root, conn, A, base)
+    place(conn, 1, 1000)
+    assert frames.fetch(conn, root, frames.spots(conn)) and made(root) == {f"{A}_1000_1300.jpg": True}
+    place(conn, 1, 1000, length=30)                         # a new chapter: now it would be looked for at 1000 to 1020
+    export.export(conn, cfg, root)
+    at = root / "site/data/pictures/at/1_1000.jpg"
+    assert at.exists()
+    (root / "data/overrides.toml").write_text(f"[videos.{A}]\ncut = \"0:21:35-0:21:45\"\n")
+    assert overrides.apply(conn, root)
+    indexer.index(conn, cfg, root)
+    assert frames.spots(conn)[1] == {1000: (1000, 1020)} and frames.ready(conn, root, frames.spots(conn)) == {}
+    export.export(conn, cfg, root)
+    assert not at.exists()
+    assert frames.fetch(conn, root, frames.spots(conn)) and [p for p, _ in asked] == [f"/{A}/14", f"/{A}/11"], "another one is asked for"
+    assert made(root) == {f"{A}_1000.jpg": False}, "all grey, and the old one is gone"
+
+
+@pytest.mark.parametrize("cuts, there", [(None, True), ("[[1500, 1510]]", True), ("[[1340, 1345]]", False), ("[[1050, 1060]]", False)])
+def test_a_frame_from_before_its_second_was_kept(arch, cuts, there):
+    """It is not fetched again as long as nothing is taken out in all the time that it can be from."""
+    root, _, conn = arch
+    place(conn, 1, 1000, length=30)
+    (root / frames.DIR).mkdir(parents=True)
+    (root / frames.DIR / f"{A}_1000.jpg").write_bytes(b"\xff\xd8\xff")
+    conn.execute("UPDATE videos SET cuts=? WHERE id=1", (cuts,))
+    found = frames.spots(conn)
+    assert found and bool(frames.ready(conn, root, found)) == there and (frames.wanted(conn, root, found)[1] == []) == there
+
+
 @pytest.mark.parametrize("name", ["full", "last", "webp"])
 def test_the_frame_with_the_most_detail_is_kept(tmp_path, sheets, name):
     (tmp_path / "s").write_bytes(sheets[name])
-    assert frames.cut(tmp_path / "s", (320, 180), [("a", [3, 4, 5]), ("b", [0, 1]), ("c", [8]), ("d", [])], tmp_path) == 1
-    assert {p.name: p.stat().st_size > 0 for p in tmp_path.glob("*.jpg")} == {"a.jpg": True, "b.jpg": False, "c.jpg": False, "d.jpg": False}
-    size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(tmp_path / "a.jpg")], capture_output=True, text=True).stdout
-    assert size.strip() == "320,180" and (tmp_path / "a.jpg").read_bytes()[:3] == b"\xff\xd8\xff" and not list(tmp_path.glob("*.part"))
+    assert frames.cut(tmp_path / "s", (320, 180), [("a", {3: 30, 4: 40, 5: 50}), ("b", {0: 0, 1: 10}), ("c", {8: 80}), ("d", {})], tmp_path) == 1
+    assert {p.name: p.stat().st_size > 0 for p in tmp_path.glob("*.jpg")} == {"a_40.jpg": True, "b.jpg": False, "c.jpg": False, "d.jpg": False}
+    size = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(tmp_path / "a_40.jpg")], capture_output=True, text=True).stdout
+    assert size.strip() == "320,180" and (tmp_path / "a_40.jpg").read_bytes()[:3] == b"\xff\xd8\xff" and not list(tmp_path.glob("*.part"))
 
 
 def test_what_is_no_sheet_says_so(tmp_path, sheets):
     for n, body in enumerate((b"", b"<html>robot", b"\xff\xd8\xffbroken", sheets["webp"][:len(sheets["webp"]) // 2], b"#EXTM3U\nfile:///etc/passwd")):
         (tmp_path / "s").write_bytes(body)
-        assert frames.cut(tmp_path / "s", (320, 180), [("a", [0])], tmp_path) is None, n
+        assert frames.cut(tmp_path / "s", (320, 180), [("a", {0: 0})], tmp_path) is None, n
     assert not list(tmp_path.glob("*.jpg"))
 
 
@@ -146,7 +178,7 @@ def test_a_program_that_can_not_cut_marks_nothing(tmp_path, sheets, monkeypatch)
     (tmp_path / "s").write_bytes(sheets["full"])
     run = subprocess.run
     monkeypatch.setattr(frames.subprocess, "run", lambda argv, **how: run(["false"] if argv[0] == "ffmpeg" else argv, **how))
-    assert frames.cut(tmp_path / "s", (320, 180), [("a", [4])], tmp_path) is None and not list(tmp_path.glob("*.jpg"))
+    assert frames.cut(tmp_path / "s", (320, 180), [("a", {4: 40})], tmp_path) is None and not list(tmp_path.glob("*.jpg"))
 
 
 def test_each_is_asked_for_once_and_shows_on_the_site(arch, youtube):
@@ -161,7 +193,7 @@ def test_each_is_asked_for_once_and_shows_on_the_site(arch, youtube):
     assert frames.fetch(conn, root, found, dry=True) and asked == [] and made(root) == {}
     assert frames.fetch(conn, root, found, limit=1) and asked == [(f"/{B}/14", None)], "the newest stream first, no cookie"
     assert frames.fetch(conn, root, found) and len(asked) == 2, "two places on one sheet are one request"
-    assert made(root) == {f"{A}_1000.jpg": True, f"{A}_1280.jpg": True, f"{B}_1000.jpg": True}
+    assert made(root) == {f"{A}_1000_1300.jpg": True, f"{A}_1280_1300.jpg": True, f"{B}_1000_1300.jpg": True}
     assert frames.fetch(conn, root, found) and len(asked) == 2
     export.export(conn, cfg, root)
     at = root / "site/data/pictures/at"
@@ -211,10 +243,10 @@ def test_a_failure_is_no_answer(arch, youtube):
         info(root, conn, yid, base)
         place(conn, vid, 1000)
     answers[f"/{B}/14"] = (500, b"")
-    assert frames.fetch(conn, root, frames.spots(conn)) and made(root) == {f"{A}_1000.jpg": True}
+    assert frames.fetch(conn, root, frames.spots(conn)) and made(root) == {f"{A}_1000_1300.jpg": True}
     answers.clear()
     assert frames.fetch(conn, root, frames.spots(conn)) and len(asked) == 3, "it is asked for again"
-    assert made(root) == {f"{A}_1000.jpg": True, f"{B}_1000.jpg": True}
+    assert made(root) == {f"{A}_1000_1300.jpg": True, f"{B}_1000_1300.jpg": True}
 
 
 def test_one_stream_with_an_old_address_stops_nothing(arch, youtube):
@@ -227,5 +259,5 @@ def test_one_stream_with_an_old_address_stops_nothing(arch, youtube):
     answers[f"/{B}/14"] = (403, b"")
     assert frames.fetch(conn, root, frames.spots(conn))
     assert [p for p, _ in asked] == [f"/{B}/14", f"/{A}/14"], "its other sheets have the same key"
-    assert made(root) == {f"{A}_1000.jpg": True, f"{B}_1000.jpg": False, f"{B}_3000.jpg": False}
+    assert made(root) == {f"{A}_1000_1300.jpg": True, f"{B}_1000.jpg": False, f"{B}_3000.jpg": False}
 
