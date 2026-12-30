@@ -6,7 +6,7 @@
 # Built from this checkout: `make build`, or `make install`, which asks for your password. No url: the code is not
 # published yet, and namcap asks for one until it is.
 pkgname=vodlore
-pkgver=0.6.0dev3
+pkgver=0.6.0dev4
 pkgrel=1
 pkgdesc="Makes a searchable website out of a streamer's YouTube archive (vibecoded)"
 arch=('any')

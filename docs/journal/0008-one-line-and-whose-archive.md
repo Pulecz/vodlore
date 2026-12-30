@@ -33,3 +33,5 @@ stretch that somebody took out of a route was still drawn by the squares along i
 ## How to verify
 `make test` and `make test-browser`; each new test says in its first line or its messages
 what it holds.
+
+The package of these commits is 0.6.0.dev4.
