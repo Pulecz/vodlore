@@ -79,13 +79,26 @@ An archive is more than data: its settings can make yt-dlp start programs, and a
 can lead a write out of the folder. So the first command that fetches, writes or deletes in an
 archive that this computer does not know asks once whether it is yours, or from somebody you
 trust. It shows what is unusual in it: extra options for yt-dlp, a cookies line, addresses that
-do not begin with `https://`, and links that lead out. `vodlore search`, `status`, `todo`,
-`check` and `serve` ask nothing.
+are not YouTube's, a translator on another computer, a list of words outside of the folder, and
+links that lead out. `vodlore search`, `status`, `videos`, `todo`, `check` and `serve` ask
+nothing, and they change nothing in such an archive.
 
-- An archive that you make with `vodlore init` is yours, without a question.
+- **They ask after all** when the database is a link, comes from an older version or was not
+  closed, since opening it alone would change it; `serve`, when a link in `site/` leads out of it.
+- An archive that you make with `vodlore init` in an empty folder is yours, without a question.
+  After `init --force` in a folder with files the question comes.
 - After you moved one, or copied it to another computer, the question comes once more.
 - **A timer can not answer.** It ends with an error until you ran `vodlore trust` once.
 - `vodlore trust --forget` takes it back. The answers lie in `~/.local/state/vodlore/`.
+
+**yt-dlp reads no settings but these.** What you keep in `~/.config/yt-dlp/` or in a `yt-dlp.conf`
+does not count here. A proxy or another option belongs into `vodlore.toml`:
+
+```toml
+[ytdlp]
+extra_args = ["--proxy", "socks5://127.0.0.1:9050"]
+# or your whole file: extra_args = ["--config-locations", "/home/you/.config/yt-dlp/config"]
+```
 
 ### `vodlore setup`
 
@@ -573,6 +586,61 @@ The next time it needs neither name: it takes those of the page that is there. I
 `/extra/team/index.html`. Its pictures show the site of that day, with every word and place on
 it. So an export that changes anything **removes these pictures** and names them: remove them on
 the server too, and run the script again when you want new ones. The text stays.
+
+### An open link
+
+Without the password everybody who has the link reads the site. **It can not be taken back:** what
+was open once may have been copied. Before you open it:
+
+- **Private places.** Enter homes and the places of family and friends on the desk, page "Map",
+  "Private place". The site protects no place that nobody named, apart from nights and hotels.
+- **"Don't clip this".** The desk lists the minutes in which somebody asks to keep something out,
+  page "Waiting". `vodlore takeout suggest | tail -1` says how many are still on the site.
+- **The page for the team** says that nothing is public. Move `site/extra/team` out of the archive
+  and delete it on the server.
+- **How soon a route shows:** `place_delay_days = 14` under `[site]` lets two weeks pass.
+
+A login also held back the crowd. Its place takes a limit on the data files that are under way at
+once, tried with nginx 1.30:
+
+```nginx
+# in "http": data files are counted, for everybody together and for each address
+map $uri $data_all { default ""; "~/data/.*\.(json|geojson|pmtiles)$" all; }
+map $uri $data_one { default ""; "~/data/.*\.(json|geojson|pmtiles)$" $binary_remote_addr; }
+limit_conn_zone $data_all zone=everybody:1m;
+limit_conn_zone $data_one zone=one:10m;
+
+location /streams/ {
+    alias /srv/streams/;
+    limit_conn everybody 600;
+    limit_conn one 60;
+    limit_conn_status 429;
+    add_header Cache-Control "no-cache" always;
+    add_header X-Robots-Tag "noindex" always;
+}
+# a map is read in pieces; nobody may take a whole one
+location ~ ^/streams/(?<map>.*\.pmtiles)$ {
+    alias /srv/streams/$map;
+    if ($http_range !~ "^bytes=\d+-\d+$") { return 403; }
+    limit_conn everybody 600;
+    limit_conn one 60;
+    limit_conn_status 429;
+    add_header Cache-Control "public, max-age=86400" always;
+    add_header X-Robots-Tag "noindex" always;
+}
+```
+
+- **600 for everybody** is about 100 people who load in the same moment: a page asks for 6 files at
+  a time. Who comes too late gets a 429, and the page says so, waits and asks again by itself.
+  Pages, scripts and pictures are never counted, so the page always opens.
+- **60 for one address** keeps one program from taking all places. A school or a mobile network is
+  one address, too; its people wait in the queue sooner.
+- **`(?<map>...)` and not `$1`:** the `if` below it has a pattern of its own and empties `$1`.
+- The policy and the other headers of the private link belong in both locations, since an
+  `add_header` in one drops those from outside.
+- `noindex` keeps the site out of search engines that ask. A `robots.txt` at the top of the host
+  with `Disallow: /streams/data/` spares you their traffic. Do not name the whole folder there: a
+  robot has to read a page to see the `noindex`.
 It refuses when a protection is off that the page promises. Read it before you send it: the
 sentences speak for you.
 

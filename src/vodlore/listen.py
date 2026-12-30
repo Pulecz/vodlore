@@ -90,8 +90,7 @@ def _sound(yid, into, ytdlp, sleeper):
     for wait in WAITS:
         if wait:
             sleeper(wait)
-        # --ignore-config: an operator may keep a cookies line in their own yt-dlp settings
-        code, out, err = run_ytdlp(["--ignore-config", "--no-playlist", "--no-progress", "-f", SOUND,
+        code, out, err = run_ytdlp(["--no-playlist", "--no-progress", "-f", SOUND,
                                     "-o", str(into / "sound.%(ext)s"), f"https://www.youtube.com/watch?v={yid}"], ytdlp)
         files = [f for f in into.glob("sound.*") if f.suffix not in (".part", ".ytdl")]
         if code == 0 and len(files) == 1:

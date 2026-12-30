@@ -348,12 +348,52 @@ def connect(path):
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
     migrate(conn)
-    # An id becomes the name of files. SQLite's length() of a text ends at a zero byte, so the bytes are counted.
-    (strange,) = conn.execute("SELECT COUNT(*) FROM videos WHERE LENGTH(CAST(youtube_id AS BLOB)) IS NOT 11 OR youtube_id GLOB '*[^-A-Za-z0-9_]*'").fetchone()
+    return _checked(conn, path)
+
+
+def _checked(conn, path):
+    """An id becomes the name of files. SQLite's length() and GLOB end at a zero byte, so the bytes are counted, and none may be zero."""
+    (strange,) = conn.execute("SELECT COUNT(*) FROM videos WHERE LENGTH(CAST(youtube_id AS BLOB)) IS NOT 11 OR youtube_id GLOB '*[^-A-Za-z0-9_]*' "
+                              "OR instr(CAST(youtube_id AS BLOB), x'00')").fetchone()
     if strange:
         conn.close()
         raise SystemExit(f"{path}: {strange} stream(s) with an id that YouTube does not give. This program writes none. Is this archive from somebody else?")
     return conn
+
+
+def _still(path):
+    """The database as it lies there: SQLite makes no file beside it and changes nothing."""
+    try:
+        conn = sqlite3.connect(f"{Path(path).absolute().as_uri()}?mode=ro&immutable=1", uri=True)
+        conn.execute("PRAGMA trusted_schema=OFF")
+        return conn, conn.execute("PRAGMA user_version").fetchone()[0]
+    except sqlite3.DatabaseError as e:
+        raise SystemExit(f"{path}: {e}")
+
+
+def touched(path):
+    """Why connect() would change something at `path`, as a sentence; None where look() can read it as it is."""
+    path = Path(path)
+    if path.is_symlink():
+        return f"{path.name} is a link to {os.path.realpath(path)}, and to open it changes that file"
+    if not path.is_file():
+        return None
+    if any(p.is_symlink() or p.exists() and p.stat().st_size for p in (path.with_name(path.name + end) for end in ("-wal", "-journal"))):
+        return f"{path.name} was not closed the last time, and to open it finishes that"
+    conn, version = _still(path)
+    conn.close()
+    return f"{path.name} is of version {version}, and to open it makes version {SCHEMA_VERSION} of it" if version < SCHEMA_VERSION else None
+
+
+def look(path):
+    """connect() for an archive that nobody said yes to (D-199): it is read and nothing of it is changed."""
+    if not Path(path).is_file():
+        raise SystemExit(f"{path}: there is no such database")
+    conn, version = _still(path)
+    if version > SCHEMA_VERSION:
+        conn.close()
+        raise SystemExit(f"archive.db is schema v{version}, this vodlore knows only v{SCHEMA_VERSION} - upgrade vodlore, never downgrade the DB")
+    return _checked(conn, path)
 
 
 def migrate(conn):

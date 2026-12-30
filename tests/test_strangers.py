@@ -5,14 +5,16 @@ import errno
 import io
 import json
 import os
+import pytest
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import time
 import tomllib
+import tracemalloc
 
-import pytest
 from rich.console import Console
 
 from tests.helpers import A, FakeYtdlp, seed_archive
@@ -232,7 +234,8 @@ def test_every_kind_of_index_is_read_by_its_entries(tmp_path, hashes, capsys):
         git("add", "-f", *names)
         git("add", "-N", "-f", "vodlore.toml")                 # an entry with the larger flags
         git("update-index", "--index-version", version)
-        assert set(archive._in_index(root / ".git/index")) == set(git("-c", "core.quotePath=false", "ls-files", "-z").split("\0")[:-1])
+        read = {n.decode() for n in archive._names((root / ".git/index").read_bytes(), 20 if hashes == "sha1" else 32)}
+        assert read == set(git("-c", "core.quotePath=false", "ls-files", "-z").split("\0")[:-1])
         held, *_ = archive.git_tells(root)
         assert held.startswith("git holds data/private.toml: ")
     git("rm", "-q", "--cached", "data/private.toml")
@@ -249,9 +252,44 @@ def test_every_kind_of_index_is_read_by_its_entries(tmp_path, hashes, capsys):
         git("add", "-f", *names[2:4], "data/private.toml")
         capsys.readouterr()
         assert archive.git_tells(root)[0].startswith("git holds data/private.toml: ") and "can not be read" not in capsys.readouterr().err
-        assert "data/private.toml" in archive._in_index(root / ".git/index"), "it stands behind the ones without a name"
+        assert archive._held(root / ".git/index") == {"data/private.toml"}, "it stands behind the ones without a name"
         git("rm", "-q", "--cached", "data/private.toml")
     (root / ".git/index").write_bytes(b"DIRC\0\0\0\4\0\0\0\5broken")
     capsys.readouterr()
     archive.git_tells(root)
+    assert "can not be read" in capsys.readouterr().err
+
+
+def an_index(names):
+    """An index of version 4: each entry is (how many bytes of the name before go, what comes behind the rest)."""
+    out, length = [b"DIRC", struct.pack(">LL", 4, len(names))], 0
+    for cut, more in names:
+        length += len(more) - cut
+        out += [b"\0" * 60, struct.pack(">H", min(length, 0xFFF)), bytes([cut]), more, b"\0"]
+    return b"".join(out) + b"\0" * 20
+
+
+def test_a_small_index_does_not_become_gigabytes(tmp_path, capsys, monkeypatch):
+    """Each name is the one before and a letter more, so 4,000 entries of 65 bytes are names of 8 MB together."""
+    root = archive.init_archive(tmp_path / "arch")
+    (root / ".git").mkdir()
+    index = root / ".git/index"
+    index.write_bytes(an_index([(0, b"x")] * 4000 + [(100, b""), (100, b"")]))
+    capsys.readouterr()
+    tracemalloc.start()
+    archive.git_tells(root)
+    most = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert most < 2_000_000 and "can not be read" not in capsys.readouterr().err, most
+    index.write_bytes(an_index([(0, b"x")] * 5000))
+    archive.git_tells(root)
+    assert "can not be read" in capsys.readouterr().err, "no path is that long"
+    index.write_bytes(an_index([(0, b"data/private.toml")]))
+    assert archive.git_tells(root)[0].startswith("git holds data/private.toml: ")
+    monkeypatch.setattr(archive, "INDEX_BYTES", 50)
+    archive.git_tells(root)
+    assert "can not be read" in capsys.readouterr().err, "a file larger than any index is not taken into memory"
+    index.unlink()
+    os.mkfifo(index)
+    archive.git_tells(root)                                # opening it would wait for ever
     assert "can not be read" in capsys.readouterr().err

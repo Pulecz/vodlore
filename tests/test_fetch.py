@@ -491,7 +491,7 @@ def test_fetch_clip_reports_progress_from_stats_lines(arch):
 HANDSHAKE = """\
 #!/usr/bin/env python3
 import os, sys, time
-go = sys.argv[1]
+go = sys.argv[-1]
 sys.stderr.write("size=     1KiB time=00:00:01.00\\r"); sys.stderr.flush()
 deadline = time.monotonic() + 20
 while not os.path.exists(go):          # the parent creates it on seeing line one

@@ -3,16 +3,18 @@
 import inspect
 import os
 import pty
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from tests.helpers import A, seed_archive
 from tests.test_update import env, expect_video, flat  # noqa: F401  (fixture)
-from vodlore import archive, cli, collections, db, export, fetch, trust
+from vodlore import archive, cli, collections, db, export, fetch, serve, trust
 
 
 @pytest.fixture
@@ -20,11 +22,12 @@ def copied(env, tmp_path):  # noqa: F811
     """An ordinary archive that comes from another computer: (its folder, the yt-dlp that would be started)."""
     root, yt = env
     shutil.copytree(root, tmp_path / "copied")
+    trust.forget(tmp_path / "copied")             # pytest gives the folder of a finished test to the next one
     return tmp_path / "copied", yt
 
 
 def tree(root):
-    return {p.relative_to(root): (p.lstat().st_mtime_ns, p.is_file() and p.read_bytes()) for p in root.rglob("*")}
+    return {p.relative_to(root): (p.lstat().st_mtime_ns, p.lstat().st_mode, p.is_file() and p.read_bytes()) for p in root.rglob("*")}
 
 
 def says(monkeypatch, answer):
@@ -93,21 +96,158 @@ def test_what_reads_asks_nothing_and_every_other_command_does(copied, monkeypatc
 
 def test_what_stands_out_is_said(copied, tmp_path, monkeypatch):
     root, _ = copied
+    (root / "vodlore.toml").write_text("[channel]\nurls = [\"https://www.youtube.com/@s/streams\", \"https://youtu.be/x\"]\n[translate]\nurl = \"http://localhost:11434\"\n"
+                                       "[parse]\nstopwords = \"mine/words.txt\"\n")
     assert trust.stands_out(root) == [], "an ordinary one"
-    (root / "vodlore.toml").write_text("[channel]\nurls = [\"https://example.org/a\", \"--exec=x\", \"http://example.org\"]\n[translate]\nurl = \"http://192.0.2.7:11434\"\n"
+    (root / "vodlore.toml").write_text("[channel]\nurls = [\"https://www.youtube.com/@s\", \"--exec=x\", \"http://example.org\"]\n[translate]\nurl = \"http://192.0.2.7:11434\"\n"
                                        "[ytdlp]\nextra_args = [\"--exec\", \"touch \\u001b[2J/tmp/x\"]\ncookies = \"secret-name.txt\"\n")
     (tmp_path / "elsewhere").mkdir()
     (root / "data/inside").symlink_to(root / "data/subs")
     for n in range(12):
         (root / f"data/out{n:02}").symlink_to("../../elsewhere")
     lines = trust.stands_out(root)
-    assert lines[0] == "yt-dlp gets options of its settings, and some options start programs: ['--exec', 'touch \\x1b[2J/tmp/x']"
-    assert lines[1] == "its settings name a file with cookies, and yt-dlp sends what stands in it"
-    assert [x.split(": ")[1] for x in lines[2:5]] == ["--exec=x", "http://example.org", "http://192.0.2.7:11434"]
-    assert lines[5] == f"a link that leads out of the folder: data/out00 leads to {tmp_path / 'elsewhere'}" and len(lines) == 16
+    assert lines[:2] == [f"yt-dlp gets this option of its settings, and some options start programs: {x}" for x in ("--exec", "touch ?[2J/tmp/x")]
+    assert lines[2] == "its settings name a file with cookies, and yt-dlp sends what stands in it"
+    assert [x.split(": ")[1] for x in lines[3:6]] == ["--exec=x", "http://example.org", "http://192.0.2.7:11434"]
+    assert lines[6] == f"a link that leads out of the folder: data/out00 leads to {tmp_path / 'elsewhere'}" and len(lines) == 17
     assert lines[-1] == "a link that leads out of the folder: 2 more" and not any("inside" in x or "secret-name" in x for x in lines)
     (root / "vodlore.toml").write_text("[channel\n")
     assert len(trust.stands_out(root)) == 11, "settings that can not be read hide nothing else"
+
+
+def test_the_last_option_is_not_cut_off(copied):
+    root, _ = copied
+    (root / "vodlore.toml").write_text("[ytdlp]\nextra_args = [" + ", ".join(f'"--option-{n:02}-{"x" * 60}"' for n in range(9)) + ", \"--exec\"]\n")
+    said = trust.stands_out(root)
+    assert len(said) == 10 and said[-1].endswith(": --exec")
+    (root / "vodlore.toml").write_text("[ytdlp]\nextra_args = [" + "\"-v\", " * 14 + "]\n")
+    assert len(trust.stands_out(root)) == 11 and trust.stands_out(root)[-1].endswith(": 4 more")
+
+
+@pytest.mark.parametrize("url", ["https://www.youtube.com.example.org/@s", "https://www.youtube.com@example.org/", "https://example.org\\\\@www.youtube.com/", "https://example.org/?https://www.youtube.com/",
+                                 "https://www.youtube.com", "HTTPS://example.org/", "http://www.youtube.com/@s", "ytsearch:bear", " https://www.youtube.com/@s"])
+def test_an_address_is_youtubes_from_the_first_sign_to_the_last(copied, url):
+    root, _ = copied
+    (root / "vodlore.toml").write_text(f"[channel]\nurls = [\"{url}\"]\n")
+    assert len(trust.stands_out(root)) == 1
+
+
+@pytest.mark.parametrize("url", ["http://localhost:11434.example.org/", "http://localhost:x@example.org/", "http://127.0.0.1.example.org/", "https://example.org/", "http://127.0.0.1:1@example.org"])
+def test_a_translator_on_another_computer_is_named(copied, url):
+    root, _ = copied
+    (root / "vodlore.toml").write_text(f"[translate]\nurl = \"{url}\"\n")
+    (said,) = trust.stands_out(root)
+    assert said == f"what was said goes to another computer to be translated: {url}"
+    for ours in ("http://localhost:11434", "http://127.0.0.1:11434/", "http://[::1]:8080", "https://localhost/x"):
+        (root / "vodlore.toml").write_text(f"[translate]\nurl = \"{ours}\"\n")
+        assert trust.stands_out(root) == []
+
+
+def test_a_list_of_words_outside_is_named(copied, tmp_path):
+    root, _ = copied
+    (tmp_path / "notes.txt").write_text("a secret line")
+    for name in (str(tmp_path / "notes.txt"), "../notes.txt", "data/../../notes.txt"):
+        (root / "vodlore.toml").write_text(f"[parse]\nstopwords = \"{name}\"\n")
+        assert trust.stands_out(root) == [f"a file outside of the folder is its list of words, and the site shows what stands in it: {name}"]
+    (root / "vodlore.toml").write_text("[parse]\nstopwords = \"a\\u0000b\"\n")
+    assert trust.stands_out(root) == []
+
+
+def test_every_setting_is_asked_about_or_harmless():
+    """A new key is on neither list and stops this test: does it do something with a file, a program or an address?"""
+    harmless = {
+        "site": {"title", "footer", "made_by", "streamer", "colors", "first_page", "hide_nights", "hold_days", "hold_minutes", "hold_returns", "hold_words",
+                 "keep_removed", "never_random", "not_said_most", "place_delay_days", "try",
+                 "streamer_page", "address", "links", "preview"},          # addresses that are only written into the pages
+        "channel": {"sub_lang", "title_date"}, "parse": {"collapse_gap", "censor_token"}, "export": {"gzip", "ctx_pad"}, "clips": {"max_height", "on_page"},
+        "translate": {"model", "into"}, "listen": {"keep_sound_gb"},
+        "ytdlp": {"sleep_min", "sleep_max", "halt_after_consecutive_rate_limits", "retry_none_days", "error_attempts"}}
+    for section, keys in archive.KNOWN_KEYS.items():
+        asked = trust.ASKED.get(section, set())
+        assert keys == asked | harmless.get(section, set()) and not asked & harmless.get(section, set()), section
+    assert trust.ASKED.keys() <= archive.KNOWN_KEYS.keys()
+
+
+READING = ("search bear", "status", "videos", "todo", "takeout suggest hotel", "check")
+
+
+def run(root, line):
+    try:
+        cli.main(["-C", str(root), *line.split()])
+    except SystemExit as e:
+        return str(e)
+
+
+def test_what_reads_changes_nothing(copied, monkeypatch):
+    root, _ = copied
+    conn = sqlite3.connect(root / "archive.db")
+    conn.execute("PRAGMA journal_mode=DELETE")            # connect() would switch it back, and close the file for others
+    conn.close()
+    (root / "archive.db").chmod(0o644)
+    monkeypatch.setattr(trust, "_terminal", lambda: False)
+    before = tree(root)
+    for line in READING:
+        assert "not opened on this computer" not in str(run(root, line)) and tree(root) == before, line
+    assert not trust.known(root)
+
+
+@pytest.mark.parametrize("how", ["link", "older", "journal", "link beside"])
+def test_what_reads_asks_where_opening_alone_would_change_something(copied, tmp_path, monkeypatch, how):
+    root, _ = copied
+    base = root / "archive.db"
+    if how == "link":
+        base.rename(tmp_path / "of another program.db")
+        base.symlink_to(tmp_path / "of another program.db")
+    elif how == "older":
+        base.unlink()
+        conn = sqlite3.connect(base)
+        conn.executescript(db.MIGRATIONS[0])
+        conn.execute("PRAGMA user_version = 1")
+        conn.close()
+    elif how == "journal":
+        (root / "archive.db-wal").write_bytes(b"x" * 100)
+    else:
+        (root / "archive.db-wal").symlink_to(tmp_path / "nothing")
+    monkeypatch.setattr(trust, "_terminal", lambda: False)
+    before, outside = tree(root), tree(tmp_path)
+    for line in READING:
+        said = run(root, line)
+        assert said.startswith(f"This archive was not opened on this computer yet: {root}\n  - archive.db ") and tree(root) == before and tree(tmp_path) == outside, line
+    says(monkeypatch, "no")
+    assert run(root, "status") == "Nothing was done." and tree(root) == before
+    if how == "older":
+        says(monkeypatch, "yes")
+        assert run(root, "status") is None and trust.known(root)
+
+
+def test_a_file_that_is_no_database_and_none_at_all(copied, monkeypatch):
+    root, _ = copied
+    monkeypatch.setattr(trust, "_terminal", lambda: False)
+    (root / "archive.db").write_bytes(b"no database at all " * 100)
+    assert "file is not a database" in run(root, "status")
+    (root / "archive.db").unlink()
+    assert "there is no such database" in run(root, "status") and not (root / "archive.db").exists()
+
+
+@pytest.mark.parametrize("how", ["out of the archive", "out of the site", "the site itself"])
+def test_a_site_with_a_link_that_leads_out_is_asked_about(copied, tmp_path, monkeypatch, how):
+    root, _ = copied
+    served = []
+    monkeypatch.setattr(serve, "run", lambda *a, **k: served.append(a))
+    monkeypatch.setattr(trust, "_terminal", lambda: False)
+    (root / "site/data").mkdir(parents=True)
+    (root / "site/index.html").write_text("x")
+    (root / "site/data/inside").symlink_to(root / "site/index.html")
+    assert run(root, "serve") is None and len(served) == 1
+    if how == "the site itself":
+        (root / "site").rename(tmp_path / "home")
+        (root / "site").symlink_to(tmp_path / "home")
+    else:
+        (root / "site/data/x").symlink_to(tmp_path if how == "out of the archive" else root / "data")
+    said = run(root, "serve")
+    assert "every program on this computer could read what a link in the site leads to: site" in said and len(served) == 1
+    trust.remember(root)
+    assert run(root, "serve") is None and len(served) == 2, "one's own may have links"
 
 
 def test_the_yes_lies_outside_and_is_of_one_place(copied, tmp_path, monkeypatch):
@@ -139,6 +279,11 @@ def test_an_archive_made_here_is_ones_own_unless_a_link_was_there(tmp_path, caps
     (tmp_path / "theirs").mkdir()
     (tmp_path / "theirs/data").symlink_to(tmp_path)
     assert not trust.known(archive.init_archive(tmp_path / "theirs", force=True))
+    (tmp_path / "quiet").mkdir()
+    (tmp_path / "quiet/yt-dlp.conf").write_text("--exec x")
+    capsys.readouterr()
+    assert not trust.known(archive.init_archive(tmp_path / "quiet", force=True)), "any file can be somebody else's, not only one that stands out"
+    assert "asks whose archive this is" in capsys.readouterr().out
 
 
 # --- also after a yes -------------------------------------------------------------------------
@@ -165,7 +310,7 @@ def test_a_word_that_is_a_path_stops_the_export(tmp_path, change):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["arch"] and not list(root.glob("x*"))
 
 
-@pytest.mark.parametrize("yid", ["../../../abc", "aaaaaaaaaa/", "short", "aaaaaaaaaaa\0/../../x", "aaaaaaaaaa\u00e9", b"aaaaaaaaaaa/x", ""])
+@pytest.mark.parametrize("yid", ["../../../abc", "aaaaaaaaaa/", "short", "aaaaaaaaaaa\0/../../x", "aaaa\0/../../", b"aaaaaaaaaa\0", "aaaaaaaaaa\u00e9", b"aaaaaaaaaaa/x", ""])
 def test_an_id_that_is_none_stops_every_command(tmp_path, yid):
     root, _, conn = seed_archive(tmp_path / "arch")
     db.connect(root / "archive.db").close()
@@ -190,6 +335,25 @@ def test_an_address_is_never_an_option(env, monkeypatch):  # noqa: F811
     fetch.fetch_clip(cfg, root, A, 1, 3, ytdlp=str(yt.bin))
     conn.close()
     assert len(yt.calls()) == 4 and all(c[-2] == "--" and "--quiet" in c[:-2] for c in yt.calls()), yt.calls()
+    assert all(c[0] == "--ignore-config" for c in yt.calls()), "or it takes options from a yt-dlp.conf in the archive"
+
+
+def test_nothing_starts_yt_dlp_but_the_two_that_give_it_no_other_settings():
+    src = Path(fetch.__file__).parent
+    starts = [(p.name, line.strip()) for p in sorted(src.glob("*.py")) for line in p.read_text(encoding="utf-8").splitlines()
+              if re.search(r"(subprocess\.\w+|Popen|exec\w*|spawn\w*|system)\(.*yt.?dlp", line)]
+    assert [name for name, _ in starts] == ["fetch.py"] * 2 and all("[ytdlp, OURS, *argv]" in line for _, line in starts), starts
+
+
+@pytest.mark.skipif(not shutil.which("yt-dlp"), reason="needs yt-dlp")
+def test_the_real_one_takes_nothing_from_a_file_in_the_folder(tmp_path, monkeypatch):
+    """Without a network: the option in the file prints a list and ends, and what comes behind "--" is no address."""
+    (tmp_path / "yt-dlp.conf").write_text("--list-extractors\n")
+    monkeypatch.chdir(tmp_path)
+    theirs = subprocess.run(["yt-dlp", "--", "nothing"], capture_output=True, text=True, timeout=60)
+    assert theirs.returncode == 0 and "\nyoutube\n" in theirs.stdout, "the file is read when nothing forbids it"
+    code, out, err = fetch.run_ytdlp(["--", "nothing"], timeout=60)
+    assert code != 0 and "youtube\n" not in out and "not a valid URL" in err
 
 
 def test_an_older_database_is_asked_too(tmp_path):

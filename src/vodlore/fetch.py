@@ -120,10 +120,15 @@ class RateLimitHalt(SystemExit):
 
 # --- subprocess boundary (injectable for tests) -----------------------------------
 
+# yt-dlp also takes options from a file yt-dlp.conf in the folder it is started in, so in the archive, which can be
+# somebody else's, and from the operator's own settings, which can hold a cookies line. Its options come from here alone (D-214).
+OURS = "--ignore-config"
+
+
 def run_ytdlp(argv, ytdlp="yt-dlp", timeout=None):
     """Run yt-dlp, capture output. Returns (returncode, stdout, stderr); with `timeout` (seconds) it is ended then, as a failure."""
     try:
-        p = subprocess.run([ytdlp, *argv], capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run([ytdlp, OURS, *argv], capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return 1, "", f"no end after {timeout} s"
     except FileNotFoundError:
@@ -137,7 +142,7 @@ def run_ytdlp_live(argv, on_line, ytdlp="yt-dlp"):
     ends its stats lines with a carriage return, so both \\r and \\n split). stdout
     is read on a thread so neither pipe can fill up and stall the child."""
     try:
-        p = subprocess.Popen([ytdlp, *argv], stdout=subprocess.PIPE,
+        p = subprocess.Popen([ytdlp, OURS, *argv], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE)
     except FileNotFoundError:
         raise SystemExit(f"{ytdlp}: not found - install yt-dlp (see docs/MANUAL.md "

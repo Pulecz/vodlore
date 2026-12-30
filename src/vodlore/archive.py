@@ -40,27 +40,36 @@ site/data/
 PRIVATE = ("data/private.toml", "data/desk.json", "data/suggestions/", "data/sending/")          # never in a commit (D-171)
 
 
-def _in_index(path):
-    """The names of the files in one of git's indexes; [] when there is none. Version 4 writes only what a name
-    does not have in common with the one before, so looking for a name in the bytes misses some."""
+INDEX_BYTES = 100_000_000        # of git's index, about a million files; an archive has some thousands
+NAME_BYTES = 4096                # of one name in it: what Linux takes as a path
+
+
+def _held(path):
+    """Which of PRIVATE one of git's indexes holds. Version 4 writes only what a name does not have in common with
+    the one before, so looking for a name in the bytes misses some. And so a small file can hold gigabytes of names:
+    each is compared and forgotten."""
+    if not path.exists():
+        return set()
     try:
-        data = path.read_bytes()
+        data = b""
+        if path.is_file() and path.stat().st_size <= INDEX_BYTES:
+            data = path.read_bytes()
     except OSError:
-        return []
+        pass
     for size in (20, 32):                                    # bytes of a checksum: SHA-1, or SHA-256
         try:
-            return _entries(data, size)
+            return {p for n in _names(data, size) for p in PRIVATE if n == p.encode() or p.endswith("/") and n.startswith(p.encode())}
         except (IndexError, ValueError, struct.error):
             continue
     ui.warn(f"{path} can not be read, so nobody knows whether git holds a private place")
-    return []
+    return set()
 
 
-def _entries(data, size):
+def _names(data, size):
     mark, version, count = struct.unpack(">4sLL", data[:12])
     if mark != b"DIRC" or version not in (2, 3, 4):
         raise ValueError("no index")
-    at, name, out = 12, b"", []
+    at, name = 12, b""
     for _ in range(count):
         begin, (flags,) = at, struct.unpack_from(">H", data, at + 40 + size)
         at += 42 + size + (2 if flags & 0x4000 else 0)
@@ -73,13 +82,14 @@ def _entries(data, size):
             if cut > len(name):
                 raise ValueError("no index")
         end = data.index(b"\0", at)
-        name = (name[:len(name) - cut] if version == 4 else b"") + data[at:end]
+        name = (name[:len(name) - cut] if version == 4 else b"") + data[at:min(end, at + NAME_BYTES + 1)]
+        if len(name) > NAME_BYTES:
+            raise ValueError("no index")
         if flags & 0xFFF != min(len(name), 0xFFF):
             raise ValueError("no index")
         at = end + 1 if version == 4 else begin + (end - begin + 8) // 8 * 8
         if name:                                         # none: it takes the place of an entry of the shared index, where the name stands
-            out.append(name.decode("utf-8", "surrogateescape"))
-    return out
+            yield name
 
 
 def git_tells(root):
@@ -88,8 +98,8 @@ def git_tells(root):
     git, out = Path(root) / ".git", []
     if not git.is_dir():
         return out
-    names = [n for f in (git / "index", *sorted(git.glob("sharedindex.*"))) for n in _in_index(f)]
-    if held := [p for p in PRIVATE if any(n == p or p.endswith("/") and n.startswith(p) for n in names)]:
+    found = {p for f in (git / "index", *sorted(git.glob("sharedindex.*"))) for p in _held(f)}
+    if held := [p for p in PRIVATE if p in found]:
         out.append(f"git holds {', '.join(held)}: exact private places, or a key. Take it out with  git rm -r --cached {' '.join(p.rstrip('/') for p in held)}  "
                    f"and commit. The older commits keep it, so this repository must never leave this computer.")
     try:
@@ -431,7 +441,8 @@ def init_archive(directory=".", force=False, fts=True):
         if (root / name).exists():
             raise SystemExit(f"{root} is already an archive ({name} exists) - "
                              f"init never overwrites; use a fresh directory")
-    if any(root.iterdir()) and not force:
+    empty = not any(root.iterdir())
+    if not empty and not force:
         raise SystemExit(f"{root} is not empty - pick an empty directory or "
                          f"re-run with --force to init here anyway")
 
@@ -453,7 +464,7 @@ def init_archive(directory=".", force=False, fts=True):
                     "created without the FTS accelerator (search stays identical, "
                     "just a bit slower at scale)")
     conn.close()
-    if not trust.stands_out(root):       # with --force there may be files of somebody else in it
+    if empty:                            # with --force there are files here, and maybe not ones of this person
         trust.remember(root)
 
     print(f"initialized archive in {root}")
@@ -461,4 +472,6 @@ def init_archive(directory=".", force=False, fts=True):
     print("                 or edit [channel] urls by hand, then run: vodlore discover")
     print(f"  archive.db     schema v{db.SCHEMA_VERSION}, FTS "
           + ("enabled" if fts_on else "disabled"))
+    if not empty:
+        print("There were files here before, so the first command that writes asks whose archive this is.")
     return root

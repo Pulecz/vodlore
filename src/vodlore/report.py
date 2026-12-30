@@ -241,8 +241,8 @@ def search(conn, cfg, query, year=None, date_range=None, limit=None, lang=None):
     return total
 
 
-def check(root, cfg=None):
-    """Doctor: config, overrides, DB, dirs, external tools, lock. Returns the
+def check(root, cfg=None, connect=None):
+    """Doctor: config, overrides, DB, dirs, external tools, lock. `connect` opens the database. Returns the
     number of hard failures (CLI exit code) - warnings don't fail."""
     from . import archive, db, export, overrides
     root = Path(root)
@@ -305,7 +305,7 @@ def check(root, cfg=None):
                            "never rebuild an existing archive's DB)")
     else:
         try:
-            conn = db.connect(dbp)
+            conn = (connect or db.connect)(dbp)
             (integrity,) = conn.execute("PRAGMA integrity_check").fetchone()
             if integrity == "ok":
                 ok("archive.db", f"schema v{db.SCHEMA_VERSION}, integrity ok, FTS "

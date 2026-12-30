@@ -247,6 +247,21 @@ def test_a_report_tells_the_team_and_hides_nothing(server):
     assert Browser(server).get("/ideas")[1]["gone"] == [], "the owner put it back"
 
 
+def test_a_file_of_changes_is_no_idea(server):
+    """It gets a yes as well. A report of it, and then its sender ignored, stopped the list of the team until the next sync."""
+    ben, ana = Browser(server).login("Ben"), Browser(server).login("Ana")
+    ben.post("/send", {"file": a_file()})
+    (row,) = ana.get("/waiting")[1]["rows"]
+    assert ana.post("/answer", {"id": row["id"], "yes": True})[0] == 200
+    for path, body in (("/report", {"why": "x"}), ("/want", {"on": True}), ("/answer", {"yes": False})):
+        assert ana.post(path, {"id": row["id"]} | body)[0] == 404, path
+    with server.write() as db:                           # one from before this was refused
+        db.execute("INSERT INTO reports (idea, person, why, at) VALUES (?, 'somebody', 'x', 1)", (row["id"],))
+    assert ana.get("/waiting")[1]["reported"] == []
+    assert ana.post("/ignore", {"person": row["person"], "on": True})[0] == 200
+    assert ana.get("/waiting")[0] == 200
+
+
 def test_who_is_ignored_is_not_told(server):
     ben, ana = Browser(server).login("Ben"), Browser(server).login("Ana")
     for name in ("One", "Two"):

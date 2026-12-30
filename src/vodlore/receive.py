@@ -254,10 +254,10 @@ class Receiver(ThreadingHTTPServer):
         return {"sent": n}
 
     def _there(self, db, asked):
-        """The id of an idea that the page shows."""
+        """The id of an idea that the page shows. A file of changes has a yes, too, and no page shows it."""
         i = asked.get("id")
         if not isinstance(i, str) or not (db.execute("SELECT 1 FROM known WHERE id=? AND id NOT IN (SELECT idea FROM gone)", (i,)).fetchone()
-                                          or db.execute("SELECT 1 FROM sent WHERE id=? AND state='yes'", (i,)).fetchone()):
+                                          or db.execute("SELECT 1 FROM sent WHERE id=? AND kind='idea' AND state='yes'", (i,)).fetchone()):
             raise No(404, "This idea is not there any more.")
         return i
 
@@ -316,7 +316,7 @@ class Receiver(ThreadingHTTPServer):
         waits = "FROM sent WHERE state='waiting'"
         rows = self._some(f"SELECT id, size {waits} ORDER BY was='new', at LIMIT ?", SHOWN)
         told = self.read("SELECT r.idea, COALESCE(k.name, json_extract(s.body, '$.name')), COALESCE(k.country, json_extract(s.body, '$.country')), r.why FROM reports r "
-                         "LEFT JOIN known k ON k.id=r.idea LEFT JOIN sent s ON s.id=r.idea WHERE r.idea NOT IN (SELECT idea FROM gone) AND r.person NOT IN (SELECT person FROM ignored) ORDER BY r.at LIMIT ?", SHOWN * WHYS)
+                         "LEFT JOIN known k ON k.id=r.idea LEFT JOIN sent s ON s.id=r.idea AND s.kind='idea' WHERE COALESCE(k.id, s.id) IS NOT NULL AND r.idea NOT IN (SELECT idea FROM gone) AND r.person NOT IN (SELECT person FROM ignored) ORDER BY r.at LIMIT ?", SHOWN * WHYS)
         reported = {}
         for i, name, country, why in told:
             if len(reported) == SHOWN and i not in reported:

@@ -43,7 +43,18 @@ def _open_archive(args):
     """(root, cfg, conn) for archive commands; caller wraps mutations in Lock."""
     root = archive.find_root(args.chdir)
     cfg = archive.load_config(root / archive.CONFIG_NAME)
-    return root, cfg, db.connect(root / "archive.db")
+    return root, cfg, _opener(args, root)(root / "archive.db")
+
+
+def _opener(args, root):
+    """How this command opens the database. One that only reads changes nothing in an archive that nobody said yes to;
+    where opening alone would change something, it asks first (D-199)."""
+    if args.func not in READS or trust.known(root):
+        return db.connect
+    if not (why := db.touched(root / "archive.db")):
+        return db.look
+    trust.ask(root, [why])
+    return db.connect
 
 
 def _apply_cookies(args, cfg):
@@ -358,7 +369,7 @@ def cmd_todo(args):
 
 def cmd_check(args):
     root = archive.find_root(args.chdir)
-    sys.exit(report.check(root) or None)
+    sys.exit(report.check(root, connect=_opener(args, root)) or None)
 
 
 def cmd_setup(args):
@@ -717,6 +728,8 @@ def main(argv=None):
     with archive.private(), ui.plain_output():
         if args.func not in READS or getattr(args, "lan", False):       # to everybody in the house goes what a link in it leads to
             trust.ask(archive.find_root(args.chdir))
+        elif args.func is cmd_serve and (links := trust.out_of_site(archive.find_root(args.chdir))):      # and to everybody on this computer
+            trust.ask(archive.find_root(args.chdir), links)
         args.func(args)
 
 

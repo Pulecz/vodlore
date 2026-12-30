@@ -90,7 +90,7 @@ def _days(conn, at):
 
 def _ask(channel, since, ytdlp):
     """[{"id", "url", "title", "views", "at", "seconds"}], the most watched first."""
-    code, out, err = run_ytdlp(["--ignore-config", "--flat-playlist", "--playlist-end", str(LOOKED_AT), "-J",
+    code, out, err = run_ytdlp(["--flat-playlist", "--playlist-end", str(LOOKED_AT), "-J",
                                 f"https://www.twitch.tv/{channel}/clips?filter=clips&range={since}"], ytdlp)
     try:
         rows = json.loads(out)["entries"] if code == 0 else None
@@ -114,7 +114,7 @@ class Unheard(Exception):
 def _words(clip, home, lang, ytdlp, vid2text):
     """Load one clip, hear it, delete it; its words stay as `<id>.srt`. False when Twitch refused."""
     with tempfile.TemporaryDirectory(prefix=".clip-", dir=home) as d:
-        code, _, _ = run_ytdlp(["--ignore-config", "--no-playlist", "--no-progress", "-f", "worst", "--max-filesize", str(CLIP_BYTES),
+        code, _, _ = run_ytdlp(["--no-playlist", "--no-progress", "-f", "worst", "--max-filesize", str(CLIP_BYTES),
                                 "-o", str(Path(d) / "clip.%(ext)s"), clip["url"]], ytdlp, timeout=CLIP_TIME)
         files = [f for f in Path(d).glob("clip.*") if f.suffix not in (".part", ".ytdl")]
         if code or len(files) != 1 or files[0].stat().st_size > CLIP_BYTES:         # yt-dlp knows the size only when it is told one

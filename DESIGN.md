@@ -638,13 +638,20 @@ its index, in all of its versions.
 archive go to yt-dlp, which has options that start programs, and a link in it leads a write
 wherever it points. Both are wanted in an own archive. So the first command that fetches,
 writes or deletes, the desk and the setup page ask once: is it yours, or from somebody you
-trust? Beside it stand `extra_args`, a cookies line, addresses that are not `https://`, and
-links that lead out. The yes lies outside of the archive, by its real path, in
-`~/.local/state/vodlore/`. Without a terminal the command stops and names `vodlore trust`.
-Search and the other commands that read ask nothing; `cli.READS` lists them, so a new
-command asks. `init` answers for the archive it makes. Also after a yes: a name from the
-database that leads out of `site/` ends the export, a stream id that YouTube would not give
-ends every command, and an address stands behind `--`.
+trust? Beside it stand each option of `extra_args`, a cookies line, addresses that are not
+YouTube's, a translator on another computer, a list of words outside of the folder, and
+links that lead out. A test holds the settings against this list, so a new one that does
+something with a file, a program or an address can not be forgotten. The yes lies outside of
+the archive, by its real path, in `~/.local/state/vodlore/`. Without a terminal the command
+stops and names `vodlore trust`. Search and the other commands that read ask nothing and
+change nothing (D-215): `db.look` opens the database as it lies there. Where opening alone
+would change something, because it is a link, older, or was not closed, they ask as well,
+and so does `serve` for a site with a link that leads out of it. `cli.READS` lists them, so
+a new command asks. `init` answers for the archive it makes in an empty folder, and for no
+other. yt-dlp gets its options from here alone (D-214): `fetch.run_ytdlp` forbids it every
+settings file, for each call. Also after a yes: a name from the database that leads out of
+`site/` ends the export, a stream id that YouTube would not give ends every command, and an
+address stands behind `--`.
 
 **Operational reality** (pacing model proven in another tool): YouTube
 throttles yt-dlp - the subtitle endpoint hardest. Rules that keep runs healthy:
@@ -3215,7 +3222,9 @@ Before either: a run there with what `make demo` makes, never with the real arch
 The site is files and nothing else. A host fits when it can hold them (one archive here:
 about 230,000 files, 5 GB; free plans often stop at 20,000 files), answers with a part of
 a file when asked for one (the street maps need that), and compresses JSON and JavaScript.
-A password for all is the host's own affair. Every address inside the site is relative, so
+A password for all is the host's own affair, and so is the limit that an open site needs: a
+search asks for about 70 small files at once, and a map file has up to 1.6 GB and is read in
+pieces (manual, "An open link"). Every address inside the site is relative, so
 it runs in any folder, and old links keep working when the old address points to the new
 one. The program that takes what people send (section 27) needs more: Python 3.12, a
 service that runs all the time, and a line in the web server. Without it the site is
@@ -3228,7 +3237,7 @@ whole, and changes come as files.
 | the archive | the whole folder, stopped timers first (manual, "Moving an archive") | the cookies file: it is the login of one person, and the next one makes their own |
 | the program | a checkout or the package | |
 | the server | an account of their own on it, then the old one is closed; or a new host | the private key of the one before |
-| the password for visitors | a new one, and the old one stops | |
+| the password for visitors, if there is one | a new one, and the old one stops | |
 | the login with Discord | a new application of their own: two values in the settings of the server | the secret of the old one |
 | the list of the team | goes along in `data/sending/`, the new person puts their own id on it | |
 
@@ -3570,7 +3579,7 @@ the dates of the revision that locked them.
 | D-131 | 2026-12-25 | A helper's file is refused whole when one field is not as the site writes it. A change that would show what is hidden can only be refused, and the desk tells the admin not to say why. A place the site shows already may be renamed where it stands | 24 | The file comes from a stranger, and a tool that repairs strangers' files has to guess. Ruled out: refusing every place within a zone (30 % of all places lie within 1 km of a night, D-123), leaving the refusal without a reason (the admin would try again by hand) |
 | D-132 | 2026-12-25 | A fan's list travels in its link as YouTube ids, seconds and lengths; the names come from the site. The list lives in the browser, on by default | 24 | No server, no account. Ruled out: names in the link (anybody could make the streamer's own site say anything), numbers of this archive instead of YouTube ids (shorter, but a saved list would mean nothing elsewhere) |
 | D-133 | 2026-12-25 | `vodlore listen`: heard words lie in `data/heard/`, apart from the captions, and where the file lies is the only mark of a heard stream. Captions of YouTube's win whenever they come; the site says "heard by a program". No cookies, whatever the settings say | 25 | owner's word, 2026-12-25; the rest waits for their yes to the numbers. Ruled out: `data/subs/`, where an `.srt` counts as written by hand and would beat YouTube's own (D-065); a column in the database for it, which could disagree with the file. Against it: a heard word that is wrong stands beside captions, only a small note tells them apart |
-| D-134 | 2026-12-25 | The streamer's team gets the finished site behind a password, never the archive's folder | 2, 15 | owner's word, 2026-12-25. The videos are public, the folder is not: it holds cookies and the exact nights that the site hides (D-123). Against it: they can look and not change anything |
+| D-134 | 2026-12-25 | (its password is gone since D-213) The streamer's team gets the finished site behind a password, never the archive's folder | 2, 15 | owner's word, 2026-12-25. The videos are public, the folder is not: it holds cookies and the exact nights that the site hides (D-123). Against it: they can look and not change anything |
 | D-135 | 2026-12-25 | The site speaks English and Korean first, one file of texts per language, the browser's language with a switch. The operator's own pages stay English | 17 | owner's word, 2026-12-25. Against it: nobody here reads Korean, so the team has to correct it once |
 | D-136 | 2026-12-25 | The public copy is a fresh repo with the code, the tests, the manuals and a cleaned design record; the journal and this history stay private. A script copies it by a fixed list and refuses a list of private words that lies outside both repos | 2 | Owner, 2026-12-25; D-105. Ruled out: the journal cleaned by hand (82 entries, each about one real archive). Against it: a stranger who carries it on sees the reasons only in the decisions |
 | D-137 | 2026-12-25 | The desk sorts streams: it writes `data/collections/`, `data/overrides.toml` and `data/diary/moments.toml` as a person would. Chapters corrected by hand are a whole list in `data/chapters/<id>.toml` that stands in the place of YouTube's. A stream put into a trip gets its day the way the trip counts so far, and no other day gets another number | 24 | Row T-073. Ruled out: a layer of single chapter corrections, because a renamed and moved chapter has nothing left to be known by; a button that numbers a trip anew, because its route is told by day. Against it: when YouTube's chapters change later, the list by hand still wins |
@@ -3649,6 +3658,9 @@ the dates of the revision that locked them.
 | D-210 | 2026-12-30 | `super -o x.xml` works without the whole streams: each moment is a file of its own beside the timeline, with 5 seconds more on both sides and with its sound. `.edl` stays with local streams | 18 | Owner, 2026-12-30: who can make a compilation "and later video edit them?" The archive holds no stream, so the timeline was empty, and it had no sound in any case. Ruled out: pointing to the clip cache, whose `.webm` files open in neither program and whose names say nothing; the whole streams, 10 GB each (D-008). Against it: each moment is encoded once more, and a folder has to travel with the timeline |
 | D-211 | 2026-12-30 | The first page has the small map beside the search again, and right under both the list, which begins with the newest stream; the doors stand beside the list, two by two. Changes D-206 | 17, 28 | Owner, 2026-12-30, on the page of D-206: the countries were only a bar, and the newest stream stood beside the search while the list below began with the second one. They looked at the real page with their own data before it was finished. Ruled out: the newest stream large and in the list as well, which is one stream twice; the doors between search and list, which push the list off the first screen. The first line of the list rises from 787 to 440 px at 1366 x 768, from 886 to 650 on a phone. Against it: the doors are smaller, and who came for the large picture finds a line |
 | D-212 | 2026-12-30 | The bottom of every page is a site map of what the archive has, and one page says how the site works: the idea in five steps, then a part for each page with examples to press | 17 | Owner, 2026-12-30: "we can also have manual of the page and site map on the footer". Ruled out: help in a window that opens by itself, by the owner; a page of help for each page, which nobody keeps true; the operator's manual on the site, which is for somebody else. Against it: one more page whose sentences can become untrue, and a test finds only a dead example |
+| D-213 | 2026-12-30 | The site is open to everybody who has the link: no password, `noindex` stays, and data files are counted for everybody together and for each address. Before that the page for the team and the minutes in which somebody asks to keep something out leave the site. Changes D-134 | 15, 28 | Owner, 2026-12-30: the password is a huge blocker for the people the site is made for. Ruled out: the password gone and nothing else, since the limit counted the name of the login, so there would be none; a login for each person, which is the blocker again; search engines let in, which nobody asked for. Against it: what is open once can not be taken back, no private place is entered yet (H-25), and people behind one address share a limit |
+| D-214 | 2026-12-30 | yt-dlp takes its options from `[ytdlp]` of the archive and from nowhere else: `--ignore-config` in the two functions that start it | 12 | Security review, 2026-12-30: it also reads a `yt-dlp.conf` in the folder it is started in, and people work inside the archive. Ruled out: the option in each call, which the next call forgets; a line about that file in the question, since a file that is not read needs none. Against it: who keeps a proxy in their own settings of yt-dlp has to write it into `extra_args`, or name that file there with `--config-locations` |
+| D-215 | 2026-12-30 | A command that only reads changes nothing in an archive without a yes, and asks where opening alone would change something. `init --force` in a folder with files is no yes. Extends D-199 | 12 | Security review, 2026-12-30: `status` in somebody else's archive brought the database up to date, also through a link to another program's. Ruled out: a question before every reading command, which is a question that people learn to press away. Against it: an older archive of one's own from another computer asks at `status` already |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in
