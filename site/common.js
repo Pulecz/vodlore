@@ -615,7 +615,7 @@ function changeButton(text, what, host) {
   b.type = "button";
   b.innerHTML = '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 10l.6-2.4L8.4 1.8l1.8 1.8-5.8 5.8z" ' +
     'fill="none" stroke="currentColor" stroke-width="1.4"></path></svg>';
-  b.append(text);
+  b.append(elem("span", "words", text));
   b.setAttribute("aria-expanded", "false");
   b.addEventListener("click", async () => {
     await loadLater("suggest.js");

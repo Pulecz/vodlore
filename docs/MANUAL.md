@@ -1537,8 +1537,9 @@ suggest_changes = true
 ```
 
 Beside each line on the Words page, each chosen moment and each place on the map stands then
-**Suggest a change**. "Suggest this moment" in the player can also be one more for a counter, or a
-challenge of the trip; a trip's page has **Suggest a challenge**. The helper corrects it, and the change waits in their browser, under "My
+**Suggest a change** (on a computer a pencil in the rows of the Words page). "Suggest this
+moment" in the player can also be one more for a counter, or a challenge of the trip; a trip's page
+has **Suggest a challenge**. The helper corrects it, and the change waits in their browser, under "My
 suggestions" on the Words page. **Save them as a file** writes a small file, for example
 `ana-2026-12-24.json`; they send it to you like any other file. Everybody who opens the site sees
 the buttons, but nothing reaches you unless somebody sends you a file.

@@ -96,6 +96,7 @@ header {
   border-bottom: 1px solid var(--line);
 }
 header h1 { margin: 0; min-width: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+#site-title { display: inline-block; padding: 2px 0; color: var(--fg); }
 header nav { display: flex; gap: 4px; font-size: 13px; }
 header nav a { padding: 4px 10px; border-radius: 6px; color: var(--muted); }
 header nav a[aria-current] {
@@ -786,9 +787,26 @@ a.pill span { color: var(--muted); }
 
 /* ---- a helper's change, and the box with all of them ---- */
 .rows .change { margin-left: auto; }
-@media (min-width: 641px) {      /* the button stands in the row, not under it */
-  .rows > li:has(> .change) > .said { flex-basis: 220px; }
-  .rows > li:has(> .change) > .meta { flex: 0 1 190px; }
+@media (min-width: 641px) {      /* one line for each: what was said has the room it needs, and the title is cut */
+  .rows > li:has(> .said) { display: grid; grid-template-columns: 88px 72px auto minmax(0, max-content) minmax(170px, 1fr) auto; }
+  .rows > li:has(> .said) > * { grid-column: 1 / -1; }
+  .rows > li > .said { grid-column: 4; }
+  .rows > li:has(> .said) > .when { grid-column: 1; }
+  .rows > li:has(> .said) > .at { grid-column: 2; }
+  .rows > li:has(> .said) > .play { grid-column: 3; }
+  .rows > li:has(> .said) > .meta { grid-column: 5; display: flex; justify-content: flex-end; white-space: nowrap; }
+  .rows > li:has(> .said) > .change { grid-column: 6; }
+  .meta > .stream-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .meta > .nth { flex: none; }
+}
+@media (min-width: 641px) and (hover: hover) {      /* a pencil, and its words when somebody points at it or comes to it with Tab */
+  .rows > li > .change:not(.done) { position: relative; min-width: 24px; justify-content: center; }
+  .rows > li > .change:not(.done) > .words {
+    position: absolute; right: -1px; top: -1px; bottom: -1px; padding: 1px 26px 1px 8px; border: 1px solid var(--accent); border-radius: inherit;
+    background: var(--field); white-space: nowrap; opacity: 0; pointer-events: none;
+  }
+  .rows > li > .change:not(.done):is(:hover, :focus-visible) > .words { opacity: 1; }
+  .rows > li > .change:not(.done) > svg { z-index: 1; }
 }
 .change-form { flex: 1 1 100%; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; background: var(--field); border: 1px solid var(--accent); border-radius: 8px; }
 .change-fields { display: flex; flex-direction: column; gap: 10px; }

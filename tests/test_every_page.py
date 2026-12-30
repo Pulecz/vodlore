@@ -63,7 +63,7 @@ def test_a_file_that_does_not_come_is_named(page, told_site, path):  # noqa: F81
         refused = {name: [lambda r: r.abort(), lambda r: r.fulfill(status=503), lambda r: r.fulfill(body="[1, 2")][n % 3]}
         page.goto(f"{told_site['url']}/{path}")
         page.wait_for_function("(name) => document.body.innerText.includes(name)", arg=name)
-        assert page.locator("header a").first.is_visible() and page.inner_text("#site-title") != "\u2026", name
+        assert page.locator("header nav a").first.is_visible() and page.inner_text("#site-title") != "\u2026", name
 
 
 def test_the_alert_says_what_and_tries_again(page, told_site):  # noqa: F811

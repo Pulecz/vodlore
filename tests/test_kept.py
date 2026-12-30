@@ -181,6 +181,53 @@ def test_switched_off_nothing_of_it_is_there(page, kept_site):  # noqa: F811
 
 # --- the helper ---------------------------------------------------------------------------------
 
+def test_a_row_of_the_words_page_is_one_line_and_its_button_a_pencil(browser, kept_site):  # noqa: F811
+    long = {v: {**x, "title": f"[Part 2] {'A very long title of a stream ' * 6}"} for v, x in json.loads((kept_site["root"] / "site/data/videos.json").read_text()).items()}
+    look = """(li) => { const q = (s) => li.querySelector(s), box = (s) => q(s).getBoundingClientRect(), name = q('.stream-name');
+      return { height: li.getBoundingClientRect().height, cut: name.scrollWidth > name.clientWidth, tip: name.title, said: box('.said').width, need: q('.said').scrollWidth,
+        part: box('.nth').right <= box('.change').left, words: getComputedStyle(q('.change .words')).opacity, room: box('.change').width }; }"""
+
+    def row(**more):
+        ctx = browser.new_context(**more)
+        pg = ctx.new_page()
+        pg.route("**/data/videos.json", lambda r: r.fulfill(json=long))
+        pg.goto(f"{kept_site['url']}/words.html?q=world")
+        li = pg.locator("#results li", has_text="hello")
+        li.wait_for()
+        return ctx, pg, li
+    for width in (1280, 3100):
+        ctx, pg, li = row(viewport={"width": width, "height": 900})
+        at = li.evaluate(look)
+        assert at["height"] < 45 and at["said"] > at["need"] - 1 and at["part"] and at["room"] < 32 and at["words"] == "0", (width, at)
+        assert at["cut"] == (width == 1280) and at["tip"].startswith("A very long title"), (width, at)
+        button = li.get_by_role("button", name="Suggest a change")
+        button.hover()
+        assert li.evaluate(look)["words"] == "1" and li.evaluate(look)["height"] == at["height"], "its words come, and nothing moves"
+        pg.mouse.move(0, 0)
+        li.locator(".play").focus()
+        pg.keyboard.press("Tab")
+        assert li.evaluate(look)["words"] == "1", "with the keyboard, too"
+        pg.keyboard.press("Enter")
+        pg.locator(".change-form").wait_for()
+        assert pg.locator(".change-form").bounding_box()["width"] > li.bounding_box()["width"] - 30, "the form has the whole row"
+        ctx.close()
+    ctx, pg, li = row(viewport={"width": 820, "height": 1100}, has_touch=True, is_mobile=True)
+    at = li.evaluate(look)
+    assert at["words"] == "1" and at["room"] > 80 and at["part"], "a finger can not point at it first"
+    ctx.close()
+
+
+def test_the_name_of_the_site_leads_to_the_first_page(page, kept_site):  # noqa: F811
+    for name in ("words", "stats", "moments", "map", "trip", "country", "index"):
+        goto(page, kept_site, f"{name}.html?c={'JP' if name == 'country' else 'trip1'}")
+        link = page.locator("header h1 a")
+        page.wait_for_function("document.getElementById('site-title').textContent !== '\\u2026'")
+        assert link.bounding_box()["height"] >= 24 and link.evaluate("(a) => getComputedStyle(a).color === getComputedStyle(document.body).color"), name
+        link.click()
+        page.wait_for_url("**/index.html")
+        page.locator("#videos > li").first.wait_for()
+
+
 def suggest_three(page, site):  # noqa: F811
     """A subtitle, a moment and a place, and the file that is saved of them."""
     goto(page, site, "words.html?q=world")

@@ -319,7 +319,9 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
 
   // The row says the day already; the part is said here, because its time counts from there.
   function titleOf(v) {
-    const { name, part } = streamName(v), el = elem("span", "meta", name);
+    const { name, part } = streamName(v), el = elem("span", "meta"), title = elem("span", "stream-name", name);
+    title.title = name;                    // a narrow row cuts it
+    el.append(title);
     if (part) el.append(elem("span", "nth", say("part {n}", { n: part })));
     if (v.heard) {
       const by = elem("span", "nth", say("heard by a program"));
