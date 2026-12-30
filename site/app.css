@@ -1106,8 +1106,8 @@ a.do-it:hover { text-decoration: none; filter: brightness(1.12); }
 .door > a { padding: 8px 12px 0; color: inherit; font-size: 14px; line-height: 1.35; font-weight: 700; overflow-wrap: anywhere; }
 .door > a:hover { text-decoration: none; }
 .door > .side-meta { display: block; padding: 0 12px 9px; font-size: 12px; }
-.door:last-child:nth-child(odd) { grid-column: 1 / -1; }                       /* one alone in its line fills it */
-.door:last-child:nth-child(odd) > :is(img, svg) { aspect-ratio: 16 / 6; }
+#doors > .door:last-child:nth-child(odd) { grid-column: 1 / -1; }                       /* one alone in its line fills it */
+#doors > .door:last-child:nth-child(odd) > :is(img, svg) { aspect-ratio: 16 / 6; }
 .door .side-meta a { position: relative; z-index: 1; display: inline-block; min-height: 24px; line-height: 24px; margin: -2px 0; text-decoration: underline; white-space: nowrap; }
 
 #newcomer { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -1244,8 +1244,8 @@ aside h2 { margin: 0; font-size: 16px; }
   #home > .beside-list > #newcomer { order: 3; }
   #hello, #newcomer, #doors { flex: none; }
   #doors { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-  .door:last-child:nth-child(odd) { grid-column: auto; }
-  .door:last-child:nth-child(odd) > :is(img, svg) { aspect-ratio: 16 / 9; }
+  #doors > .door:last-child:nth-child(odd) { grid-column: auto; }
+  #doors > .door:last-child:nth-child(odd) > :is(img, svg) { aspect-ratio: 16 / 9; }
   #hello { gap: 12px 20px; }
 }
 @media (min-width: 641px) and (max-width: 1073px) {     /* a tablet: the map beside the names of its trips */
@@ -1277,8 +1277,8 @@ aside h2 { margin: 0; font-size: 16px; }
   .door > :is(img, svg, .no-pic) { aspect-ratio: 16 / 7; }
   .door > a { padding: 6px 10px 0; line-height: 1.3; }
   .door > .side-meta { padding: 0 10px 7px; }
-  .door:last-child:nth-child(odd) { grid-column: 1 / -1; }
-  .door:last-child:nth-child(odd) > :is(img, svg) { aspect-ratio: 16 / 5; }
+  #doors > .door:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  #doors > .door:last-child:nth-child(odd) > :is(img, svg) { aspect-ratio: 16 / 5; }
   #home.asked #to-start, #home.typing #jump a { display: none; }
   #jump { order: -1; flex-basis: 100%; display: flex; gap: 8px; }
   #jump .pill { padding: 4px 12px; border-radius: 14px; font-size: 13px; }

@@ -1804,6 +1804,22 @@ def test_a_day_pressed_before_its_chapters_are_here_stays_open(page, told_site):
     assert page.url.endswith("&d=2025-04-20")
 
 
+def test_the_cards_of_all_trips_are_equal_and_say_what_is_still_to_come(page, told_site):
+    """The last of an odd number was as wide as the page, its picture blown up: a rule for the doors of the first page.
+    And a trip whose newest days still wait (D-107) had fewer streams here than on the first page, without a word."""
+    altered(page, told_site, "recap", lambda trips: trips | {"2": trips["2"] | {"later": 2}})
+    for width in (1366, 800, 390):
+        page.set_viewport_size({"width": width, "height": 800})
+        goto(page, told_site, "trip.html")
+        cards = page.locator(".trip-card")
+        cards.first.wait_for()
+        assert page.locator(".trip-grid").count() == 2 and cards.count() == 3, "two trips, and one series alone in its line"
+        assert len({round(cards.nth(i).bounding_box()["width"]) for i in range(3)}) == 1, width
+        assert cards.first.inner_text().endswith(" km. 2 newer videos will be counted here in some days.")
+        assert "newer" not in cards.nth(1).inner_text()
+    assert_clean(page)
+
+
 def test_trip_page_of_one_day_has_no_row_and_no_steps(page, told_site):
     recaps = json.loads((told_site["root"] / "site/data/recap.json").read_text())
     recaps["2"]["days"] = recaps["2"]["days"][:1]

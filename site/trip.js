@@ -100,8 +100,13 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
     }
     box.append(a, elem("span", "side-meta", t.days.length ? dateSpan(firstDay(t), lastDay(t)) : ""),
       elem("span", "card-lands", lands.length > 4 ? say("{names} and {n} more", { names: lands.slice(0, 3).join(", "), n: lands.length - 3 }) : lands.join(", ")),
-      elem("span", "side-meta", [t.days.length ? plural(t.days.length, "day") : "", plural(t.streams, "stream"), kilometres(t)].filter(Boolean).join(", ")));
+      elem("span", "side-meta", [[t.days.length ? plural(t.days.length, "day") : "", plural(t.streams, "stream"), kilometres(t)].filter(Boolean).join(", "), later(t)].filter(Boolean).join(". ")));
     return box;
+  }
+
+  // The newest days of a trip wait like its route does (D-107); the first page counts them at once.
+  function later(t) {
+    return t.later ? plural(t.later, "newer video will be counted here in some days.", "newer videos will be counted here in some days.") : "";
   }
 
   // --- one of them -------------------------------------------------------------------
@@ -112,8 +117,7 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
     byId("trip-when").textContent = [t.days.length ? dateSpan(firstDay(t), lastDay(t)) : "", t.countries ? countries(t.countries) : ""].filter(Boolean).join(", ");
     byId("trip-sums").replaceChildren(`${[say("{n} hours live", { n: Math.round(t.hours) }), plural(t.streams, "stream"), kilometres(t),
       t.words ? say("{n} words", { n: bigN(t.words) }) : ""].filter(Boolean).join(", ")}. `, hereLink(location.pathname, say(t.isTrip ? "All trips" : "All series"), "to-all"));
-    byId("trip-note").textContent = t.later
-      ? plural(t.later, "newer video will be counted here in some days.", "newer videos will be counted here in some days.") : "";
+    byId("trip-note").textContent = later(t);
     const like = all.filter((x) => x.isTrip === t.isTrip), at = like.indexOf(t);
     const many = like.length > 1;
     byId("trip-before").replaceChildren(...(many ? [neighbour(like[at + 1], false, t.isTrip)] : []));
