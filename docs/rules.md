@@ -1,6 +1,6 @@
 # Rules of the standard, full text
 
-Written by `make adopt` and `make upgrade` from llm_vibecoding_standard v2.42.0, never by hand: an
+Written by `make adopt` and `make upgrade` from llm_vibecoding_standard v2.43.1, never by hand: an
 upgrade rewrites it, and refuses while the sum on its last line does not match (FORCE=1 overwrites). A
 project's own rules go in CLAUDE.md's hard rules or in DESIGN. CLAUDE.md names each rule in one line; the
 text here is the rule. Never import this file into CLAUDE.md with `@` and never put it under
@@ -74,7 +74,8 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   repository, and "why not <closest tool> plus a small extension" is answered in a research doc or a section
   1 line, before the first spike or tier 2/3 work. Many unrelated hits (mods, clones, bots) become cluster
   rows with the filter that formed them, the closest tools still a row each; where nothing comparable can
-  exist (an icon, one machine's config), the line reads `Searches: none run (<reason>)`. `docs-check` notes a
+  exist (an icon, one machine's config), the line reads `Searches: none run (<reason>)`. Where a person will look
+  at what a tool makes (a page, a report, a picture), they see one before the tool is chosen. `docs-check` notes a
   spike's `RUN.md` or `RESULTS.md` being added while section 1 has no `Searches:` line (check 17).
   Reason: 2026-10-21, a closest tool named by the first search was dropped from the table, and five spikes
   ran before the owner found it.
@@ -753,9 +754,14 @@ text here is the rule. Never import this file into CLAUDE.md with `@` and never 
   Next blocking spike: Sn <name>   (code profile only)
   Commits: <hash> tier N <subject> ...
   Failures: <POSTMORTEM entries written this session>
+  Clear: safe | not yet, only in this chat: <what>   (at the end of a finished plan)
   Estimates: <step> ~E min, work W, wait V; ...   (one per plan step, the mod's numbers)
   ```
+  `Clear:` tells the owner whether `/clear` loses anything. What is only in the chat, an open proposal or an idea
+  for later, is first written into the file it belongs to and committed; then the line reads `safe`. Each call
+  reads the whole conversation again, so a new plan starts better in an empty one; work that goes straight on
+  takes `/compact`.
   Reason: plans ending in a "Session close block" step left the progress band short of done, and final
   messages ran a median 52 rows (2026-10-07, 2026-12-04).
 <!-- /rule -->
-<!-- sum: 0839556196a8525688f381782a86adf6ca261aaf9ef6df34cfd95b3d67ddf64e -->
+<!-- sum: 51e8b899d268963fae45406118fb152e58ead8cf80663b50d8110fcde4eae112 -->

@@ -57,6 +57,7 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
     byId("year-cards").replaceChildren(...all.map((y, i) => yearCard(y, all.length > 4 && i < large)));
     numbers = await allNumbers(meta, videos, trips, counters, placed);
     byId("years-sums").replaceChildren(numbers.strip);
+    byId("years-life").replaceChildren(numbers.stats.life ? lifeBox(numbers.stats, videos, meta.site.title || say("Archive")) : "");
     byId("years-numbers").replaceChildren(...numbers.boxes);
     if (location.hash === "#years-numbers") byId("years-numbers").scrollIntoView();      // they came after the browser had looked for them
     if (!byId("years-all").hidden) byId("year-note").textContent = numbers.note;

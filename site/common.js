@@ -272,13 +272,14 @@ function mountPage(meta, page, collections) {
   mountThemeToggle(document.getElementById("theme-toggle"));
   if (features.random !== false && (meta.moments || meta.chapters)) mountRandom(meta);
   document.getElementById("theme-toggle").before(languageButton());
+  if (meta.live) loadLater("live.js").then(() => mountLive(meta.live));
   if (features.send === true && new URLSearchParams(location.search).has("login")) (typeof loginFailed === "function" ? Promise.resolve() : loadLater("send.js")).then(() => loginFailed());
 }
 
 // The bottom of every page: what this archive has, in groups, and how it works (D-212). `own`: the operator's links.
 // Beside the map is room for the last group only. The list of streams has the address of its tab, which is another one where the globe opens first.
 function siteMap(meta, collections, own) {
-  const some = Object.values(collections), nav = elem("nav", "site-map"), help = [["help.html", say("How this site works")], meta.feed && [meta.feed, say("New streams as a feed")]];
+  const some = Object.values(collections), nav = elem("nav", "site-map"), help = [["help.html", say("How this site works")], features.send === true && meta.countries && ["country.html?idea", say("Send an idea")], meta.feed && [meta.feed, say("New streams as a feed")]];
   const groups = document.body.classList.contains("map-page") ? [["", help]] : [
     [say("Find"), [[document.querySelector("header nav a").getAttribute("href"), say("Streams")], ["words.html", say("Words")], meta.moments && ["moments.html", say("Moments")]]],
     [say("Places"), [meta.countries && ["map.html?v=countries", say("The countries")], some.some((c) => c.has_geo) && ["map.html?v=trips", say("Trips on the map")],

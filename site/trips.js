@@ -13,7 +13,7 @@ async function loadTrips(collections, videos) {
   if (!data) return none;
   const trips = Object.entries(data.trips).map(([cid, t]) => ({
     cid: Number(cid), slug: collections[cid].slug, title: collections[cid].title,
-    bbox: collections[cid].bbox, tiles: collections[cid].has_tiles === 1,
+    bbox: collections[cid].bbox, tiles: collections[cid].has_tiles === 1 && collections[cid].tiles,
     facts: tripFacts(t, videos), ...t,
   })).sort((a, b) => b.facts.last.localeCompare(a.facts.last));
   return { trips, land: data.land || [] };

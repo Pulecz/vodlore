@@ -5,7 +5,7 @@
 
 const AHEAD = 3;            // goals shown before "9 more"
 
-// `placed` is data/places.json or {}. Returns {strip, boxes, note}.
+// `placed` is data/places.json or {}. Returns {stats, strip, boxes, note}.
 async function allNumbers(meta, videos, trips, counters, placed) {
   const [stats, achieved] = await Promise.all([loadData("stats.json"), meta.achievements ? loadData("achievements.json") : []]);
   const hours = (n) => say("{n} h", { n: Math.round(n) }), told = placed.told || [0, 0], boxes = [];
@@ -100,7 +100,7 @@ async function allNumbers(meta, videos, trips, counters, placed) {
     boxes.push(countBox(c, c.n, rows, { at, link: c.every && pageLink(words(), say("said {n} times", { n: c.n })) }));
   }
 
-  return { strip, boxes, note: say("Counted when this site was last built.") + (stats.silent
+  return { stats, strip, boxes, note: say("Counted when this site was last built.") + (stats.silent
     ? ` ${say("A video without captions counts for hours and not for words ({n} of {all}).", { n: stats.silent, all: stats.videos })}` : "") };
 }
 

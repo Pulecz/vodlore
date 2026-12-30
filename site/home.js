@@ -35,6 +35,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     meta.countries ? loadData("places.json") : null, meta.countries ? loadData("world.json", null) : null]);
   setMode();
   if (noted) theWay(document.getElementById("the-way"));
+  if (noted && features.send === true) for (const id of ["give", "to-idea"]) document.getElementById(id).hidden = false;
   const newest = newestStream(), seen = new Set([newest]);       // no picture stands twice on the first screen
   hello();
   const { trips, land } = await loadTrips(collections, videos);

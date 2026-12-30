@@ -118,6 +118,36 @@ def test_from_a_thought_to_the_page_of_everybody(people, front, arch):  # noqa: 
     assert country(ben, front).locator(".waits").count() == 0, "a no is not explained"
 
 
+@pytest.mark.parametrize("width", [1366, 390])
+def test_from_the_first_page_to_the_form(people, front, arch, width):  # noqa: F811
+    """T-181: which country, then its page, and there the form, also when Discord comes between."""
+    ben = people("Ben", viewport={"width": width, "height": 844})
+    ben.goto(front.site)
+    ben.locator("#videos > li").first.wait_for()
+    ben.locator("#give a:visible, #to-idea:visible").click()
+    ben.get_by_role("heading", name="An idea for which country?").wait_for()
+    assert "log in with Discord" in ben.locator("#country-page > .hint").inner_text() and ben.locator("#country-page section h2").first.inner_text() == "Where next?"
+    assert ben.locator("#country-page section").first.locator("li").all_inner_texts() == ["Georgia\n1 idea, said on stream 2 times", "Bhutan\nsaid on stream once"]
+    ben.get_by_role("searchbox", name="the name of a country").press_sequentially("portu")
+    ben.keyboard.press("Enter")
+    ben.wait_for_url("**/country.html?c=PT#have-idea")
+    ben.wait_for_function("document.activeElement.id === 'have-idea'")
+    shown = "(e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }"
+    assert ben.locator("#have-idea").evaluate(shown) and ben.locator(".sending form").count() == 0, "nobody is sent to Discord without a press"
+    ben.keyboard.press("Enter")
+    ben.locator(".sending form").wait_for()                  # over Discord and back
+    ben.goto(front.site + "country.html?idea")
+    ben.get_by_role("link", name="Georgia").first.click()
+    ben.locator(".sending form").get_by_label("What is it called?").wait_for()       # logged in: at once
+    assert ben.evaluate("document.activeElement.closest('.sending form') !== null")
+    lines = ben.locator(".sending form").evaluate("(f) => [...f.children].map((e) => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return [b.top, b.bottom]; })")
+    assert all(below[0] >= above[1] - 1 for above, below in zip(lines, lines[1:])), "no line of the form lies on another"
+    box, name = ben.locator("label.tick input").bounding_box(), ben.locator("label.tick").evaluate("(e) => { const r = document.createRange(); r.selectNodeContents(e.lastChild); return r.getBoundingClientRect().x; }")
+    assert 0 < name - box["x"] - box["width"] < 20, "the box stands beside its words"
+    assert ben.evaluate("document.documentElement.scrollWidth") <= width
+    assert_clean(ben)
+
+
 def test_a_sight_of_the_travel_guide_becomes_an_idea(people, front, arch, monkeypatch):  # noqa: F811
     root, cfg, conn = arch
     monkeypatch.setattr(guide, "_all", lambda: {"JP": [guide.Sight("JP", 35.0, 135.77, 8, "Moss Garden", "Green in every shade.", "Kyoto/West")]})

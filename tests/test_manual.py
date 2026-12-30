@@ -23,7 +23,7 @@ def cell(row, column=1):
 
 @pytest.mark.parametrize("section, key", sorted((s, k) for s, keys in archive.KNOWN_KEYS.items() for k in keys))
 def test_every_setting_is_in_the_manual(section, key):
-    written = rf"`(?:\[{section}\] )?{key}(?: = [^`]*)?`|^(?:# )?{key} +=|^\[\[?{section}\.{key}[\].]"
+    written = rf"`(?:\[{section}\] )?{key}(?: = [^`]*)?`|^ *(?:# )?{key} +=|^\[\[?{section}\.{key}[\].]"
     assert re.search(written, MANUAL, re.M), f"[{section}] {key}: nobody learns of it"
 
 

@@ -57,7 +57,7 @@
 
   if (lands.length) {
     part(say("The countries"), [say("On the globe every visited country has a colour. Press one to see its towns, its streams and what was seen there.")],
-      [["map.html?v=countries", say("Open the globe")], ...lands.slice(0, 2).map((r) => [`country.html?c=${r.code}`, naming(r.code, r.name), plural(r.n, "stream")])]);
+      [["map.html?v=countries", say("Open the globe")], ["map.html?v=countries&by=streams", say("Most visited"), say("from cold to hot")], ...lands.slice(0, 2).map((r) => [`country.html?c=${r.code}`, naming(r.code, r.name), plural(r.n, "stream")])]);
   }
 
   if (meta.recap || drawn) {

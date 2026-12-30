@@ -292,6 +292,27 @@ test("countryRows: visited, only passed through, or still to go, by the end of a
   assert.ok(!name("CD", "Dem. Rep. Congo").includes("Rep."));
 });
 
+test("heatOf: five steps from cold to hot, the same in every year", () => {
+  assert.deepEqual([0, 1, 2, 3, 9, 10, 29, 30, 99, 100, 714].map(L.heatOf), [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5]);
+  assert.equal(L.HEAT.length, 5);
+});
+
+test("countryRows: up to a day, as the journey asks", () => {
+  const videos = { 1: { date: "2024-05-02", dur: 60 }, 2: { date: "2024-05-03", dur: 60 } }, list = [["KR", "South Korea", "Asia", 1, [1, 2], []]];
+  assert.deepEqual(["2024-05-01", "2024-05-02", "2024-05-03"].map((day) => L.countryRows(list, videos, day)[0].n), [0, 1, 2]);
+});
+
+test("arrivalsOf: one for each time that another country comes, in the order of the days", () => {
+  const on = (...days) => Object.fromEntries(days.map((date, i) => [i + 1, { date, dur: 60 }]));
+  const say = (countries, videos) => L.arrivalsOf(countries.map(([c, ids]) => [c, c, "Asia", 1, ids, []]), videos).map((s) => `${s.code}${s.first ? "*" : ""} ${s.v} ${s.day.slice(8)}`);
+  assert.deepEqual(say([["KR", [1, 2, 4]], ["JP", [3]]], on("2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04")), ["KR* 1 01", "JP* 3 03", "KR 4 04"]);
+  assert.deepEqual(say([["KR", [1, 3]], ["JP", [2, 4]]], on("2024-01-01", "2024-01-02", "2024-01-02", "2024-01-03")), ["KR* 1 01", "JP* 2 02"], "on the day of a flight the old country is first");
+  assert.deepEqual(say([["AT", [1, 2]], ["DE", [2]]], on("2024-01-01", "2024-01-02")), ["AT* 1 01", "DE* 2 02"], "a stream over a border");
+  assert.deepEqual(say([["DE", [2]], ["AT", [1, 2]]], on("2024-01-01", "2024-01-02")), ["AT* 1 01", "DE* 2 02"], "whatever stands first in the file");
+  assert.deepEqual(say([["KR", [1, 2, 9]]], { 1: { date: null, dur: 60 }, 2: { date: "2024-01-01", dur: 60 } }), ["KR* 2 01"], "none without a day, and none that is not on the site");
+  assert.deepEqual(say([], {}), []);
+});
+
 test("ownCount: the newest own count by the end of a year, or none", () => {
   const own = [[12, "2022-05-06"], [19, "2023-07-08", 7, 65], [40, "2024-09-10", 9, 4321]];
   assert.deepEqual(L.ownCount(own), { n: 40, day: "2024-09-10", v: 9, t: 4321 });

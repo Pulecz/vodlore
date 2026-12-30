@@ -15,7 +15,7 @@ vodlore never contacts a tile host itself: `vodlore tiles` runs the `pmtiles` to
 a source the operator names (D-039).
 """
 
-import json, math, os, struct, subprocess
+import filecmp, hashlib, json, math, os, re, struct, subprocess
 from pathlib import Path
 
 from . import ui
@@ -134,6 +134,60 @@ def trip_inputs(trip):
     return lines, points
 
 
+# --- the name on the site ----------------------------------------------------------
+
+def _on_site(paths, stem):
+    """Those of the export's paths that are this map, under whatever name. No slug has a dot in it."""
+    return sorted(p for p in paths if re.fullmatch(rf"data/tiles/{re.escape(stem)}(\.[0-9a-f]{{8}})?\.pmtiles", p))
+
+
+def identity(st):
+    """What tells one state of a large file from another without reading it."""
+    return f"file:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}"
+
+
+def names(tiles, root, state, site):
+    """{file in data/tiles/: its name on the site} for what `coverage` lets through. The name has eight letters of
+    the file's sum, so a map that changes gets a new one: a browser and a server keep pieces of a map for a day, and
+    a page that put pieces of two together had no map at all (D-219). A map that is on the site already and is the
+    same keeps its name, since a new name is a new upload, of 1.6 GB for a long trip. `state` is what the export
+    wrote so far. Says which old file is not needed any more."""
+    out = {}
+    for name in (tiles["world"], tiles["satellite"], *tiles["corridors"].values()):
+        if name:
+            src, stem = Path(root) / TILES / name, name.removesuffix(".pmtiles")
+            there = _on_site(state, stem)
+            out[name] = _kept(src, there, state, site) or f"{stem}.{_sum(src)}.pmtiles"
+            for old in there:
+                if old != f"data/tiles/{out[name]}":
+                    print(f"export: the map {name} changed, so it has a new name on the site: {out[name]}. The old one, {old}, is not on the site any more. "
+                          "If it was uploaded, take it off the server: a day after the upload, for pages that are open, or at once when a place was hidden since")
+    return out
+
+
+def _sum(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()[:8]
+
+
+def _kept(src, there, state, site):
+    """The name under which exactly this file is on the site, or None."""
+    now = identity(src.stat())
+    for rel in there:
+        if state[rel] == now:
+            return Path(rel).name
+    for rel in there or [f"data/tiles/{src.name}"]:                 # nothing written down: what lies there is asked
+        file = Path(site) / rel
+        if not file.is_file():
+            continue
+        if file.samefile(src):                                      # one file by a hard link, so both have changed
+            if not there:
+                return file.name
+        elif filecmp.cmp(src, file, shallow=False):                 # a copy of the archive, or put back
+            return file.name
+    return None
+
+
 # --- the export's check ------------------------------------------------------------
 
 def _hidden_cells(conn, cid, trip, hide):
@@ -194,8 +248,9 @@ def coverage(root, trips, conn, hide=True):
         boxes = (_rects(json.loads(region.read_text(encoding="utf-8")))
                  if region.is_file() else [head["bounds"]])
         if (_too_many(boxes, corridor_cells(*trip_inputs(trip))) if region.is_file() else hidden and _in_cells(_hidden_cells(conn, cid, trip, hide), boxes)):
+            gone = ", ".join(_on_site((p for (p,) in conn.execute("SELECT path FROM export_state")), slug)) or f"{TILES / slug}.pmtiles, or with eight letters before .pmtiles,"
             ui.warn(f"{tiles.relative_to(root)} covers more than the trip shows today, so its shape can tell what is hidden: a private place, a night, a way that was "
-                    f"taken out. It is NOT on the site any more; if it was uploaded, take data/tiles/{tiles.name} off the server. `vodlore tiles {slug} --source ...` cuts a new one")
+                    f"taken out. It is NOT on the site any more; if it was uploaded, take {gone} off the server. `vodlore tiles {slug} --source ...` cuts a new one")
             continue
         outside = [m["name"] or f"{m['lat']:.4f},{m['lng']:.4f}" for m in trip["markers"]
                    if not any(_inside(m["lng"], m["lat"], b) for b in boxes)]

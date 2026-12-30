@@ -181,7 +181,7 @@ class Writer:
         (inode, size, mtime), never hashed: reading a 1.5 GB corridor on every export
         is the cost the sha gate exists to avoid (D-047). No .gz sibling."""
         st = Path(src).stat()
-        ident = f"file:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}"
+        ident = tiles_mod.identity(st)
         self._named(rel)
         if self.dry:
             if self.state.get(rel) != ident:
@@ -283,6 +283,7 @@ def stopwords(cfg, root):
 def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     trips = geo_mod.build(conn, limit, nights.on(cfg))  # rebuilt every run: a few sha-gated files per trip
     tiles = tiles_mod.coverage(root, trips, conn, nights.on(cfg))  # fails before anything is written
+    maps = tiles_mod.names(tiles, root, w.state, w.site)
     colours = site_colours(cfg)  # so does a bad [site.colors]
     preview.picture(cfg.site)
     feed.address(cfg.site)
@@ -298,7 +299,7 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     stopset = stopwords(cfg, root)
     shown, large = pictures.ready(conn, root), pictures.ready(conn, root, pictures.LARGE)
     never, unasked = takeout.never_random(cfg), takeout.not_said_most(cfg)
-    chapters = _emit_singles(conn, w, trips, tiles, root / tiles_mod.TILES, never, {v: 2 if v in large else 1 for v in shown}, hold, cfg.site)
+    chapters = _emit_singles(conn, w, trips, tiles, maps, root / tiles_mod.TILES, never, {v: 2 if v in large else 1 for v in shown}, hold, cfg.site)
     for vid, path in shown.items():
         w.link(f"data/pictures/{vid}.jpg", path)
     for vid, path in large.items():
@@ -348,10 +349,12 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
             "ctx_pad": cfg.ctx_pad, "tokenizer_rev": REV, "page_occ": PAGE_OCC, "index": index}
     if doors := preview.doors(cfg.site):
         meta["doors"] = doors
+    if cfg.live:
+        meta["live"] = cfg.live  # where the channel is live; whether it is now stands in live.json, which the server writes (D-218)
     if tiles["world"]:
-        meta["world_tiles"] = tiles["world"]  # the globe base under data/tiles/ (D-068)
+        meta["world_tiles"] = maps[tiles["world"]]  # the globe base under data/tiles/ (D-068)
     if tiles["satellite"]:
-        meta["satellite_tiles"] = tiles["satellite"]  # D-096
+        meta["satellite_tiles"] = maps[tiles["satellite"]]  # D-096
     if shown:
         meta["pictures"] = len(shown)
     if large:
@@ -489,7 +492,7 @@ def diary_pending(conn, site_dir, limit, cfg=None):
             or meta.get("diary_rev") != _diary_rev(_diary(conn, limit, cfg, Path(site_dir).parent)))
 
 
-def _emit_singles(conn, w, trips, tiles, tdir, quiet, shown, hold, site):
+def _emit_singles(conn, w, trips, tiles, maps, tdir, quiet, shown, hold, site):
     videos, timeline, titles, blocked = {}, {}, [], takeout.blocked_of(conn)
     into = translated.of_site(conn)
     for vid, yid, title, date, dur, rm, subs_path, cuts, held in conn.execute(
@@ -545,9 +548,8 @@ def _emit_singles(conn, w, trips, tiles, tdir, quiet, shown, hold, site):
     small = trips_mod.build(conn, trips)  # the home and Words pages' own trip file (D-087)
     if small:
         w.emit("data/trips.json", dumps(small))
-    for name in [tiles["world"], tiles["satellite"], *tiles["corridors"].values()]:  # also before it
-        if name:
-            w.link(f"data/tiles/{name}", tdir / name)
+    for name, public in maps.items():  # also before it
+        w.link(f"data/tiles/{public}", tdir / name)
     collections = {}
     for cid, slug, title, kind, color, sort in conn.execute(
             "SELECT id, slug, title, kind, color, sort FROM collections ORDER BY id"):
@@ -561,7 +563,8 @@ def _emit_singles(conn, w, trips, tiles, tdir, quiet, shown, hold, site):
             entry["bbox"] = trips[cid]["bbox"]
             entry["geo_rev"] = trips[cid]["rev"]  # also a cache key for the map page
             if cid in tiles["corridors"]:
-                entry["has_tiles"] = 1  # data/tiles/<slug>.pmtiles (D-068)
+                entry["has_tiles"] = 1
+                entry["tiles"] = maps[tiles["corridors"][cid]]  # below data/tiles/ (D-068, D-219)
         collections[str(cid)] = entry
     w.emit("data/collections.json", dumps(collections))
     return titles

@@ -81,24 +81,7 @@ client = {client}      # "Application ID" at discord.com/developers
 server = {server}      # number of the Discord server: only its members can send
 port = 8437
 """
-SERVICE = """\
-[Unit]
-Description=What people send to the site
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-ExecStart=/usr/bin/python3 -I /etc/vodlore-receive/receive.pyz /etc/vodlore-receive/receive.toml
-LoadCredential=discord-secret:/etc/vodlore-receive/discord-secret
-DynamicUser=yes
-StateDirectory=vodlore-receive
-StateDirectoryMode=0700
-Restart=on-failure
-RestartSec=5
-MemoryMax=128M
-Environment=MALLOC_ARENA_MAX=2
-TasksMax=200
-LimitNOFILE=1024
+HARD = """\
 CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -122,7 +105,26 @@ RestrictSUIDSGID=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
-UMask=0077
+"""
+SERVICE = f"""\
+[Unit]
+Description=What people send to the site
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I /etc/vodlore-receive/receive.pyz /etc/vodlore-receive/receive.toml
+LoadCredential=discord-secret:/etc/vodlore-receive/discord-secret
+DynamicUser=yes
+StateDirectory=vodlore-receive
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+MemoryMax=128M
+Environment=MALLOC_ARENA_MAX=2
+TasksMax=200
+LimitNOFILE=1024
+{HARD}UMask=0077
 
 [Install]
 WantedBy=multi-user.target

@@ -2,7 +2,7 @@
 // countries visited (countries.js).
 // The map library is in vendor/, the tile files are read by globe.js: everything comes from this host.
 // The lists, the switches and the years lie on the map; on a phone they are a sheet at its lower end (D-207).
-// URL params (?c= trip slug, &d= day, &q= a word said on it; ?v=trips; ?v=countries, &y= year) are the permalink
+// URL params (?c= trip slug, &d= day, &q= a word said on it; ?v=trips; ?v=countries, &y= year, &by=streams) are the permalink
 // API - never rename them.
 "use strict";
 
@@ -45,9 +45,10 @@ const TURN = 4;         // degrees a second when the globe turns
   const said = new Map();     // video id -> [[seconds, word], ...]
 
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const countries = meta.countries ? mountCountries({ videos, css, year: params.get("y"),
-    onYear: (y) => { countriesUrl(y); tellPull(); }, boxes: { side: byId("days"), bar: byId("years"), play: byId("play-years"),
-      slider: byId("year"), at: byId("year-at"), said: byId("year-said"), passedKey: byId("passed-key") } }) : null;
+  const countries = meta.countries ? mountCountries({ videos, css, year: params.get("y"), most: params.get("by") === "streams", far: () => farZoom(),
+    onYear: (y) => { countriesUrl(y); tellPull(); }, onPlay: () => { if (globe) globe.stop(); if (popup) popup.remove(); },
+    boxes: { side: byId("days"), bar: byId("years"), play: byId("play-years"), slider: byId("year"), at: byId("year-at"), said: byId("year-said"),
+      passedKey: byId("passed-key"), most: byId("most"), legend: byId("country-legend"), heat: byId("heat"), save: byId("heat-save"), speed: byId("speed"), arrival: byId("arrival"), photo: () => photo } }) : null;
   if (view === "countries") await countries.load();
   const words = mountWordMap({ meta, videos, css, names: (t) => places.get(t), onAsk: (text) => { query = text; address(); lookFor(); },
     onDay: (d) => {
@@ -160,7 +161,7 @@ const TURN = 4;         // degrees a second when the globe turns
     }
     for (const t of world ? [] : trips.filter((x) => x.tiles)) {
       const id = `tiles-${t.slug}`;
-      sources[id] = { type: "vector", url: tileFile(`${t.slug}.pmtiles`) };
+      sources[id] = { type: "vector", url: tileFile(t.tiles) };
       // the background would cover the globe; ids repeat per trip; below zoom 7 the globe rules
       layers.push(...named(id, flavor)
         .filter((l) => l.type !== "background")
@@ -391,6 +392,7 @@ const TURN = 4;         // degrees a second when the globe turns
     const world = view === "countries";
     byId("legend").hidden = world || map === null;
     byId("country-legend").hidden = byId("years").hidden = !world || map === null;
+    byId("most").hidden = !world || map === null;
     byId("globe").hidden = world;                     // "Turn the globe" shows the whole of it
     document.body.classList.toggle("of-trips", !world);
     for (const b of byId("view").children) b.setAttribute("aria-pressed", String(b.dataset.to === view));
@@ -405,7 +407,7 @@ const TURN = 4;         // degrees a second when the globe turns
         if (popup) popup.remove();
         if (b.dataset.to === "countries") {
           try { await countries.load(); } catch (e) { note(say("the countries did not load: {what}", { what: e.message })); return; }
-        } else countries.stop();
+        } else countries.leave();
         view = b.dataset.to;
         if (photo !== null) photo = wantsPhoto();
         paintBackground();
@@ -425,6 +427,7 @@ const TURN = 4;         // degrees a second when the globe turns
   function countriesUrl(year) {
     const p = new URLSearchParams({ v: "countries" });
     if (year) p.set("y", year);
+    if (countries.most()) p.set("by", "streams");
     history.replaceState(null, "", `?${p}`);
   }
 
@@ -509,7 +512,10 @@ const TURN = 4;         // degrees a second when the globe turns
       } else if (map.loaded()) go();
       else map.once("idle", go);
     }
-    button.addEventListener("click", () => (run ? stop() : start()));
+    button.addEventListener("click", () => {
+      if (countries) countries.stop();              // the journey turns the globe itself
+      if (run) stop(); else start();
+    });
     for (const e of ["mousedown", "touchstart", "wheel"]) {
       map.getCanvasContainer().addEventListener(e, stop, { passive: true });
     }

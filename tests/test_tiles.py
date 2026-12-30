@@ -2,6 +2,7 @@
 `vodlore tiles` (T-023, D-068). Synthetic header-only files; no network."""
 
 import errno
+import hashlib
 import json
 import os
 import struct
@@ -58,6 +59,15 @@ def run_export(trip, dry=False):
 
 def tdir(root):
     return root / tiles.TILES
+
+
+def on_site(root, stem="trip1"):
+    """The files of this map that the site has. More than one would be a mistake."""
+    return sorted((root / "site/data/tiles").glob(f"{stem}*.pmtiles"))
+
+
+def named(src):
+    return f"{src.stem}.{hashlib.sha256(src.read_bytes()).hexdigest()[:8]}.pmtiles"
 
 
 # --- header and cells ---------------------------------------------------------------
@@ -123,17 +133,111 @@ def test_export_links_tiles_tracks_them_and_drops_a_removed_one(trip):
     world = put(tdir(root) / "world.pmtiles", pmtiles_bytes(0, 6, (-180, -85, 180, 85)))
     run_export(trip)
     site = root / "site" / "data"
-    assert os.path.samefile(site / "tiles" / "trip1.pmtiles", src)      # a hard link
-    assert os.path.samefile(site / "tiles" / "world.pmtiles", world)
-    assert json.loads((site / "collections.json").read_text())["1"]["has_tiles"] == 1
-    assert json.loads((site / "meta.json").read_text())["world_tiles"] == "world.pmtiles"
+    assert os.path.samefile(site / "tiles" / named(src), src)      # a hard link
+    assert os.path.samefile(site / "tiles" / named(world), world)
+    trip1 = json.loads((site / "collections.json").read_text())["1"]
+    assert trip1["has_tiles"] == 1 and trip1["tiles"] == named(src)
+    assert json.loads((site / "meta.json").read_text())["world_tiles"] == named(world)
     assert run_export(trip, dry=True) == []                      # nothing to write
     assert run_export(trip) == 0
     os.replace(src, root / "trip1.pmtiles.aside")                # the operator drops it
     run_export(trip)
-    assert not (site / "tiles" / "trip1.pmtiles").exists()
-    assert "has_tiles" not in json.loads((site / "collections.json").read_text())["1"]
-    assert (site / "tiles" / "world.pmtiles").exists()
+    assert not on_site(root) and on_site(root, "world")
+    assert not {"has_tiles", "tiles"} & json.loads((site / "collections.json").read_text())["1"].keys()
+
+
+# --- the name of a map ------------------------------------------------------------------
+
+def as_before(trip, src):
+    """The archive after an export of before D-219: the map is on the site under its own name."""
+    root, _, conn = trip
+    run_export(trip)
+    (now,) = on_site(root, src.stem)
+    os.replace(now, now.with_name(src.name))
+    with conn:
+        conn.execute("UPDATE export_state SET path=? WHERE path=?", (f"data/tiles/{src.name}", f"data/tiles/{now.name}"))
+
+
+def names_said(root):
+    data = root / "site/data"
+    return json.loads((data / "collections.json").read_text())["1"].get("tiles"), json.loads((data / "meta.json").read_text()).get("world_tiles")
+
+
+def test_a_map_that_changes_gets_a_new_name(trip, capsys):
+    root, _, _ = trip
+    src = put(tdir(root) / "trip1.pmtiles", pmtiles_bytes(0, 13, COVERS))
+    run_export(trip)
+    first = named(src)
+    assert "has a new name" not in capsys.readouterr().out
+    os.replace(put(tdir(root) / "next", pmtiles_bytes(0, 12, COVERS)), src)          # as `vodlore tiles` does it
+    assert ("write", f"data/tiles/{named(src)}") in run_export(trip, dry=True)
+    capsys.readouterr()
+    run_export(trip)
+    said = capsys.readouterr().out
+    assert named(src) != first and [p.name for p in on_site(root)] == [named(src)] and names_said(root)[0] == named(src)
+    assert f"data/tiles/{first}, is not on the site any more" in said and "take it off the server" in said
+    assert run_export(trip) == 0 and "has a new name" not in capsys.readouterr().out
+
+
+def test_maps_of_before_keep_their_names_until_they_change(trip, capsys):
+    """Six maps with 1.7 GB are on a server. Another name for each would be an upload of all of them."""
+    root, _, _ = trip
+    src = put(tdir(root) / "trip1.pmtiles", pmtiles_bytes(0, 13, COVERS))
+    world = put(tdir(root) / "world.pmtiles", pmtiles_bytes(0, 6, (-180, -85, 180, 85)))
+    as_before(trip, src)
+    as_before(trip, world)
+    capsys.readouterr()
+    run_export(trip)
+    assert names_said(root) == ("trip1.pmtiles", "world.pmtiles") and "new name" not in capsys.readouterr().out
+    os.replace(put(tdir(root) / "next", pmtiles_bytes(0, 12, COVERS)), src)
+    run_export(trip)
+    assert names_said(root) == (named(src), "world.pmtiles") and "The old one, data/tiles/trip1.pmtiles," in capsys.readouterr().out
+    assert [p.name for p in on_site(root)] == [named(src)]
+
+
+def test_a_map_that_only_moved_keeps_its_name(trip, capsys):
+    """The archive on another disk, or put back from a copy: other numbers of the file, the same bytes."""
+    root, _, conn = trip
+    src = put(tdir(root) / "trip1.pmtiles", pmtiles_bytes(0, 13, COVERS))
+    as_before(trip, src)
+    os.replace(put(tdir(root) / "again", src.read_bytes()), src)
+    os.utime(src, (1, 1))
+    run_export(trip)
+    assert names_said(root)[0] == "trip1.pmtiles" and os.path.samefile(on_site(root)[0], src)
+    with conn:                                                       # and a database that forgot what was written
+        conn.execute("DELETE FROM export_state")
+    run_export(trip)
+    assert names_said(root)[0] == "trip1.pmtiles" and "new name" not in capsys.readouterr().out
+
+
+def test_a_map_that_was_written_over_in_its_place_is_another_one(trip):
+    """The site has it by a hard link, so the file there changed with it, and only its time tells."""
+    root, _, _ = trip
+    src = put(tdir(root) / "trip1.pmtiles", pmtiles_bytes(0, 13, COVERS))
+    as_before(trip, src)
+    src.write_bytes(pmtiles_bytes(0, 12, COVERS))
+    os.utime(src, (1, 1))
+    assert os.path.samefile(on_site(root)[0], src)
+    run_export(trip)
+    assert names_said(root)[0] == named(src) and [p.name for p in on_site(root)] == [named(src)]
+
+
+def test_a_map_that_was_away_does_not_come_back_under_its_old_name(trip):
+    """The export forgets a map that it takes off, and the server may still have the old one."""
+    root, _, _ = trip
+    src = put(tdir(root) / "trip1.pmtiles", pmtiles_bytes(0, 13, COVERS))
+    as_before(trip, src)
+    os.replace(src, root / "aside")
+    run_export(trip)
+    put(src, pmtiles_bytes(0, 12, COVERS))
+    run_export(trip)
+    assert names_said(root)[0] == named(src)
+
+
+def test_two_trips_with_names_alike_are_two_maps(trip):
+    paths = ["data/tiles/a.pmtiles", "data/tiles/a.0123abcd.pmtiles", "data/tiles/a-0123abcd.pmtiles", "data/tiles/ab.pmtiles", "data/geo/a.pmtiles"]
+    assert tiles._on_site(paths, "a") == ["data/tiles/a.0123abcd.pmtiles", "data/tiles/a.pmtiles"]
+    assert tiles._on_site(paths, "a-0123abcd") == ["data/tiles/a-0123abcd.pmtiles"]
 
 
 def test_a_trip_without_a_corridor_exports_with_the_globe_only(trip, capsys):
@@ -153,7 +257,7 @@ def test_a_site_on_another_file_system_gets_a_copy(trip, monkeypatch):
         raise OSError(errno.EXDEV, "Invalid cross-device link")
     monkeypatch.setattr(export_mod.os, "link", cross_device)
     run_export(trip)
-    out = root / "site" / "data" / "tiles" / "trip1.pmtiles"
+    (out,) = on_site(root)
     assert not os.path.samefile(out, src) and out.read_bytes() == src.read_bytes()
     assert run_export(trip) == 0                                 # tracked like a link
 
@@ -162,7 +266,7 @@ def test_full_export_replaces_a_damaged_tile_file(trip):
     root, cfg, conn = trip
     src = put(tdir(root) / "trip1.pmtiles", pmtiles_bytes(0, 13, COVERS))
     run_export(trip)
-    out = root / "site" / "data" / "tiles" / "trip1.pmtiles"
+    (out,) = on_site(root)
     os.replace(out, root / "trip1.pmtiles.aside")
     out.write_bytes(b"truncated")                       # a broken upload or a hand edit
     assert run_export(trip) == 0                        # the quick run trusts the state
@@ -209,7 +313,7 @@ def test_tiles_cut_runs_pmtiles_and_the_export_checks_its_region(trip, tmp_path)
     assert sorted(p.name for p in tdir(root).iterdir()) == [
         "trip1.pmtiles", "trip1.region.geojson"]
     run_export(trip)                                           # every place covered
-    assert (root / "site" / "data" / "tiles" / "trip1.pmtiles").exists()
+    assert [p.name for p in on_site(root)] == [named(out)]
 
 
 def test_a_failed_cut_leaves_the_old_corridor(trip, tmp_path):
@@ -262,7 +366,7 @@ def test_a_corridor_is_cut_from_what_the_site_shows(trip, tmp_path):
     boxes = tiles._rects(json.loads((tdir(root) / "trip1.region.geojson").read_text()))
     assert not any(tiles._inside(16.2, 49.2, b) for b in boxes) and any(tiles._inside(16.2, 48.2, b) for b in boxes)
     run_export(trip)
-    assert (root / "site/data/tiles/trip1.pmtiles").exists()
+    assert on_site(root)
 
 
 def test_a_corridor_cut_before_the_place_was_named_is_not_published(trip, tmp_path, capsys):
@@ -272,12 +376,12 @@ def test_a_corridor_cut_before_the_place_was_named_is_not_published(trip, tmp_pa
     tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script), hide=None)
     run_export(trip)
     err = capsys.readouterr().err
-    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "vodlore tiles trip1" in err and "off the server" in err
+    assert not on_site(root) and "vodlore tiles trip1" in err and "off the server" in err
     assert "has_tiles" not in json.loads((root / "site/data/collections.json").read_text())["1"]
     os.replace(root / nights.FILE, root / "aside")                  # nothing is private any more
     nights.refresh(conn, root)
     run_export(trip)
-    assert (root / "site/data/tiles/trip1.pmtiles").exists()
+    assert on_site(root)
 
 
 def test_a_file_without_its_region_is_asked_by_its_bounds(trip, capsys):
@@ -285,10 +389,10 @@ def test_a_file_without_its_region_is_asked_by_its_bounds(trip, capsys):
     with_a_home(trip)
     f = put(tdir(root) / "trip1.pmtiles", pmtiles_bytes(0, 12, (15.9, 47.9, 16.3, 49.3)))
     run_export(trip)
-    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "off the server" in capsys.readouterr().err
+    assert not on_site(root) and "off the server" in capsys.readouterr().err
     put(f, pmtiles_bytes(0, 12, COVERS))                            # one that ends where the site does
     run_export(trip)
-    assert (root / "site/data/tiles/trip1.pmtiles").exists()
+    assert on_site(root)
 
 
 def test_a_corridor_with_a_way_that_is_gone_is_not_published(trip, tmp_path, capsys):
@@ -300,14 +404,14 @@ def test_a_corridor_with_a_way_that_is_gone_is_not_published(trip, tmp_path, cap
     script, _ = fake_pmtiles(tmp_path)
     tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script))
     run_export(trip)
-    assert (root / "site/data/tiles/trip1.pmtiles").exists() and "covers more" not in capsys.readouterr().err
+    assert on_site(root) and "covers more" not in capsys.readouterr().err
     put(root / geo.DIR / "trip1" / "route.gpx", ROUTE)
     geo.import_all(conn, root)
     run_export(trip)
-    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "covers more than the trip shows today" in capsys.readouterr().err
+    assert not on_site(root) and "covers more than the trip shows today" in capsys.readouterr().err
     tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script))
     run_export(trip)
-    assert (root / "site/data/tiles/trip1.pmtiles").exists()
+    assert on_site(root)
 
 
 def test_a_region_is_held_against_the_cells_of_today():
@@ -330,11 +434,11 @@ def test_a_corridor_cut_before_nights_were_hidden_is_not_published(trip, tmp_pat
     script, _ = fake_pmtiles(tmp_path)
     tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script), hide=False)
     run_export(trip)
-    assert (root / "site/data/tiles/trip1.pmtiles").exists(), "nights are shown here, by the setting"
+    assert on_site(root), "nights are shown here, by the setting"
     cfg.site = {}
     capsys.readouterr()
     run_export(trip)
-    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "a night, a way" in capsys.readouterr().err
+    assert not on_site(root) and "a night, a way" in capsys.readouterr().err
     tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script), hide=True)
     run_export(trip)
-    assert (root / "site/data/tiles/trip1.pmtiles").exists()
+    assert on_site(root)

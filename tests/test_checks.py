@@ -156,7 +156,6 @@ def test_the_globe_says_how_far_the_list_is(page, arch):  # noqa: F811
         side = page.locator("#days")
         page.get_by_text("In numbers").click()
         assert "2 of 3 videos have a country so far" in side.inner_text()
-        assert page.locator("#year-said").text_content() == "country by country, in the order of the oldest stream found so far"
         assert side.locator(".lands a").first.get_attribute("title") == "2 streams, found so far from 1 June 2023"
         goto(page, site, "year.html")
         page.get_by_text("2 of 3 videos have a country so far").wait_for()
@@ -164,7 +163,7 @@ def test_the_globe_says_how_far_the_list_is(page, arch):  # noqa: F811
         export.export(conn, cfg, root)
         goto(page, site, "map.html?v=countries")
         map_ready(page)
-        assert page.locator("#year-said").text_content() == "country by country, in the order of the first visit", "one without a country is checked too"
+        assert page.locator(".lands a").first.get_attribute("title") == "2 streams, first 1 June 2023", "one without a country is checked too"
         page.get_by_text("In numbers").click()
         assert "2 of 3 videos have a country so far" in side.inner_text()
         assert_clean(page)

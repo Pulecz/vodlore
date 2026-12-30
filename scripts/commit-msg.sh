@@ -21,6 +21,7 @@
 # Tier-less messages pass the tier rules; merges and reverts are untouched.
 # Each check runs only when its rule is adopted (`[rules] adopted` in standard.toml, 2.26.0).
 set -u
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 msg=$1
 rc=0
 adopted=$(sh scripts/check-standard.sh --setting rules.adopted) || exit 1
@@ -48,19 +49,19 @@ if want 15 && grep -qE '^Tier: *1([^0-9]|$)' "$msg" && [ -n "$(git diff --cached
     FILES=$(sh scripts/check-standard.sh --setting commits.tier1_files) || exit 1
     LINES=$(sh scripts/check-standard.sh --setting commits.tier1_lines) || exit 1
     if [ "$f" -gt "$FILES" ] || [ "$n" -gt "$LINES" ]; then
-        echo "commit-msg: Tier: 1 but $f files / $n changed lines outside *.md (bound $FILES / $LINES, rule 15)." >&2
+        say "commit-msg: Tier: 1 but $f files / $n changed lines outside *.md (bound $FILES / $LINES, rule 15)." >&2
         echo "commit-msg: this is tier 2 (journal entry), or split the commit." >&2
         rc=1
     fi
 fi
 if want 5 && grep -qE '^Tier: *2([^0-9]|$)' "$msg" && [ "$f" -gt 0 ]; then
     git diff --cached --name-only -z | LC_ALL=C tr '\n\000' '\001\n' | LC_ALL=C grep -qE '(^|/)docs/journal/[0-9]' \
-        || { echo "commit-msg: Tier: 2 with $f non-markdown files staged and no docs/journal/NNNN-* staged" >&2
+        || { say "commit-msg: Tier: 2 with $f non-markdown files staged and no docs/journal/NNNN-* staged" >&2
              echo "commit-msg: rule 5: the journal entry ships in the same commit." >&2; rc=1; }
 fi
 if want 10 && grep -q '^Reasoning:' "$msg"; then
     for lbl in 'What was wrong:' 'Evidence:' 'Ruled out:'; do
-        grep -qE "^([-*] )?$lbl" "$msg" || { echo "commit-msg: Reasoning: without the label '$lbl' (rule 10)." >&2; rc=1; }
+        grep -qE "^([-*] )?$lbl" "$msg" || { say "commit-msg: Reasoning: without the label '$lbl' (rule 10)." >&2; rc=1; }
     done
 fi
 exit "$rc"

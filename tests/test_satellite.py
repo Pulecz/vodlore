@@ -9,7 +9,7 @@ import subprocess
 import pytest
 
 from tests.helpers import seed_archive
-from tests.test_tiles import pmtiles_bytes, put, run_export, tdir, trip  # noqa: F401
+from tests.test_tiles import named, on_site, pmtiles_bytes, put, run_export, tdir, trip  # noqa: F401
 from vodlore import cli, satellite, tiles
 
 COLOURS = {"A": 40, "B": 90, "C": 140, "D": 190}      # red by quarter; green says the half
@@ -97,9 +97,8 @@ def test_the_export_publishes_the_picture_and_drops_it_again(trip):  # noqa: F81
     meta = root / "site" / "data" / "meta.json"
     pic = put(tdir(root) / satellite.NAME, pmtiles_bytes(0, 6, (-180, -85, 180, 85)))
     run_export(trip)
-    assert json.loads(meta.read_text())["satellite_tiles"] == satellite.NAME
-    assert (root / "site" / "data" / "tiles" / satellite.NAME).is_file()
+    assert json.loads(meta.read_text())["satellite_tiles"] == named(pic) and [p.name for p in on_site(root, "satellite")] == [named(pic)]
     pic.rename(root / "aside")
     run_export(trip)
     assert "satellite_tiles" not in json.loads(meta.read_text())
-    assert not (root / "site" / "data" / "tiles" / satellite.NAME).exists()
+    assert not on_site(root, "satellite")

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, archive, collections as collections_mod, db
 from . import export as export_mod, fetch as fetch_mod, geo, indexer, ingest as ingest_mod
-from . import clips, frames, listen, moments, nights, pictures, places, reading, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, tokens, translate, twitch
+from . import clips, frames, listen, live_setup, moments, nights, pictures, places, reading, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, tokens, translate, twitch
 from . import happened, recap, sending, settle, trust, ui
 
 
@@ -335,6 +335,11 @@ def cmd_receive_setup(args):
     print(sending.steps(root, sending.setup(root, args.site)))
 
 
+def cmd_live_setup(args):
+    root = archive.find_root(args.chdir)
+    print(live_setup.steps(live_setup.setup(root, archive.load_config(root / archive.CONFIG_NAME).live, args.site)))
+
+
 def cmd_receive_sync(args):
     root, _, conn = _open_archive(args)
     with archive.Lock(root):
@@ -596,6 +601,12 @@ def main(argv=None):
     rs.set_defaults(func=cmd_receive_setup)
     ry = rcsub.add_parser("sync", help="tell the server who is on the team, take what they said yes to; `update` does it, too")
     ry.set_defaults(func=cmd_receive_sync)
+
+    lv = sub.add_parser("live", help="the pages say when the channel is live now: the program for your server that asks Twitch and Kick")
+    lvsub = lv.add_subparsers(dest="lvcmd", required=True)
+    ls = lvsub.add_parser("setup", help="write the program and its settings into data/sending/")
+    ls.add_argument("--site", required=True, metavar="URL", help="the address of the site, https://.../")
+    ls.set_defaults(func=cmd_live_setup)
 
     tr = sub.add_parser("translate", help="translate caption tracks with a local model "
                         "into data/translated/ (the [translate] list in vodlore.toml)")

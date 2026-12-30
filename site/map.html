@@ -45,6 +45,7 @@
       <div id="background" class="switch on-map" role="group" aria-label="background" hidden>
         <button type="button" data-to="satellite">Satellite</button><button type="button" data-to="map">Drawn</button>
       </div>
+      <button id="most" type="button" aria-pressed="false" hidden>Most visited</button>
       <div id="map-buttons">
         <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
         <button id="zoom-out" type="button" aria-label="Zoom out">&minus;</button>
@@ -56,20 +57,24 @@
         </button>
       </div>
     </div>
+    <div id="arrival" hidden></div>
     <div id="map-sheet">
       <div id="years" role="group" aria-label="years" hidden>
-        <button id="play-years" class="do-it" type="button" aria-label="Play the years"><svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1l7 4-7 4z" fill="currentColor"></path></svg></button>
+        <button id="play-years" class="do-it" type="button" aria-label="Play the journey"><svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1l7 4-7 4z" fill="currentColor"></path></svg></button>
         <input id="year" type="range" step="1" aria-label="visited up to this year">
         <b id="year-at"></b>
         <span id="year-said" class="side-meta" role="status"></span>
+        <label id="pace"><span>Speed</span> <input id="speed" type="range" min="0" max="100" step="1"></label>
       </div>
       <button id="pull" type="button" aria-expanded="false" aria-controls="pane"><span id="pull-says"></span><span id="pull-hint" class="side-meta">pull up for the list</span></button>
       <aside id="pane" aria-label="trips or countries">
         <div id="days"></div>
         <div id="country-legend" hidden>
-          <span><b class="key-visited">&nbsp;</b>visited</span>
+          <div id="heat"></div>
+          <span id="visited-key"><b class="key-visited">&nbsp;</b>visited</span>
           <span id="passed-key"><b class="key-passed">&nbsp;</b>only passed through</span>
           <span><b class="key-left">&nbsp;</b>still to go</span>
+          <div id="heat-save"></div>
         </div>
         <footer id="site-footer" hidden></footer>
       </aside>

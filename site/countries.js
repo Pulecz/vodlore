@@ -3,14 +3,15 @@
 // loaded before the view is opened. The counting is in wordlib.js, where it is tested.
 "use strict";
 
-const YEAR_MS = 900;      // one year of "Play the years"
+const SLOW = 3000, FAST = 200;       // milliseconds that a picture of the journey is the newest, at both ends of the slider
+const SPEED = 40;         // where it stands at first: one second
 const NEXT = 6;           // wanted countries shown at once
 const LISTED = 8;         // visited countries before "Show all"
 const CONTINENTS = [word("Asia"), word("Europe"), word("Africa"), word("North America"), word("South America"), word("Oceania"), word("Antarctica")];
 
 // -> {load(), sources(), layers(photo), paint(map), click(features), tip(features), page(features), side(), short(), ...}.
 // `boxes`: the page's elements this view fills. `onYear` is told when the year changes.
-function mountCountries({ videos, boxes, css, year, onYear }) {
+function mountCountries({ videos, boxes, css, year, most: shaded, far, onYear, onPlay }) {
   const nameOf = countryNamer();
   let data = null, shapes = null;     // places.json and countries.geojson
   let told = [0, 0], sure, goal, own, next, of;  // how many streams have a country, of how many; before which day all are checked;
@@ -18,7 +19,8 @@ function mountCountries({ videos, boxes, css, year, onYear }) {
   let rows = [];                      // the countries as they stand by the end of `upTo`
   let upTo = year;                    // null: everything, streams without a date included
   let years = [];
-  let playing = null;
+  let playing = false, film = null, now = "";       // the journey (journey.js), and the day it is at
+  let most = shaded;                  // "Most visited": each country from cold to hot, by its number of streams
   let painted = null;                 // the map the states were set on last
   let ahead = false, asked = "", whole = false, numbersOpen = false;      // the pane: what is left, the field, the whole list, its numbers
 
@@ -37,7 +39,7 @@ function mountCountries({ videos, boxes, css, year, onYear }) {
   }
 
   function count() {
-    rows = countryRows(data, videos, upTo).map((r) => ({ ...r, name: nameOf(r.code, r.name) }));
+    rows = countryRows(data, videos, now || upTo).map((r) => ({ ...r, name: nameOf(r.code, r.name) }));
   }
 
   // --- on the globe ----------------------------------------------------------------
@@ -54,13 +56,15 @@ function mountCountries({ videos, boxes, css, year, onYear }) {
       ...(bare ? [{ id: "sea", type: "background", paint: { "background-color": css("--sea") } },
         { id: "ground", type: "fill", source: "countries", paint: { "fill-color": css("--panel") } }] : []),
       { id: "country", type: "fill", source: "countries",
-        paint: photo ? { "fill-color": css("--space"), "fill-opacity": ["case", on, 0, 0.55] }
+        paint: most ? { "fill-color": ["match", ["feature-state", "heat"], ...HEAT.flatMap((_, i) => [i + 1, css(`--heat-${i + 1}`)]), css("--space")],
+          "fill-opacity": ["case", on, photo ? 0.8 : 0.9, photo ? 0.55 : 0] }
+          : photo ? { "fill-color": css("--space"), "fill-opacity": ["case", on, 0, 0.55] }
           : { "fill-color": css("--trip"), "fill-opacity": ["case", on, 0.4, 0] } },
       { id: "border", type: "line", source: "countries",
-        paint: { "line-color": ["case", on, css("--trip"), css("--muted")],
-          "line-width": ["case", on, 1.6, 0.4] } },
+        paint: { "line-color": ["case", on, css(most ? "--space" : "--trip"), css("--muted")],
+          "line-width": ["case", on, most ? 0.8 : 1.6, 0.4] } },
       { id: "passed", type: "line", source: "countries", filter: ["in", ["get", "c"], ["literal", passed()]],
-        paint: { "line-color": css("--trip"), "line-width": 1.4, "line-dasharray": [2, 2] } },
+        paint: { "line-color": css(most ? (photo ? "--on-space" : "--fg") : "--trip"), "line-width": 1.4, "line-dasharray": [2, 2] } },
     ];
   }
 
@@ -78,14 +82,28 @@ function mountCountries({ videos, boxes, css, year, onYear }) {
 
   const passed = () => rows.filter((r) => r.is === "passed").map((r) => r.code);
 
+  const lit = new Map();              // what `painted` knows already: an outline -> its state
+
+  // A new style has forgotten all of it.
+  function repaint(map) {
+    lit.clear();
+    paint(map);
+    if (film) film.again();
+  }
+
   function paint(map) {
     if (!map || !map.getSource("countries")) return;
+    const by = new Map(rows.map((r) => [r.code, r])), way = passed().join(" ");
+    if (painted !== map || !lit.size) lit.clear();
     painted = map;
-    const is = new Map(rows.map((r) => [r.code, r.is]));
     for (const f of shapes.features) {
-      map.setFeatureState({ source: "countries", id: f.id }, { is: is.get(f.properties.c) || "" });
+      const r = by.get(f.properties.c), is = r ? r.is : "", heat = r ? heatOf(r.n) : 0, state = `${is} ${heat}`;
+      if (lit.get(f.id) === state) continue;           // the journey asks some times a second
+      lit.set(f.id, state);
+      map.setFeatureState({ source: "countries", id: f.id }, { is, heat });
     }
-    map.setFilter("passed", ["in", ["get", "c"], ["literal", passed()]]);
+    if (lit.get("way") !== way) map.setFilter("passed", ["in", ["get", "c"], ["literal", passed()]]);
+    lit.set("way", way);
   }
 
   // The lines of a tooltip, null at sea.
@@ -133,7 +151,7 @@ function mountCountries({ videos, boxes, css, year, onYear }) {
 
   // The streamer's own count where it is higher than what was found: they know better (D-163).
   function more(found) {
-    const mine = ownCount(own, upTo);
+    const mine = ownCount(own, now || upTo);
     return mine && mine.n > found ? mine : null;
   }
 
@@ -281,33 +299,49 @@ function mountCountries({ videos, boxes, css, year, onYear }) {
   }
 
   function buildBar() {
-    const { bar, play, slider } = boxes;
+    const { bar, play, slider, speed } = boxes;
     bar.classList.toggle("one-year", years.length < 2);
     slider.min = 0;
     slider.max = Math.max(0, years.length - 1);
     slider.addEventListener("input", () => {
       const y = years[slider.value];      // read first: stop() puts the slider back
-      stop();
+      leave();
       setYear(y);
     });
     play.addEventListener("click", () => (playing ? stop() : start()));
+    speed.value = localStorage.getItem("journey-speed") || SPEED;
+    speed.addEventListener("input", () => {
+      localStorage.setItem("journey-speed", speed.value);
+      tellSpeed();
+      if (film) film.hurry();
+    });
+    tellSpeed();
+    boxes.most.addEventListener("click", () => setMost(!most));
     label();
+    legend();
   }
 
+  // The slider goes from SLOW to FAST in equal shares: half of it is not half of the time, or all of the slow
+  // speeds would lie in its first third.
+  const pace = () => SLOW * (FAST / SLOW) ** (boxes.speed.value / 100);
+  const tellSpeed = () => boxes.speed.setAttribute("aria-valuetext", say("{n} seconds a picture", { n: (pace() / 1000).toFixed(1) }));
+
   function label() {
-    const at = upTo || years[years.length - 1], seen = rows.filter((r) => r.is === "visited"), n = seen.length;
+    const at = now.slice(0, 4) || upTo || years[years.length - 1], seen = rows.filter((r) => r.is === "visited"), n = seen.length;
     boxes.slider.value = years.indexOf(at);
     boxes.slider.setAttribute("aria-valuetext", at || "");
     boxes.at.textContent = at ? yearName(at) : "";
-    boxes.said.textContent = playing || upTo
+    boxes.bar.classList.toggle("journey", Boolean(playing || now));
+    boxes.said.textContent = playing || now ? "" : upTo                       // the card on the map says it
       ? say(more(n) ? "{countries} found by the end of {year}" : "{countries} by the end of {year}", { countries: plural(n, "country", "countries"), year: at ? yearName(at) : "" })
-      : say(seen.every(isFirst) ? "country by country, in the order of the first visit" : "country by country, in the order of the oldest stream found so far");
-    boxes.play.setAttribute("aria-label", say(playing ? "Stop" : "Play the years"));
+      : say("from country to country, in the order of the streams");
+    boxes.play.setAttribute("aria-label", say(playing ? "Stop" : "Play the journey"));
     boxes.play.querySelector("path").setAttribute("d", playing ? "M1.5 1.5h7v7h-7z" : "M2 1l7 4-7 4z");
   }
 
   function setYear(y) {
     upTo = y === years[years.length - 1] ? null : y;     // the last year is everything
+    now = "";
     count();
     paint(painted);
     side();
@@ -315,20 +349,93 @@ function mountCountries({ videos, boxes, css, year, onYear }) {
     onYear(upTo);
   }
 
-  function start() {
-    let i = 0;
-    playing = setInterval(() => {
-      if (++i >= years.length) { stop(); return; }
-      setYear(years[i]);
-    }, YEAR_MS);
-    setYear(years[0]);
+  // One arrival of the journey. The list beside the globe follows with each new country and each new year.
+  function arrive({ day, first }) {
+    const turned = day.slice(0, 4) !== now.slice(0, 4);
+    now = day;
+    count();
+    paint(painted);
+    label();
+    if ((turned || first) && !boxes.side.contains(document.activeElement)) side();       // not under somebody's hands
+    if (turned || first) onYear(upTo);
+  }
+
+  async function start() {
+    onPlay();
+    playing = true;
+    setMost(true);
+    label();
+    try {
+      await loadLater("journey.js");
+    } catch (_) { stop(); return; }
+    if (!playing) return;                // pressed again before it was there
+    if (!film) {
+      const stops = arrivalsOf(data, videos), from = upTo ? stops.findIndex((s) => s.day.slice(0, 4) >= upTo) : 0;
+      film = journeyOf({ map: painted, box: boxes.arrival, stops, from, shapes, videos, css, pace, photo: boxes.photo, far, nameOf: (code) => rows.find((r) => r.code === code).name,
+        onStop: arrive, onEnd: (box) => { playing = false; film = null; setYear(years[years.length - 1]); box.append(saveButton()); } });
+    }
+    film.play();
   }
 
   function stop() {
-    clearInterval(playing);
-    playing = null;
+    playing = false;
+    if (film) film.pause();
     label();
   }
 
-  return { load, sources, layers, paint, click, tip, page, side, short, middle, stop, year: () => upTo };
+  // Off the globe with its pictures: another year, or the trips.
+  function leave() {
+    stop();
+    if (film) film.clear();
+    film = null;
+    boxes.arrival.hidden = true;
+    if (!now) return;
+    now = "";
+    count();
+    label();
+  }
+
+  // --- "Most visited" --------------------------------------------------------------
+
+  function setMost(on) {
+    if (on === most) return;
+    most = on;
+    legend();
+    onYear(upTo);
+    if (!painted || !painted.getLayer("country")) return;
+    for (const { id, paint: paints } of layers(boxes.photo(), false)) for (const [k, v] of Object.entries(paints)) painted.setPaintProperty(id, k, v);
+  }
+
+  function legend() {
+    boxes.most.setAttribute("aria-pressed", String(most));
+    boxes.legend.classList.toggle("by-heat", most);
+    boxes.save.replaceChildren(...(most ? [saveButton()] : []));
+    if (!most) { boxes.heat.replaceChildren(); return; }
+    const bar = elem("div", "heat-bar");
+    bar.append(...HEAT.map((from, i) => {
+      const part = elem("span", "", i === HEAT.length - 1 ? `${fmtN(from)}+` : `${fmtN(from)}\u2013${fmtN(HEAT[i + 1] - 1)}`);
+      part.prepend(elem("b", `heat-${i + 1}`));
+      return part;
+    }));
+    boxes.heat.replaceChildren(elem("div", "", say("Streams in each country")), bar);
+  }
+
+  // How many streams the colours stand for: one that crossed a border counts once.
+  const streamsOf = () => new Set(data.flatMap((c) => c[4]).filter((v) => videos[v] && (!upTo || (videos[v].date || "9").slice(0, 4) <= upTo))).size;
+
+  // The whole heatmap as a picture for a chat; what draws it is loaded with the first press.
+  function saveButton() {
+    const b = elem("button", "", say("Save as a picture"));
+    b.type = "button";
+    b.addEventListener("click", async () => {
+      try { await loadLater("yearpicture.js"); } catch (_) { b.textContent = say("It cannot be drawn here. Try again."); return; }
+      const seen = rows.filter((r) => r.is === "visited").sort((x, y) => y.n - x.n);
+      savesPicture(b, () => ({ site: document.getElementById("site-title").textContent, year: now.slice(0, 4) || upTo || say("Most visited"), n: seen.length, when: upTo ? yearName(upTo) : "",
+        streams: streamsOf(), top: seen.slice(0, 5), shapes, heat: new Map(seen.map((r) => [r.code, heatOf(r.n)])) }), drawMost);
+      b.click();
+    }, { once: true });
+    return b;
+  }
+
+  return { load, sources, layers, paint: repaint, most: () => most, setMost, leave, click, tip, page, side, short, middle, stop, year: () => upTo };
 }

@@ -972,8 +972,9 @@ site/data/
   geo/<collection_slug>/markers.json    # [{name, lat, lng, m: [[video_id, t], ...]}]
   geo/<collection_slug>/track.json      # {video_id: {day, km, a: [[t, fraction of the
                                 #   day's line], ...]}}: puts an occurrence on its line
-  tiles/world.pmtiles           # hard links to data/tiles/ (D-068): the globe base,
-  tiles/<collection_slug>.pmtiles  #   one street-zoom corridor per trip
+  tiles/world.<sum>.pmtiles     # hard links to data/tiles/ (D-068): the globe base,
+  tiles/<collection_slug>.<sum>.pmtiles  #   one street-zoom corridor per trip. <sum> is
+                                #   eight letters of the file's sha256 (D-219)
 ```
 
 - **Word file names (D-046)**: `<slug>` = at most 40 chars of the cleaned word
@@ -1367,8 +1368,30 @@ the page has no *Trips* switch. The background is what the visitor chose last; b
 touched, stops by itself under 30 frames a second, and never turns for a visitor who asked
 for less motion (spike S4). In *Trips* it stands still until the turn button is pressed,
 because turning would carry the trips out of view. Over the picture the drawn map leaves
-only its borders and names. A year slider and a "play" button light countries up in the
+only its borders and names. A year slider lights countries up in the
 order of the first visit. The shapes are 0.4 MB on the wire and load only with this view.
+
+**From cold to hot (D-223).** *Most visited* colours each visited country by its number of
+streams, `&by=streams` in the address. Five steps, `HEAT` in `wordlib.js`: from 1, 3, 10, 30
+and 100 streams, blue, light blue, yellow, orange, red. They are fixed, so a colour means
+the same in every year, and the journey does not repaint a country because another one grew.
+No green among them: the five colours were computed for the three kinds of colour blindness,
+and the nearest two stay 16 apart where 8 is enough. The outlines are dark and thin in this
+view, because the orange edge of a visited country would read as heat. The number stands in
+words under the mouse and in the list. *Save as a picture* draws the same on a flat map
+(`yearpicture.js`, Equal Earth), with the five countries that come first.
+
+**The journey (D-224).** *Play the journey* goes through the streams in their order and
+stops where the country changes (`arrivalsOf` in `wordlib.js`, `site/journey.js`, loaded
+with the first press). At each stop the picture of the stream stands on the country, a line
+comes from the one before, the colours of the countries grow with the day, and a card says
+country, day and whether it is new. One second a stop, two in a new country, the same in
+every year; a slider goes from 3 seconds down to 0.2 while it plays. The globe turns only to
+a country more than 4,700 km from its middle, because a globe that turns at every stop makes
+people sick. Three pictures at most stand on it. With less motion there are no pictures and
+no turning, only the card and the colours. At the end it says how many countries and
+arrivals. A stream that is not on the site, or whose place still waits (`place_delay_days`),
+is no stop: the page has only what the export wrote.
 
 **The numbers of everything (T-040, D-208).** They stand on `year.html` below the years,
 from `stats.json`: a strip (streams, hours live, countries, words said, kilometres on
@@ -1380,6 +1403,13 @@ year, a record its streams. Videos of one day whose titles differ only in a part
 day of a week has 24 of them at most, and what is over lies on the days after it (D-203),
 here and in the squares of the calendar; `weeks_of` and `weekHours` are the same rule in two
 languages.
+
+**A life on stream (D-220).** Under the strip a box says which share of all time was live,
+from the day of the first stream to that of the last. Each month is a column against the
+whole month, a press lists its streams. Below: hours of an average day, days with a stream,
+the longest row of days and the longest pause, words on a day, and how many novels that is.
+A stream counts on each day that it ran (`spread`). It is there from 90 days on. "Save as a
+picture" draws it on 1600 x 900 pixels, on the same sheet as a year.
 
 **Words per hour, not different words per year (T-082, 2026-12-25).** The old bars showed
 which years have captions: one year looked poor because a quarter of its hours have any.
@@ -2336,6 +2366,15 @@ is disk: wayword's three corridors at zoom 13 are 44 MB, 717 MB and 1.5 GB. Tile
 in `data/tiles/` (rebuildable from the build, outside the backup) and the export
 hard-links them into `site/data/tiles/`, copying only when the site is on another file
 system; they are tracked in `export_state`, so the deletion pass removes a dropped one.
+On the site a map carries eight letters of its sum in its name, so one that changes is
+another file (D-219): browsers and the server in front keep pieces of a map for a day, and
+a page that got the old list of tiles with new tiles, or the other way round, had no
+picture. `meta.json` and `collections.json` carry the names. A map that was on a site
+before this rule keeps its name until it changes, since a new name is a new upload. The old
+file is named by the export, and stays on the server for a day for the pages that are open;
+when a place was hidden since, it goes at once, because its shape tells the place (D-200).
+A page that meets a changed file all the same, by an upload of another tool, reads it anew
+by itself.
 The owner ruled (2026-12-12): the three wayword trips keep wayword's corridors and its
 globe base, copied (2.3 GB, no download, OpenStreetMap as of June 2026); a new trip is
 cut at zoom 12, which should be a third to a quarter of zoom 13 (UNVERIFIED, the first
@@ -3005,6 +3044,16 @@ largest file, the list and a sync at once: 60 MB.
 **Not proven:** whether the real Discord does what its pages say. The first login on the
 owner's server shows it.
 
+**From the first page (D-222)** `[built 2026-12-30: T-181]`. *Send an idea* stands below the
+search, on a phone as "Ideas" in the row with "Start here", and at the bottom of every page;
+only with `send = true` and at least one country. It leads to `country.html?idea`, the list
+of all countries with its field, which then asks "An idea for which country?" and has those
+that are wanted most on top. Each country there leads to `country.html?c=XX#have-idea`: the
+form is open for somebody who is logged in, and for others the button that leads to Discord
+has the keyboard. Nobody is sent to Discord without a press. A country that takes no ideas
+(D-169) is not in the list. There is no second form: an idea belongs to a country, and its
+page shows what is there already.
+
 ## 28. Countries, towns and ideas (D-164 to D-188) `[built 2026-12-29, without what
 members send]`
 
@@ -3274,6 +3323,40 @@ an SSH tunnel (the manual says how for `setup`, `admin` takes the same), and T-1
 that easier. The archive moves once, on one day, and the old copy is then only a backup.
 
 A person who only changes pages and code needs no archive: `make demo` makes one.
+
+## 30. Live now (D-218) `[built 2026-12-30: T-177]`
+
+The pages say that the channel is live, on Twitch or Kick, and since when. The first page
+has one line above the search with a link to each, every page a small badge beside the name
+of the site. YouTube is a task of its own (T-178), since asking it needs a key with a daily
+limit.
+
+**Visitors ask only the site.** A page that asked Twitch itself would tell Twitch who reads
+the site (D-004). So `src/vodlore/live.py` runs on the server, asks both once a minute and
+writes `live.json`: for each place when it answered, and since when the channel is live. It
+is one file of Python alone, like the program that takes what people send (D-179), it opens
+no port, and `vodlore live setup` writes it with its settings, a unit for systemd and one
+location for nginx. The file lies in `/run`, outside of the site, so an upload never meets
+it.
+
+**What never leaves the program:**
+
+- **The title of the stream.** It can name tonight's hotel, and the site hides what is said
+  about hotels (section 15). Neither the file nor the log has it.
+- **The secrets of the two applications.** systemd hands them over as credentials, no
+  message repeats one, and a redirect is not followed. The owner puts them on the server by
+  hand; no session sees them.
+
+**Not known is not said.** An answer is read like the text of a stranger: 64 KB, 10 seconds,
+the name has to be the one that was asked for, the start has to lie in the last week. After
+an error nothing is written, and the next question comes later each time, up to 15 minutes.
+A page shows nothing when the file is missing, broken or older than three minutes. It takes
+the server's clock from the answer, since a visitor's may be wrong, asks again every two
+minutes, and only while somebody looks.
+
+**It says when, never where.** That somebody is live is what their channel says to everybody
+at this moment. No place is beside it, and the newest stream on the site is still the one of
+an earlier day.
 
 ## Scope ladder
 
@@ -3676,21 +3759,27 @@ the dates of the revision that locked them.
 | D-201 | 2026-12-30 | The text to share of the game has the points of each answer, each with a sign of our own that goes with the number, and the total as their sum; no list of winners. The result names each stream with its day, town and trip | 17 | Owner, 2026-12-30: people should not just type another number. Ruled out: a code that proves a result, which nobody in a chat would check; a list of winners, by the owner. Against it: whoever wants to can still change three things that fit |
 | D-202 | 2026-12-30 | The site has a name and the streamer has one: `[site] streamer` with `streamer_page`. The first sentence and the author of the feed name the streamer; without the setting the sentence names nobody | 17 | Owner, 2026-12-30: the sentence said the name of the page. Ruled out: a guess from the channel's name, which can be a name of a page as well. Against it: one more setting, and an older archive names nobody until it is set |
 | D-203 | 2026-12-30 | A week holds 168 hours at most: a day takes 24 hours of a stream, and the rest lies on the days after it. A week in which no stream began is not lit | 17 | Round 11 of the panel: "Busiest week 217 h". Ruled out: the exact times of each part, which YouTube does not have for uploaded files; a cap at 168, which loses hours. Against it: two streams at the same time push each other apart |
-| D-204 | 2026-12-30 | The game asks with two or three pictures of the place, on the satellite globe, and its result is on a flat map. What somebody takes out on the desk is out; nobody has to look before a picture is asked | 17 | Owner, 2026-12-30: "the place as many pictures are just the face". 739 streams in 64 countries have two such pictures, enough for 73 days. Ruled out: a yes to each picture first (900 at the start, 30 a day); a local model that sorts them first, which can come later. Against it: a sign with the country's name or a child's face can come up when nobody looked |
+| D-204 | 2026-12-30 | The game asks with two or three pictures of the place, on the satellite globe, and its result is on a flat map. What somebody takes out on the desk is out; nobody has to look before a picture is asked | 17 | Owner, 2026-12-30: one picture often shows only a face. 739 streams in 64 countries have two such pictures, enough for 73 days. Ruled out: a yes to each picture first (900 at the start, 30 a day); a local model that sorts them first, which can come later. Against it: a sign with the country's name or a child's face can come up when nobody looked |
 | D-205 | 2026-12-30 | Each example of the Words page has a line that plays; `[site] try` replaces the examples | 14 | Round 11: three examples as text showed nothing of what the page does. Ruled out: a number for a sentence, which takes minutes to count for "thank you so much". Against it: the line is chosen by a program, so it can be a dull one |
 | D-206 | 2026-12-30 | The first page has the newest stream large on top and doors with pictures: the year, the newest trip, the game, and each link of the operator that has a picture. Links without one stand at the bottom of every page, not in the bar. "Stats" leaves the bar where there are pages of years. Changes D-147, D-153, D-175 and D-188 | 17 | Owner, 2026-12-30, chose the drawing of round 11 (F1). Two of the panel's seats looked for the newest stream and found the year; the bar had nine entries. Ruled out: a card for a link without a picture, which looks broken. Against it: who comes for the numbers finds them one press further, and the small map that some liked is gone |
 | D-207 | 2026-12-30 | The map has the whole window, and its switches, lists and years lie on it; on a phone they are a sheet from below. The tab opens the countries. Changes D-080 | 17 | Owner, 2026-12-30, chose the drawing (M1). The header had two rows of buttons, and on a phone the map was a box above a long page. Ruled out: a pane beside the map, as it was; a drop-down for the trips. Against it: on a small computer the pane covers a third of the globe, and the order of the first visit is only in "Play the years" now |
-| D-208 | 2026-12-30 | Trips and Years open with all of them on one page; one has arrows, a row of pictures and no drop-down. The numbers of Stats are on the page of the years, `stats.html` leads there. Changes D-121 and D-144 | 17, 28 | Owner, 2026-12-30: a drop-down is "the worst possible way to switch to other trip", and chose the drawings (T1, T2, Y1, Y2). Ruled out: the newest trip first with the others below, as it was. Against it: one press more to the newest trip, and the bars with the hours of each day are gone |
+| D-208 | 2026-12-30 | Trips and Years open with all of them on one page; one has arrows, a row of pictures and no drop-down. The numbers of Stats are on the page of the years, `stats.html` leads there. Changes D-121 and D-144 | 17, 28 | Owner, 2026-12-30: no drop-down to go to another trip, and the choice of the drawings (T1, T2, Y1, Y2). Ruled out: the newest trip first with the others below, as it was. Against it: one press more to the newest trip, and the bars with the hours of each day are gone |
 | D-209 | 2026-12-30 | What was found can be played one after another and kept with ticks; a moment plays from its picture and has two small signs; a country nobody was in says how often its name was said. Changes D-154 and T-076: the card has no "Open at", "Play here" and "Suggest a change" any more | 17, 24, 28 | Owner, 2026-12-30, chose the drawings (W1, W2, C1, K1). 33 cards had five things to press each, and a page of an unseen country was empty. Ruled out: all lines in a row, a quarter of an hour for a common word; guessing which Georgia is meant, which a count cannot know. Against it: 8 seconds can stop in the middle of a sentence, and the way to correct a moment is one press longer |
-| D-210 | 2026-12-30 | `super -o x.xml` works without the whole streams: each moment is a file of its own beside the timeline, with 5 seconds more on both sides and with its sound. `.edl` stays with local streams | 18 | Owner, 2026-12-30: who can make a compilation "and later video edit them?" The archive holds no stream, so the timeline was empty, and it had no sound in any case. Ruled out: pointing to the clip cache, whose `.webm` files open in neither program and whose names say nothing; the whole streams, 10 GB each (D-008). Against it: each moment is encoded once more, and a folder has to travel with the timeline |
+| D-210 | 2026-12-30 | `super -o x.xml` works without the whole streams: each moment is a file of its own beside the timeline, with 5 seconds more on both sides and with its sound. `.edl` stays with local streams | 18 | Owner, 2026-12-30, asked who can make a compilation and edit it later. The archive holds no stream, so the timeline was empty, and it had no sound in any case. Ruled out: pointing to the clip cache, whose `.webm` files open in neither program and whose names say nothing; the whole streams, 10 GB each (D-008). Against it: each moment is encoded once more, and a folder has to travel with the timeline |
 | D-211 | 2026-12-30 | The first page has the small map beside the search again, and right under both the list, which begins with the newest stream; the doors stand beside the list, two by two. Changes D-206 | 17, 28 | Owner, 2026-12-30, on the page of D-206: the countries were only a bar, and the newest stream stood beside the search while the list below began with the second one. They looked at the real page with their own data before it was finished. Ruled out: the newest stream large and in the list as well, which is one stream twice; the doors between search and list, which push the list off the first screen. The first line of the list rises from 787 to 440 px at 1366 x 768, from 886 to 650 on a phone. Against it: the doors are smaller, and who came for the large picture finds a line |
-| D-212 | 2026-12-30 | The bottom of every page is a site map of what the archive has, and one page says how the site works: the idea in five steps, then a part for each page with examples to press | 17 | Owner, 2026-12-30: "we can also have manual of the page and site map on the footer". Ruled out: help in a window that opens by itself, by the owner; a page of help for each page, which nobody keeps true; the operator's manual on the site, which is for somebody else. Against it: one more page whose sentences can become untrue, and a test finds only a dead example |
+| D-212 | 2026-12-30 | The bottom of every page is a site map of what the archive has, and one page says how the site works: the idea in five steps, then a part for each page with examples to press | 17 | Owner, 2026-12-30, asked for a manual of the site and a site map at the bottom. Ruled out: help in a window that opens by itself, by the owner; a page of help for each page, which nobody keeps true; the operator's manual on the site, which is for somebody else. Against it: one more page whose sentences can become untrue, and a test finds only a dead example |
 | D-213 | 2026-12-30 | The site is open to everybody who has the link: no password, `noindex` stays, and data files are counted for everybody together and for each address. Before that the page for the team and the minutes in which somebody asks to keep something out leave the site. Changes D-134 | 15, 28 | Owner, 2026-12-30: the password is a huge blocker for the people the site is made for. Ruled out: the password gone and nothing else, since the limit counted the name of the login, so there would be none; a login for each person, which is the blocker again; search engines let in, which nobody asked for. Against it: what is open once can not be taken back, a home that nobody named has only the general rules, and people behind one address share a limit |
 | D-214 | 2026-12-30 | yt-dlp takes its options from `[ytdlp]` of the archive and from nowhere else: `--ignore-config` in the two functions that start it | 12 | Security review, 2026-12-30: it also reads a `yt-dlp.conf` in the folder it is started in, and people work inside the archive. Ruled out: the option in each call, which the next call forgets; a line about that file in the question, since a file that is not read needs none. Against it: who keeps a proxy in their own settings of yt-dlp has to write it into `extra_args`, or name that file there with `--config-locations` |
 | D-215 | 2026-12-30 | A command that only reads changes nothing in an archive without a yes, and asks where opening alone would change something. `init --force` in a folder with files is no yes. Extends D-199 | 12 | Security review, 2026-12-30: `status` in somebody else's archive brought the database up to date, also through a link to another program's. Ruled out: a question before every reading command, which is a question that people learn to press away. Against it: an older archive of one's own from another computer asks at `status` already |
 | D-216 | 2026-12-30 | A push of the public copy needs no stamp of the security review. It goes out when the owner says so and all tests have passed; the review reads this program when the owner asks for it. Changes D-181 | 2 | Owner, 2026-12-30. Six reads found and closed what they found, the last two were low and none could be reached from a site. Ruled out: waiting for the stamp, which needs parts of other projects that are not finished. Against it: a later change of the two programs for the server is read by nobody but its author and the tests |
 | D-217 | 2026-12-30 | A streamer came back to a town when a stream somewhere else lies between two in it, or more than 30 days. Another country counts as somewhere else also when its town is not known. Changes D-196 | 15 | Owner, 2026-12-30, after a security review: two nights in a town with one elsewhere between them are two visits, and most likely one bed. Against it: a day trip counts too, so on the practice archive 44 more streams keep their minutes for good, 2,399 of 2,831. Ruled out: only nights elsewhere, since no stream says where somebody slept; fewer days than 30, which does not see a visit of two days |
+| D-218 | 2026-12-30 | A program on the server asks Twitch and Kick once a minute whether the channel is live, and the pages read its answer from a small file of the site: that it is live, since when, and a link. Never the title | 30 | Owner, 2026-12-30: the pages should say that the streamer is live, from YouTube, Twitch and Kick, others later. Against it: one more program and two secrets on the server. Ruled out: the visitor's browser asks (D-004); an embedded player, for the same reason; asking at each export, which is hours old; the title, which can name a hotel |
+| D-219 | 2026-12-30 | A map on the site is named after its content: `<name>.<8 letters of its sha256>.pmtiles`. One that is there already and is the same keeps its name | 20 | The project of the server, 2026-12-30, measured with a map that was replaced under an open page: the picture was missing and nothing said so. A dot stands before the sum, since a trip's slug can end in eight letters of its own but has no dot. Against it: the old file stays on the server until somebody removes it. Ruled out: new names for all maps at once, 1.7 GB to upload for nothing; a number that counts up, which a lost database would start again |
+| D-220 | 2026-12-30 | The page of the years says how much of all time since the first stream was live: a share, its months as columns against a whole month, days in a row, the longest pause, words on a day, and saves it as a picture | 17 | Owner, 2026-12-30, asked for the hours of a life that were live, and for numbers such as words on a day. A stream counts on every day that it ran, or a stream of eight days would be one day and a pause of seven. Against it: a share of time says something about a person, so the box is only on the page of the years, and says "in this archive", since streams that are gone are not counted. Ruled out: "hours until today", which would grow on a site that nobody updates |
 | D-221 | 2026-12-30 | A database with a trigger, a view or a virtual table that is not word for word in the schema of this program, or with a column that is computed from others, is not opened, whoever said yes to it. Extends D-199 | 12 | Security review, 2026-12-30: a trigger runs with the first write, so the paths and addresses that the question showed can be others a moment later; a computed column does the same (found the same day, journal 0167). Ruled out: to name it in the question, since nobody can judge what such a text does; `PRAGMA trusted_schema`, which only forbids functions. Costs: who added a view of their own takes it out, and the message says how |
+| D-222 | 2026-12-30 | "Send an idea" on the first page asks for the country in the list of all countries, and the form stays on the page of the country | 27 | Owner, 2026-12-30, asked where people suggest something for a country and where the login is: both were only on a country's page, and nothing on the first page said so. Ruled out: a form of its own on the first page, which would not show what is there already; a login button without a purpose |
+| D-223 | 2026-12-30 | "Most visited" colours the countries of the globe from cold to hot by their number of streams, in five fixed steps from 1, 3, 10, 30 and 100, with an address of its own and a picture to save | 17 | A viewer asked for a heatmap, 2026-12-30. The first draft had five shades of the site's orange, which the owner did not read as heat. Ruled out: steps that follow the largest number, because then a colour changes its meaning from year to year; a scale with green, which one man in twelve does not tell from red |
+| D-224 | 2026-12-30 | "Play the journey" replaces "Play the years": from country to country in the order of the streams, with the picture of each arrival, one second a stop and a slider for the speed | 17 | Owner, 2026-12-30: the streamer should appear in one country after another. The first draft went five times faster in late years, which nobody could follow. Ruled out: a turn of the globe at each stop; a stop for each stream, which is 2,000 stops and mostly the same country |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

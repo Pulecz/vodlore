@@ -12,20 +12,26 @@ let tileFiles = null, QueuedTiles = null;
 function tileFile(name) {
   QueuedTiles = QueuedTiles || class extends pmtiles.FetchSource {
     async getBytes(from, length, signal, etag) {
-      const r = await askData(this.url, { signal, headers: { range: `bytes=${from}-${from + length - 1}` },
-        cache: this.mustReload ? "reload" : this.chromeWindowsNoCache ? "no-store" : "default",
+      const other = () => {                                    // the file was changed under the page: the library asks again
+        this.mustReload = true;
+        return new pmtiles.EtagMismatch(`${this.url.split("/").pop()} is another file now`);
+      };
+      const ask = (cache) => askData(this.url, { signal, headers: { range: `bytes=${from}-${from + length - 1}` }, cache,
         accept: (a) => {
           if (a.status === 200 && !(Number(a.headers.get("Content-Length") || NaN) <= length)) {
-            throw new Error("the web server sends whole files only, no ranges");
+            // a browser that keeps pieces asks "only if it is still this file", and gets all of a new one
+            throw etag && !this.mustReload ? other() : new Error("the web server sends whole files only, no ranges");
           }
           if (!a.ok && a.status !== 416) throw new Error(`${this.url.split("/").pop()}: ${a.status}`);
         } });
+      const usual = this.mustReload ? "reload" : this.chromeWindowsNoCache ? "no-store" : "default";
+      const r = await ask(usual).catch((e) => {
+        if (!(e instanceof TypeError) || !etag || usual === "reload") throw e;
+        return ask("reload");                                  // a server can break off when its own copy is of the old file
+      });
       let tag = r.headers.get("Etag");
       if (tag && tag.startsWith("W/")) tag = null;
-      if (r.status === 416 || (etag && tag !== etag)) {        // the file was changed under the page
-        this.mustReload = true;
-        throw new pmtiles.EtagMismatch(`${this.url.split("/").pop()} is another file now`);
-      }
+      if (r.status === 416 || (etag && tag !== etag)) throw other();
       return { data: await r.arrayBuffer(), etag: tag || undefined, cacheControl: r.headers.get("Cache-Control") || undefined,
         expires: r.headers.get("Expires") || undefined };
     }

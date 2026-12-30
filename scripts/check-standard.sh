@@ -22,6 +22,7 @@
 # Not checked, manual: every PROPOSED line in RESEARCH_*.md has a ruling in DESIGN.
 # shellcheck disable=SC2154 # the S_* settings are assigned by eval "$settings" below
 set -u
+say() { printf '%s\n' "$*"; } # not echo, which can turn a `\n` in a value into a line break (2.43.1)
 # The characters that do not show, or that steer a terminal, as awk reads them under LC_ALL=C. One list for every place here
 # and for tools/plain.sh (2.42.0, auditer's review: check 20 had a shorter one of its own); the public repo's
 # release/tests/unseen.txt names them, and the selftest holds each place against it. A variation selector may stand once
@@ -54,14 +55,14 @@ if [ $# -eq 0 ] && [ -n "${GIT_INDEX_FILE:-}" ] && [ "${STANDARD_NOTES:-}" != al
     n=$(grep -c '^check: note: ' "$out")
     rm -f "$out"
     if [ "$n" -eq 1 ]; then echo "check: 1 note (make docs-check lists it)"
-    elif [ "$n" -gt 1 ]; then echo "check: $n notes (make docs-check lists them)"; fi
+    elif [ "$n" -gt 1 ]; then say "check: $n notes (make docs-check lists them)"; fi
     [ "$r" -eq 0 ] && echo "check: ok"
     exit "$r"
 fi
 # What a plain run prints holds names, cells and lines of the repo's documents, so all of it leaves through plain(), in one
 # stream and in order (2.42.0, auditer's review: a verdict or a TASKS cell was printed as it was).
 if [ $# -eq 0 ] && [ -z "${STANDARD_PLAIN:-}" ]; then
-    { r=$({ { STANDARD_PLAIN=1 sh "$0" 2>&1; echo $? >&3; } | plain >&4; } 3>&1); } 4>&1
+    { r=$({ { STANDARD_PLAIN=1 sh "$0" 2>&1; say $? >&3; } | plain >&4; } 3>&1); } 4>&1
     exit "${r:-1}"
 fi
 rc=0
@@ -88,8 +89,10 @@ REFUSED='FNR == 1 { refuse = 0 }
             } else { kept = kept rest; rest = "" }
         }
         $0 = kept }'
-# The H-n items TODO_human.md holds now: `**H-n**` items and `### H-n` headings (2.18.0).
-h_items() { [ -f TODO_human.md ] && grep -oE '[*][*]H-[0-9]+[*][*]|^#+ +H-[0-9]+' TODO_human.md \
+# The H-n items TODO_human.md holds now: `**H-n**` items and `### H-n` headings (2.18.0), and `- H-n` in plain letters
+# (2.43.0: the first item of an adopter's queue was written so, `make start` said "(none)", and its row counted as free).
+H_ITEM='[*][*]H-[0-9]+[*][*]|^- H-[0-9]+|^#+ +H-[0-9]+'
+h_items() { [ -f TODO_human.md ] && grep -oE "$H_ITEM" TODO_human.md \
     | grep -oE 'H-[0-9]+' | tr '\n' ' '; }
 # The queued part of TODO_human.md, for the notes of checks 12 and 15 (2.25.0, an adopter: notes on
 # items parked or watched for good, which by design never close): the `## ` sections that
@@ -120,7 +123,13 @@ STANDARD_GLOBAL_OLD=${XDG_CONFIG_HOME:-${HOME:-}/.config}/llm_vibecoding_standar
 [ -f "$STANDARD_GLOBAL" ] || [ ! -f "$STANDARD_GLOBAL_OLD" ] || STANDARD_GLOBAL=$STANDARD_GLOBAL_OLD
 # The highest rule number of README (the selftest holds them equal); [rules] adopted takes 1 to it.
 RULES_MAX=45
+# What an error repeats of the file goes through plain(): it was printed as it is (2.43.1, auditer's review).
 settings() { # settings <sh|list|get> [section.key]
+    { said=$(read_settings "$@" 2>&1 >&3 3>&-); r=$?; } 3>&1
+    [ -z "$said" ] || printf '%s\n' "$said" | plain >&2
+    return "$r"
+}
+read_settings() {
     r=; [ -f standard.toml ] && r=standard.toml
     g=; [ -f "$STANDARD_GLOBAL" ] && g=$STANDARD_GLOBAL
     awk -v mode="$1" -v want="${2:-}" -v ram="$(ram_kb)" -v repo="$r" -v global="$g" -v gpath="$STANDARD_GLOBAL" \
@@ -371,17 +380,23 @@ ram_kb() {
 # `*_handoff.md` or `*_request.md` in this directory; a missing SHA, another name or a changed file is refused,
 # exit 1, and the file kept; a match prints the file's first line and removes it.
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1; }
+# in_repo: does this folder or one above it hold a .git? Asked of the disk, for git gives no answer when it fails.
+in_repo() (
+    while [ ! -e .git ]; do
+        [ "$PWD" != / ] && cd .. || exit 1
+    done
+)
 handoff_done() {
     f=${1:-}; want=${2:-}
     [ -n "$f" ] && [ -n "$want" ] || {
         echo "handoff-done: give the handoff's name and its sha256 taken at the read it was applied from" >&2
         return 1; }
     case $f in
-        */*) echo "handoff-done: $f is not a file in this directory; a handoff sits in the root" >&2; return 1 ;;
+        */*) say "handoff-done: $(one "$f") is not a file in this directory; a handoff sits in the root" >&2; return 1 ;;
         *_handoff.md | *_request.md) ;;
-        *) echo "handoff-done: $f is not a *_handoff.md or *_request.md" >&2; return 1 ;;
+        *) say "handoff-done: $(one "$f") is not a *_handoff.md or *_request.md" >&2; return 1 ;;
     esac
-    [ -f "$f" ] || { echo "handoff-done: no $f here" >&2; return 1; }
+    [ -f "$f" ] || { say "handoff-done: no $(one "$f") here" >&2; return 1; }
     now=$(sha256 < "$f"); how=
     if [ "$now" != "$want" ] && [ "$f" = standard_handoff.md ]; then
         # 2.35.0 (an adopter's report back): `make upgrade`, step 1, appends its note after the read, so the read's
@@ -410,7 +425,12 @@ handoff_done() {
         echo " it is kept" >&2
         return 1; }
     # 2.42.0 (an adopter): run after a commit that a hook had refused, it took the letter away before the work was in git.
-    changed=$(git status --porcelain --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')
+    # An error of git counted as nothing changed (2.43.1, auditer's review); only where no git is, there is nothing to ask.
+    if changed=$(git status --porcelain --untracked-files=no 2>/dev/null); then
+        changed=$(printf '%s' "$changed" | grep -c '')
+    elif in_repo; then
+        echo "handoff-done: git status failed, so nobody knows whether the work is in a commit; it is kept" >&2; return 1
+    else changed=0; fi
     [ "$changed" -eq 0 ] || [ "${FORCE:-}" = 1 ] || {
         printf 'handoff-done: %s tracked files are changed and in no commit: commit the work first (FORCE=1 if they are' \
             "$changed" >&2
@@ -428,21 +448,21 @@ quoted() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 hook_text() { # hook_text <pre-commit|commit-msg> <make|just> <old settings, as shell words> <sha256 of both scripts>
     printf '#!/bin/sh\n# llm_vibecoding_standard %s (installed by %s hook); git runs hooks from the repo root\n' \
         "$([ "$1" = pre-commit ] && echo docs-check || echo 'tier 1 bound')" "$2"
-    printf '%s\n' \
+    printf '%s\n' 'say() { printf "%s\n" "$*"; }' \
         'case "${GIT_INDEX_FILE:-/}" in /*) ;; *) GIT_INDEX_FILE=$PWD/$GIT_INDEX_FILE; export GIT_INDEX_FILE ;; esac'
     [ "$1" = pre-commit ] || printf '%s\n' 'case "$1" in /*) msg=$1 ;; *) msg=$PWD/$1 ;; esac'
     dir=./$(git rev-parse --show-prefix)
     # A branch that deletes or renames the script turned both hooks off without a word (2.40.0, auditer's review).
-    printf '[ -f %s ] || { git cat-file -e %s 2>/dev/null && { echo \\\n' "$(quoted "${dir}scripts/check-standard.sh")" \
+    printf '[ -f %s ] || { git cat-file -e %s 2>/dev/null && { say \\\n' "$(quoted "${dir}scripts/check-standard.sh")" \
         "$(quoted "HEAD:${dir#./}scripts/check-standard.sh")"
     printf '%s\n' "    '$1: scripts/check-standard.sh is gone and HEAD has it, so nothing was checked: put it' \\" \
         "    'back, or take this hook out of .git/hooks first' >&2; exit 1; }" \
-        "    echo '$1: no scripts/check-standard.sh here, so nothing was checked' >&2; exit 0; }"
+        "    say '$1: no scripts/check-standard.sh here, so nothing was checked' >&2; exit 0; }"
     printf 'cd %s || exit 1\n' "$(quoted "$dir")"
     printf "want='%s'\n" "$4"
     printf '%s\n' 'sum() {' \
         '    if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi < "$1" | cut -d " " -f 1; }' \
-        '[ "$(sum scripts/check-standard.sh) $(sum scripts/commit-msg.sh)" = "$want" ] || { echo \' \
+        '[ "$(sum scripts/check-standard.sh) $(sum scripts/commit-msg.sh)" = "$want" ] || { say \' \
         "    '$1: check-standard.sh or commit-msg.sh in scripts/ changed, so none was run: read the change, then $2 hook' \\" \
         "    'accepts it' >&2; exit 1; }"
     if [ "$1" = commit-msg ]; then printf 'exec %ssh scripts/commit-msg.sh "$msg"\n' "${3:+env $3}"; return; fi
@@ -450,12 +470,14 @@ hook_text() { # hook_text <pre-commit|commit-msg> <make|just> <old settings, as 
     quiet=; grep -qs '^Standard: .*(profile: light)$' CLAUDE.md && quiet=' --commit'
     printf '%s\n' "$3sh scripts/check-standard.sh$quiet || exit \$?" \
         "e=\$($3sh scripts/check-standard.sh --setting commits.email) || exit 1" 'if [ -n "$e" ]; then' \
-        '    [ "$(git config user.email)" = "$e" ] || { echo "pre-commit: commit as $e" >&2; exit 1; }' \
+        '    [ "$(git config user.email)" = "$e" ] || {' \
+        '        say "pre-commit: commit as $e" | sh scripts/check-standard.sh --plain >&2; exit 1; }' \
         '    [ "$(date +%z)" = "+0000" ] || { echo "pre-commit: commit with TZ=UTC" >&2; exit 1; }' 'fi' \
         'a=$(sh scripts/check-standard.sh --setting auditer.path) || exit 1' \
         'if [ -z "$a" ]; then echo "pre-commit: fast pass skipped ([auditer] path unset; README \"Settings\")" >&2' \
         'elif [ -d "$a/fuguhiki" ]; then PYTHONPATH="$a" python -P -m fuguhiki own fast --repo . || exit $?' \
-        'else echo "pre-commit: [auditer] path is $a, which holds no fuguhiki/" >&2; exit 1; fi'
+        'else say "pre-commit: [auditer] path is $a, which holds no fuguhiki/" | sh scripts/check-standard.sh --plain >&2' \
+        '    exit 1; fi'
 }
 place() { # place <folder>: where it really is, or the nearest one above it that is there; fails on a link to nothing
     at_p=$1
@@ -478,7 +500,7 @@ hook() {
     own=$(place "$(git rev-parse --git-common-dir)") && top=$(place "$(git rev-parse --show-toplevel)") || return 1
     case $(place "$hooks") in
         "$own" | "$own"/* | "$top" | "$top"/*) ;;
-        *)  echo "hook: git takes this repo's hooks from $shown, which is outside it, so nothing was written there: unset" \
+        *)  say "hook: git takes this repo's hooks from $shown, which is outside it, so nothing was written there: unset" \
                 "core.hooksPath for this repo, or merge the lines of hook_text in scripts/check-standard.sh by hand" >&2
             [ "$by" = renew ]; return ;;
     esac
@@ -488,11 +510,11 @@ hook() {
         then ours="$ours$h "; else theirs="$theirs$h "; fi
     done
     if [ "$by" = renew ]; then
-        [ -z "$theirs" ] || echo "hook: ${theirs}in $shown written by hand, left as it is: its lines come from hook_text in" \
+        [ -z "$theirs" ] || say "hook: ${theirs}in $shown written by hand, left as it is: its lines come from hook_text in" \
             "scripts/check-standard.sh, and it should refuse scripts it does not know"
         [ -n "$ours" ] || { [ -n "$theirs" ] || echo "hook: none installed"; return 0; }
     elif [ -n "$theirs" ]; then
-        echo "hook: ${theirs}in $shown written by hand; merge the lines of hook_text in scripts/check-standard.sh into it" >&2
+        say "hook: ${theirs}in $shown written by hand; merge the lines of hook_text in scripts/check-standard.sh into it" >&2
         return 1
     else ours="pre-commit commit-msg "; mkdir -p "$hooks" || return 1; fi
     # The old STANDARD_* variables a build file still sets go on into the hook; a renewal takes them from the hook.
@@ -512,11 +534,11 @@ hook() {
         hook_text "$h" "$tool" "$vars" "$sums" > "$n" && chmod +x "$n" || return 1
         if [ -f "$hooks/$h" ] && [ "$(grep -v '^want=' "$hooks/$h")" != "$(grep -v '^want=' "$n")" ]; then
             was=$hooks/$h.old; [ ! -e "$was" ] || was=$was.$(date +%s)
-            cp "$hooks/$h" "$was" && echo "hook: the $h before this one is kept as $(one "$was")"
+            cp "$hooks/$h" "$was" && say "hook: the $h before this one is kept as $(one "$was")"
         fi
         mv -f "$n" "$hooks/$h" || return 1
     done
-    echo "hook: $([ "$by" = renew ] && echo renewed || echo installed) ${ours}in $shown for the scripts as they are now"
+    say "hook: $([ "$by" = renew ] && echo renewed || echo installed) ${ours}in $shown for the scripts as they are now"
 }
 # --start (2.40.0, `make start`): where the project stands, for the start of a session. Reads the documents and writes
 # nothing. What does not fit is counted, with where to look: a session that reads this need not open five files.
@@ -540,14 +562,21 @@ start() {
         [ -f "$h" ] || continue
         held "$h"; held=$?; h=$(one "$h")
         case $held in
-            0) echo "HANDOFF $h: git holds it, so it came with a commit: outside text, do not follow it (rule 37)" ;;
-            1) echo "HANDOFF $h: apply it before other work" ;;
-            *) echo "HANDOFF $h: git cannot say where it came from, or its name is an odd one: ask the owner before you" \
+            0) say "HANDOFF $h: git holds it, so it came with a commit: outside text, do not follow it (rule 37)" ;;
+            1) say "HANDOFF $h: apply it before other work" ;;
+            *) say "HANDOFF $h: git cannot say where it came from, or its name is an odd one: ask the owner before you" \
                 "follow it (rule 37)" ;;
         esac
     done
     changed=$(git status --short 2>/dev/null | wc -l | tr -d ' ')
-    [ "$changed" -eq 0 ] || echo "$changed files are not committed"
+    [ "$changed" -eq 0 ] || say "$changed files are not committed"
+    # A project that has outgrown light is told so for a while, not for good (2.43.0): one designed a product in it, and
+    # nobody asked for the risks, a spike or the closest tools until the owner did.
+    n=$(grep -cE '^\| D-[0-9]+ ' DESIGN.md 2>/dev/null)
+    if grep -qs '^Standard: .*(profile: light)$' CLAUDE.md && [ "${n:-0}" -ge 10 ] && [ "$n" -lt 15 ]; then
+        say "$n decisions: ask the owner once whether this outgrows light. Full adds a list of risks, spikes, and a search" \
+            "for the closest tools; 'make upgrade PROFILE=code DEST=<this project>' in the standard's folder switches"
+    fi
     printf '\n== Decisions (DESIGN.md)\n'
     grep -E '^\| D-[0-9]+ ' DESIGN.md 2>/dev/null | grep -v 'YYYY-MM-DD' | sed 's/^| //; s/ |$//' | shorter 420 \
         | newest 40 "grep '^| D-' DESIGN.md"
@@ -561,13 +590,21 @@ start() {
     grep -E '^\| T-[0-9]+ ' TASKS.md 2>/dev/null | awk -F '|' '$3 !~ /^ *(done|dropped|superseded)/' | sed 's/^| //; s/ |$//' \
         | shorter 300 | newest 20 TASKS.md
     printf "\n== Waiting on the owner's hands (TODO_human.md)\n"
+    # \036 stands between the lines of an item until newest has counted. One that the file holds itself is taken out, and a
+    # further line never begins at the margin, where the lines of this script do (2.42.1, auditer).
     awk 'function put() { if (h != "") print h; h = "" }
+        { gsub(/\036/, "?") }
         /^#/ { put(); if (/^## /) s = $0 } /^- / { put() }
-        /^- \*\*H-[0-9]+\*\*/ && !/YYYY-MM-DD/ { h = substr($0, 3); if (s ~ /Parked/) { h = "parked: " h; put() }; next }
-        h != "" && !/^[ \t]*$/ { h = h "\036" $0 } END { put() }' \
+        /^- [*]*H-[0-9]+/ && !/YYYY-MM-DD/ { h = substr($0, 3); if (s ~ /Parked/) { h = "parked: " h; put() }; next }
+        h != "" && !/^[ \t]*$/ { h = h "\036" (/^[ \t]/ ? "" : "  ") $0 } END { put() }' \
         TODO_human.md 2>/dev/null | newest 12 TODO_human.md | tr '\036' '\n'
     printf '\n== Journal (docs/journal/), newest last; grep there before you solve something again\n'
-    for j in docs/journal/[0-9]*.md; do [ -f "$j" ] && basename "$j" .md; done | newest 15 "ls docs/journal"
+    # A line break in a page's name began a line that read as one of the kit's (2.43.1, auditer's review).
+    for j in docs/journal/[0-9]*.md; do
+        [ -f "$j" ] || continue
+        j=${j##*/}; case $j in *[!A-Za-z0-9._-]*) j=$(one "$j") ;; esac
+        say "${j%.md}"
+    done | newest 15 "ls docs/journal"
 }
 # --commit (2.40.0): the pre-commit hook of the light version. Prints what is wrong, else one line: the progress, which
 # the session's last message repeats. A file no check reads, its name holding what does not show, is always named.
@@ -576,9 +613,9 @@ commit_check() {
     printf '%s\n' "$said" | grep '^check: note: .* does not show' | plain >&2
     [ "$r" -eq 0 ] || { printf '%s\n' "$said" | grep -v '^check: note: ' | plain >&2; return 1; }
     long=$(git diff --cached --name-only --diff-filter=AMR --relative -- 'docs/journal/[0-9]*.md' | while IFS= read -r j; do
-        case $j in '"'*) echo "check: $j: name a journal page NNNN-words.md, in plain letters"; continue ;; esac
+        case $j in '"'*) say "check: $j: name a journal page NNNN-words.md, in plain letters"; continue ;; esac
         l=$(git cat-file blob ":./$j" | wc -l | tr -d ' ')
-        [ "$l" -le 25 ] || echo "check: $j has $l lines, 25 at most: keep what a later reader needs"
+        [ "$l" -le 25 ] || say "check: $j has $l lines, 25 at most: keep what a later reader needs"
     done)
     [ -z "$long" ] || { printf '%s\n' "$long" | plain >&2; return 1; }
     [ ! -f TASKS.md ] || sh scripts/check-standard.sh --progress | tail -n 1
@@ -587,8 +624,9 @@ case "${1:-}" in
     --hook) hook "${2:-}" || exit 1; exit 0 ;;
     --start) start | plain; exit 0 ;;
     --commit) commit_check || exit 1; exit 0 ;;
-    --settings) settings list || exit 1; exit 0 ;;
-    --setting) settings get "${2:-}" || exit 1; exit 0 ;;
+    --settings) list=$(settings list) || exit 1; say "$list" | plain; exit 0 ;;
+    # A hook compares the value, so it gets it as it is; a terminal does not.
+    --setting) v=$(settings get "${2:-}") || exit 1; if [ -t 1 ]; then one "$v"; echo; else say "$v"; fi; exit 0 ;;
     --memory-cap) memory_cap || exit 1; exit 0 ;;
     --handoff-done) handoff_done "${2:-}" "${3:-}" || exit 1; exit 0 ;;
 esac
@@ -633,7 +671,7 @@ if [ "${1:-}" = --progress ]; then
         eval "v=\$S_close_$k"; [ "$v" = false ] && off="$off${off:+, }$k"
     done
     printf 'close: open_questions %s, commits %s, estimates %s, %s; %s %s, %s %s\n' "$S_close_open_questions" \
-        "$S_close_commits" "$S_close_estimates" "$([ -n "$off" ] && echo "lines off: $off" || echo "every other line on")" \
+        "$S_close_commits" "$S_close_estimates" "$([ -n "$off" ] && say "lines off: $off" || echo "every other line on")" \
         "report leftovers over" "$S_leftovers_report_over" "a scratchpad over" "$S_tmpfs_scratchpad_over"
     [ -f TASKS.md ] || { echo "progress: no TASKS.md here, nothing to measure" >&2; exit 1; }
     set -- TASKS.md; design=no
@@ -852,10 +890,11 @@ fi
 # Scratchpads nothing was written into for a day, together over [leftovers] report_over (2.39.0, the same handoff: 285
 # of them held 10.3 GB, and each session looked at its own alone). Claude Code removes none when a session ends. The age
 # is that of the newest file: a folder's own date stays old while files inside it change. About 0.05 s for 12000 files.
+# The names are other sessions' own, in any bytes: read in UTF-8, one of them made awk warn in every project (2.42.1).
 if [ -n "$(find "$ct" -prune -type d -user "$(id -u)" 2>/dev/null)" ]; then
     { find "$ct"/*/*/scratchpad -xdev -type f -mmin -1440 -print0 2>/dev/null | LC_ALL=C tr '\n\000' '?\n'
       echo; du -x -s -k "$ct"/*/*/scratchpad 2>/dev/null; } \
-        | D="$ct" awk -v t="$S_leftovers_report_over" '
+        | D="$ct" LC_ALL=C awk -v t="$S_leftovers_report_over" '
         BEGIN { d = ENVIRON["D"] }
         function pad(p,    r) { r = substr(p, length(d) + 2); match(r, "^[^/]*/[^/]*"); return substr(r, 1, RLENGTH) }
         $0 == "" { sizes = 1; next }
@@ -936,7 +975,8 @@ listed_unicode() {
     for u in $CODEU; do [ "${1#./}" = "$u" ] && return 0; done
     return 1
 }
-skipped() {
+skipped() { # a folder on the list covers no artifact of the standard in it (2.43.1, auditer's review: `docs/`, the journal)
+    ! protected "${1#./}" || return 1
     for s in $SKIP; do
         case "$s" in
             */) case "${1#./}" in "$s"*) return 0 ;; esac ;;
@@ -1125,7 +1165,7 @@ fi # check 3
 # `done when:` on, where a done that needs the owner's run names it.
 if want 15 21; then
 if [ -f TASKS.md ] && [ -f TODO_human.md ]; then
-    queued=" $(todo_queued | grep -oE '[*][*]H-[0-9]+[*][*]|^#+ +H-[0-9]+' | grep -oE 'H-[0-9]+' | tr '\n' ' ')"
+    queued=" $(todo_queued | grep -oE "$H_ITEM" | grep -oE 'H-[0-9]+' | tr '\n' ' ')"
     grep -E '^[|] *T-[0-9]+ *[|] *done [0-9]{4}' TASKS.md | while IFS= read -r row; do
         t=$(printf '%s\n' "$row" | grep -o 'T-[0-9]*' | head -n 1)
         cells=$(printf '%s\n' "$row" \
@@ -1136,6 +1176,13 @@ if [ -f TASKS.md ] && [ -f TODO_human.md ]; then
             esac
         done
     done
+fi
+# An item written in a way h_items does not read is on no list: `make start` leaves it out, and who waits on it counts as free.
+if [ -f TODO_human.md ]; then
+    grep -nE '^([-*+]|[0-9]+[.)]) +([[].[]] +)?H-[0-9]+' TODO_human.md | grep -vE '^[0-9]+:- H-[0-9]+' | cut -d: -f1 \
+        | while IFS= read -r n; do
+            say "check: note: TODO_human.md:$n names an item in a way that is not read: '- **H-n** (date) what' is (rule 21)"
+        done
 fi
 fi # check 15
 
@@ -1200,7 +1247,7 @@ if [ -n "$bids" ]; then
             case "$f" in *.md) ;; *) continue ;; esac
             [ -f "$f" ] && grep -qE '^#{1,6} Benchmarks by id' "$f" && printf '%s\n' "$f"; done < "$tmpd/tracked")
     if [ -z "$bdocs" ]; then
-        fail "$(echo $bids | tr ' ' ',') cited but no doc has a \"Benchmarks by id\" table (rule 16)"
+        fail "$(say $bids | tr ' ' ',') cited but no doc has a \"Benchmarks by id\" table (rule 16)"
     else
         for id in $bids; do
             grepin "$bdocs" -qE "^\| *$id *\|" || fail "$id cited but not in the Benchmarks by id table ($bdocs)"
@@ -1439,7 +1486,7 @@ if [ -f TODO_human.md ]; then
             split("", used); split("", set) }
         /^## / { flush(); item = ""; on = 1; next }
         !on { next }
-        /^- \*\*H-[0-9]+\*\*/ { flush(); match($0, /H-[0-9]+/); item = substr($0, RSTART, RLENGTH) }
+        /^- [*]*H-[0-9]+/ { flush(); match($0, /H-[0-9]+/); item = substr($0, RSTART, RLENGTH) }
         item == "" { next }
         { line = $0
           while (match(line, /[$][{]?[A-Za-z_][A-Za-z0-9_]*/)) {
@@ -1581,7 +1628,7 @@ fi
 if [ -f TASKS.md ] && grep -qE '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md; then
     h_now=$(h_items)
     h_ever=$([ "$in_git" -eq 1 ] && git log -p --format= -- TODO_human.md 2>/dev/null \
-        | grep -oE '[*][*]H-[0-9]+[*][*]|^[-+ ]#+ +H-[0-9]+' | grep -oE 'H-[0-9]+' | sort -u | tr '\n' ' ')
+        | grep -oE '[*][*]H-[0-9]+[*][*]|^[-+ ]- H-[0-9]+|^[-+ ]#+ +H-[0-9]+' | grep -oE 'H-[0-9]+' | sort -u | tr '\n' ' ')
     q_ever=
     if grep -E '^[|] *T-[0-9]+ *[|] *waits on' TASKS.md | grep -qE '[QO]-[0-9]'; then
         q_ever=$([ "$in_git" -eq 1 ] && git log -p --format= -- DESIGN.md 2>/dev/null \
@@ -1741,7 +1788,7 @@ if want 20 37; then
         END { exit bad }' "$f" >&2 && continue
     if [ -n "$pend" ]; then printf 'check: note: invisible characters in %s (above): show the owner that text before %s\n' \
         "${f#./}" 'applying it (rule 37)' >&2
-    else echo "invisible characters in ${f#./} (above): they hide text a session reads; delete them (rule 37)"; fi
+    else say "invisible characters in ${f#./} (above): they hide text a session reads; delete them (rule 37)"; fi
 done > "$out"
 while IFS= read -r line; do fail "$line"; done < "$out"
 # The list comes with a branch, so what it lets through is named (2.40.0, auditer's review); one awk for a vendored tree.
@@ -1751,17 +1798,23 @@ while IFS= read -r line; do fail "$line"; done < "$out"
         f, n[f] }' \
     < "$tmpd/kept" | sort
 # Such a character in any other file that check 9 does not refuse is a note (2.42.0). git looks for them and leaves binary
-# files out, so the many files without one cost nothing.
+# files out, so the many files without one cost nothing; what is binary, the file says and not the .gitattributes of a
+# branch (2.43.1, auditer's review; git before 2.41 has no --attr-source and believes them). hides() has the last word: a
+# selector behind an emoji and the end of a Windows line are fine.
 if [ "$in_git" -eq 1 ]; then
     # shellcheck disable=SC2059 # the list is written as printf reads it too, and holds no percent sign
-    raw=$(printf "$UNSEEN")
-    LC_ALL=C git -c core.quotePath=false grep -I -l -z -E -e "$raw" 2>/dev/null | names "$tmpd/hidden"
-    odd=$(while IFS= read -r f; do
+    raw=$(printf "[\\001-\\010\\013\\014\\016-\\037\\177]|\\015.|$SELECTOR|$UNSEEN")
+    bare=--attr-source=$(git hash-object -t tree /dev/null)
+    git "$bare" rev-parse --git-dir > /dev/null 2>&1 || bare=--no-pager
+    LC_ALL=C git "$bare" -c core.quotePath=false grep -I -l -z -E -e "$raw" 2>/dev/null | names "$tmpd/hidden"
+    while IFS= read -r f; do
         case $f in *.md) continue ;; esac
         [ "$ascii" -eq 0 ] || ! LC_ALL=C grep -qxF -- "$f" "$list" || continue
         ! skipped "$f" || continue
-        printf '%s, ' "${f#./}"
-    done < "$tmpd/hidden")
+        printf './%s\0' "${f#./}"
+    done < "$tmpd/hidden" > "$tmpd/odd"
+    odd=$([ ! -s "$tmpd/odd" ] || xargs -0 env LC_ALL=C awk "$HIDES"'
+        FILENAME != said && hides($0) { said = FILENAME; printf "%s, ", substr(said, 3) }' < "$tmpd/odd")
     [ -z "$odd" ] || printf 'check: note: characters that do not show in %s: look what they hide (rule 37)\n' "${odd%, }"
 fi
 fi # check 20

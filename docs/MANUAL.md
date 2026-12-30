@@ -1231,6 +1231,15 @@ from `data/tiles/` is removed from `site/` by the next export. Tiles cut elsewhe
 (for example by another map tool) work too; for those the check uses the area in
 the file's header.
 
+On the site each map has eight more letters in its name, such as
+`trip-2025.3fa09c1e.pmtiles`. They come from its content, so a map that you cut again gets
+a new name, and nobody's browser mixes pieces of the old one with the new one. Maps that
+were on your site before keep their names until they change. The export says when a map got
+a new name, and which old file you can take off the server: a day after the upload, for
+people who have the page open, or at once when you hid a place since, because the shape of
+the old map shows where it was. Upload the maps before `data/meta.json` and
+`data/collections.json`, which name them.
+
 ### The satellite picture
 
 ```sh
@@ -1544,8 +1553,23 @@ After the next `vodlore export` the map page opens with the countries, and has a
 **Countries** / **Trips**. Visited countries are bright with an edge, a layover has a dashed
 edge, the rest is dark. The list on the map begins with the countries that have the most
 streams. **Find one** looks among all of them, **59 to go** shows what is left, and **In
-numbers** counts them by continent. The slider and the button beside it show year by year how
-it grew. Under the mouse a country says how many streams and hours it has
+numbers** counts them by continent. The slider with the years shows how it grew.
+
+**Most visited** colours the countries by their number of streams, from cold to hot: blue for
+1 or 2, light blue from 3, yellow from 10, orange from 30, red from 100. The colours mean the
+same in every year and in every archive, and people who do not see red or green can tell them
+apart. **Save as a picture** below the colours makes a file for a chat. The address of the page
+keeps it: `map.html?v=countries&by=streams`.
+
+**Play the journey**, the button beside the years, goes from country to country in the order of
+the streams. Where the streamer arrives, the picture of that stream pops up; a new country
+stays twice as long. **Speed** goes from 3 seconds a picture down to 0.2, also while it plays,
+and the browser remembers it. It begins with the year on the slider. "Stop" holds it, and the
+button goes on from there. Who moves the globe by hand meanwhile keeps their view. A press on a
+picture opens the video. For a visitor whose computer asks for less motion no picture pops up
+and the globe does not turn.
+
+Under the mouse a country says how many streams and hours it has
 and when the first and the last one were; a press opens its page. On a phone a tap opens a card
 with the same and the links. The Streams page has a **Country** filter. The globe turns by itself here until somebody
 touches it, but not for a visitor whose computer asks for less motion.
@@ -1870,6 +1894,11 @@ site has to have an address that begins with `https://`.
 6. On your computer put `send = true` under `[features]` in `vodlore.toml`, then run
    `vodlore receive sync`, `vodlore export`, and upload the site.
 
+**Where people find it.** The first page then has **Send an idea** (on a phone "Ideas", beside
+"Start here"). It asks for which country, with those that are wanted most on top, and the page of
+that country opens with the form. Who is not logged in yet presses **I have an idea** there and
+comes back from Discord to the same form. The bottom of every page leads there, too.
+
 **Your team.** Everybody who is to say yes or no opens the page `team.html` of your site and logs
 in. It shows them a number, which they send to you. `vodlore admin`, then "Ideas", then "The team":
 write the name and the number, **Put on the list**, and press **Ask the server**. From then on
@@ -1910,6 +1939,67 @@ got a yes. Ideas come into the list on the page "Ideas", each with its "Undo".
   to it; a copy of the first without the second tells less about people. Who sent something is forgotten 90
   days after the yes, and what nobody answered after 180 days.
 - `data/sending/` holds the key and the numbers of your team. Keep it out of git and off the server.
+
+### Live now
+
+The pages can say that the channel is live right now: a red dot and "Live now" beside the name
+of the site, and on the first page "Live now for 1 hour 20 minutes: Twitch, Kick". A press opens
+the channel. The title of the stream is never shown, since it can name a hotel.
+
+A small program on your server asks Twitch and Kick once a minute, and the pages read its answer
+from your site. No visitor asks Twitch or Kick, and the program opens no port. It needs Python
+3.11 or newer, systemd and nginx. One of the two channels is enough.
+
+**Once, to set it up:**
+
+1. In `vodlore.toml`, the names as they stand in the addresses of the channels:
+
+   ```toml
+   [live]
+   twitch = "mara"       # https://www.twitch.tv/mara
+   kick = "mara"         # https://kick.com/mara
+   ```
+
+   The first one that is live gets the badge.
+2. An application for each, which is only a name and a password for the program. Both sites want
+   a login with a second factor first.
+   - Twitch: <https://dev.twitch.tv/console/apps>, "Register Your Application". Any name,
+     `http://localhost` as the redirect URL, "Confidential" as the client type. Then "Manage":
+     copy the **Client ID**, press "New Secret".
+   - Kick: <https://kick.com/settings/developer>, a new application with the same redirect URL.
+
+   Keep the secrets in your password manager; each is shown once.
+3. On your computer, with the address of your site:
+
+   ```
+   vodlore live setup --site https://example.org/streams/
+   ```
+
+   It writes four files into `data/sending/for-the-server/`. Write the two Client IDs into
+   `live.toml` there, in quotes behind `client`.
+4. On the server, as root: make the folder `/etc/vodlore-live`, and copy `live.pyz` and
+   `live.toml` into it so that everybody may read them (`install -m 644`). Write each secret into
+   a file beside them that only root may read (`chmod 600`): `twitch-secret` and `kick-secret`.
+   Then ask one time, as root:
+
+   ```
+   python3 -I /etc/vodlore-live/live.pyz /etc/vodlore-live/live.toml --once
+   ```
+
+   It prints `twitch: live since ...` or `twitch: not live`, and the same for Kick.
+5. Copy `live.service` to `/etc/systemd/system/vodlore-live.service`, and put the lines of
+   `live-nginx.conf` beside the location of your site. Then `systemctl daemon-reload`,
+   `systemctl enable --now vodlore-live`, `nginx -t`, and reload nginx.
+6. On your computer `vodlore export`, then upload the site.
+
+- **Nothing shows although the channel is live.** Look at `journalctl -u vodlore-live`. It says
+  when a site gives no answer and why: `it answered 401` or `403` is a wrong Client ID or secret,
+  `there is no such channel` a wrong name.
+- **It is up to three minutes behind,** also at the end of a stream. When the program stops, the
+  pages say nothing within three minutes.
+- **To switch it off,** take `[live]` out of `vodlore.toml` and export. On the server:
+  `systemctl disable --now vodlore-live`.
+- **A new secret** goes into its file, then `systemctl restart vodlore-live`.
 
 ### Achievements
 
@@ -2063,6 +2153,13 @@ hours per year, the longest streams and the busiest weeks. They stand on the pag
 below the years; an old link to `stats.html` leads there. Nothing needs to be set up; a part
 with nothing to show is left out. Parts of one stream ("Part 1", "Part 2" on the same day)
 count as one stream. A press on a bar opens its year, a press on a record its streams.
+
+**A life on stream** says how much of all time was live, from the first stream to the newest:
+"12 % of all the hours since 3 March 2021 were live". A column is a month, and a full one
+would be a month live day and night; a press on it lists its streams. **Save as a picture**
+makes a file for a chat, with these numbers and the name of your site, and nothing else. Only
+what is in your archive counts, so streams that were deleted before are missing. An archive
+of less than 90 days has no such box.
 
 ## Backups
 

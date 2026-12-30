@@ -373,7 +373,7 @@ function weekShader(hours) {
 // that have no date). `is`: "visited", "passed" (only a layover) or "" (still to go).
 function countryRows(countries, videos, year = null) {
   const known = (ids) => ids.map((id) => videos[id])
-    .filter((v) => v && (!year || (v.date && v.date.slice(0, 4) <= year)));
+    .filter((v) => v && (!year || (v.date && v.date.slice(0, year.length) <= year)));
   return countries.map(([code, name, continent, un, on, way]) => {
     const here = known(on), by = known(way);
     const days = (here.length ? here : by).map((v) => v.date).filter(Boolean).sort();
@@ -384,10 +384,39 @@ function countryRows(countries, videos, year = null) {
   });
 }
 
+// Which of the five colours from cold to hot of "Most visited" a country with `n` streams has, 0 for none (D-223). Each step is
+// about three times the one before: with one step for each hundred streams all but a few countries looked empty.
+const HEAT = [1, 3, 10, 30, 100];
+const heatOf = (n) => HEAT.filter((from) => n >= from).length;
+
+// The streams as a journey (D-224): [{ day, v, code, first }], one each time that another country comes, the
+// oldest first. `countries` as in places.json. A day can have several streams and a stream two countries: what
+// is still in the country of before comes first, or somebody would leave and come back who did neither.
+function arrivalsOf(countries, videos) {
+  const at = new Map(), days = new Map(), seen = new Set(), out = [];
+  let here = "";
+  for (const [code, , , , on] of countries) {
+    for (const id of on) if (videos[id] && videos[id].date) at.set(id, [...(at.get(id) || []), code]);
+  }
+  for (const id of at.keys()) days.set(videos[id].date, [...(days.get(videos[id].date) || []), id]);
+  for (const day of [...days.keys()].sort()) {
+    const left = days.get(day).sort((a, b) => a - b);
+    while (left.length) {
+      const [id] = left.splice(Math.max(0, left.findIndex((v) => at.get(v).includes(here))), 1), was = here;
+      for (const code of at.get(id).sort((a, b) => (b === was) - (a === was))) {
+        if (code === here) continue;
+        out.push({ day, v: id, code, first: !seen.has(code) });
+        seen.add(here = code);
+      }
+    }
+  }
+  return out;
+}
+
 // How many countries it was by the streamer's own count, at the end of `year`: {n, day, v, t}, without v
 // and t where nobody can hear it, or null (D-163). `own` as in places.json, the oldest first.
 function ownCount(own, year = null) {
-  const last = (own || []).filter(([, day]) => !year || day.slice(0, 4) <= year).at(-1);
+  const last = (own || []).filter(([, day]) => !year || day.slice(0, year.length) <= year).at(-1);
   return last ? { n: last[0], day: last[1], v: last[2], t: last[3] } : null;
 }
 
@@ -679,5 +708,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { weekHours, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
+  module.exports = { weekHours, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, HEAT, heatOf, arrivalsOf, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
 }

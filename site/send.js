@@ -136,7 +136,7 @@ const oneLineOf = (text) => text.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (/\s/.test(c
 // The ideas of one country: `own` are those of the page, `draw(ideas, more)` writes them, and more(idea) are the
 // buttons below each.
 async function mountSending(box, code, own, draw) {
-  const tools = elem("div", "sending"), told = toldLine(), then = afterLogin();
+  const tools = elem("div", "sending"), told = toldLine(), then = afterLogin(), asked = location.hash === "#have-idea";
   let who = null, said = null, form = null;
   box.append(tools);
   try {
@@ -144,6 +144,7 @@ async function mountSending(box, code, own, draw) {
   } catch (e) {
     if (!(e instanceof NotNow)) throw e;
     tools.append(elem("p", "side-meta", say("Sending an idea does not work at the moment.")));
+    if (asked) box.scrollIntoView({ block: "center" });
     return;
   }
 
@@ -266,6 +267,11 @@ async function mountSending(box, code, own, draw) {
   const suggest = (idea) => (who ? write(idea) : toLogin({ idea }));
 
   show();
+  if (!then && asked) {                 // from the first page: the form, or the button that leads to it
+    if (who) write();
+    else document.getElementById("have-idea").focus();
+    tools.scrollIntoView({ block: "center" });
+  }
   if (!then) return suggest;
   box.scrollIntoView({ block: "nearest" });
   if (!who) return suggest;

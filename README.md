@@ -29,7 +29,8 @@ issues: [GitHub](https://github.com/Pulecz/vodlore).
   hotels left out.
 - **Countries.** A page for each country: its towns, the parks, sights and markets that
   a stream named, each with a picture of that second, and what to do there the next
-  time. A person says where each stay was, a whole year on one sheet.
+  time. A person says where each stay was, a whole year on one sheet. The globe shows from
+  cold to hot where most streams were, and plays the journey from country to country.
 - **Moments.** Visitors keep moments in a list and send it as a link; `vodlore super` cuts
   the same list, or every time a word was said, into one video or a timeline for an editor.
 - **A year on one page.** Its days, countries, months and chosen moments, and a show of it
@@ -45,6 +46,8 @@ issues: [GitHub](https://github.com/Pulecz/vodlore).
 - **Ideas from the audience**, if you want them: a small program on your server takes an
   idea or a correction after a login with Discord. It is off from the start, and nobody
   sees what was sent before your team says yes.
+- **Live now**, if you want it: a small program on your server asks Twitch and Kick, and the
+  pages say that the channel is live. No visitor asks them, and no title is shown.
 - **Work for the person behind it** is on a page of their own computer (`vodlore admin`):
   sort streams, correct what captions misheard, draw a route, choose the moments of a year,
   take something out.

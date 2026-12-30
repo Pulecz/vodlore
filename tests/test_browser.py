@@ -1393,22 +1393,25 @@ def test_countries_light_up_in_the_order_of_their_dates(page, world_site):
     page.get_by_text("In numbers").click()
     assert "3 of the 193 UN members - passed through: 1" in page.inner_text("#days") and page.locator(".continent").count() == 7
     assert "No country is noted yet" not in page.inner_text("#days"), "the first video has one"
-    page.evaluate("""(lit) => { window.seen = [];
-      new MutationObserver(() => window.seen.push([document.getElementById('year-said').textContent,
-        eval(lit)()])).observe(document.getElementById('year-said'), { childList: true }); }""", LIT)
-    page.get_by_role("button", name="Play the years").click()
-    page.wait_for_function("window.seen.some(([text]) => text.startsWith('3 '))")
-    page.get_by_role("button", name="Play the years").wait_for()     # it ends by itself
-    assert page.inner_text("#year-said") == "country by country, in the order of the first visit" and page.inner_text("#year-at") == "2025"
-    page.evaluate("window.seen.pop()")
-    seen = [s for i, s in enumerate(page.evaluate("window.seen")) if s not in page.evaluate("window.seen")[:i]]
-    assert seen == [["1 country by the end of 2023", "KR"], ["2 countries by the end of 2024", "JP KR"],
-                    ["3 countries by the end of 2025", "DE JP KR"]]
+    assert page.inner_text("#year-said") == "from country to country, in the order of the streams" and page.inner_text("#year-at") == "2025"
+    for year, said, lit in ((0, "1 country by the end of 2023", "KR"), (1, "2 countries by the end of 2024", "JP KR"), (2, "from country", "DE JP KR")):
+        page.locator("#year").fill(str(year))
+        assert page.inner_text("#year-said").startswith(said) and page.evaluate(LIT) == lit
     page.locator("#year").fill("0")
     assert page.inner_text("#days .big-count b") == "1" and "y=2023" in page.url
     page.reload()
     map_ready(page)
     assert page.inner_text("#days .big-count b") == "1", "the year is in the link"
+    assert_clean(page)
+
+
+def test_a_site_that_takes_no_ideas_asks_for_none(page, world_site):
+    goto(page, world_site, "index.html")
+    page.locator("#the-way a, a#the-way").first.wait_for()
+    assert page.locator("#give").is_hidden() and page.get_by_text("Send an idea").locator("visible=true").count() == 0
+    goto(page, world_site, "country.html?idea")
+    page.get_by_role("heading", name="Countries", exact=True).wait_for()
+    assert page.get_by_role("link", name="Japan").get_attribute("href") == "country.html?c=JP"
     assert_clean(page)
 
 

@@ -205,7 +205,7 @@ def test_every_setting_is_asked_about_or_harmless():
                  "keep_removed", "never_random", "not_said_most", "place_delay_days", "try",
                  "streamer_page", "address", "links", "preview"},          # addresses that are only written into the pages
         "channel": {"sub_lang", "title_date"}, "parse": {"collapse_gap", "censor_token"}, "export": {"gzip", "ctx_pad"}, "clips": {"max_height", "on_page"},
-        "translate": {"model", "into"}, "listen": {"keep_sound_gb"},
+        "translate": {"model", "into"}, "listen": {"keep_sound_gb"}, "live": {"twitch", "kick"},
         "ytdlp": {"sleep_min", "sleep_max", "halt_after_consecutive_rate_limits", "retry_none_days", "error_attempts"}}
     for section, keys in archive.KNOWN_KEYS.items():
         asked = trust.ASKED.get(section, set())

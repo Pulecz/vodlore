@@ -30,7 +30,7 @@ COUNTED = """
     years.json/*/challenges years.json/*/challenges/note years.json/*/challenges/title"""
 QUIET = """
     collections.json/* collections.json/*/bbox collections.json/*/color collections.json/*/geo_rev collections.json/*/has_geo collections.json/*/has_tiles collections.json/*/kind
-    collections.json/*/n collections.json/*/slug collections.json/*/sort countries.geojson countries.geojson/c countries.geojson/n country/around country/best country/best/t country/best/title country/best/v country/box
+    collections.json/*/n collections.json/*/slug collections.json/*/sort collections.json/*/tiles countries.geojson countries.geojson/c countries.geojson/n country/around country/best country/best/t country/best/title country/best/v country/box
     country/ideas/done country/ideas/id country/ideas/want country/near country/places/at country/places/kind country/places/town country/shape country/states country/towns/at country/towns/guide
     country/towns/name country/towns/t country/towns/v country/wishes/t country/wishes/v geo/markers.json/m geo/routes.geojson/day geo/routes.geojson/guess meta.json/achievements meta.json/chapters
     meta.json/counters meta.json/countries meta.json/ctx_pad meta.json/diary_rev meta.json/doors meta.json/doors/href meta.json/feed meta.json/features meta.json/features/* meta.json/guess
@@ -38,7 +38,8 @@ QUIET = """
     meta.json/tokenizer_rev meta.json/tr meta.json/tr_rev meta.json/world_tiles meta.json/years moments.json/clip moments.json/len moments.json/start places.json/goal places.json/next
     places.json/next/c places.json/next/ideas places.json/next/said places.json/of places.json/pages places.json/sure places.json/told recap.json/* recap.json/*/challenges/have
     recap.json/*/challenges/of recap.json/*/challenges/status recap.json/*/challenges/t recap.json/*/challenges/unit recap.json/*/challenges/v recap.json/*/countries recap.json/*/days
-    recap.json/*/different recap.json/*/hours recap.json/*/later recap.json/*/said recap.json/*/streams recap.json/*/words stats.json/different stats.json/first stats.json/hours stats.json/last
+    recap.json/*/different recap.json/*/hours recap.json/*/later recap.json/*/said recap.json/*/streams recap.json/*/words stats.json/different stats.json/first stats.json/hours stats.json/last stats.json/life stats.json/life/days stats.json/life/months
+    stats.json/life/of stats.json/life/pause stats.json/life/row stats.json/life/talk
     stats.json/longest stats.json/months stats.json/months/* stats.json/silent stats.json/streams stats.json/videos stats.json/weeks stats.json/words stats.json/years timeline.json/*
     timeline.json/*/hours timeline.json/*/ids timeline.json/*/n trips.json/land trips.json/trips trips.json/trips/* trips.json/trips/*/cut trips.json/trips/*/days trips.json/trips/*/days/*
     trips.json/trips/*/guess trips.json/trips/*/km trips.json/trips/*/land trips.json/trips/*/videos trips.json/trips/*/videos/* trips.json/trips/*/videos/*/a trips.json/trips/*/videos/*/by

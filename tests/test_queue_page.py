@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers import raster_pmtiles
 from tests.test_browser import (  # noqa: F401  (fixtures)
     TIMEOUT_MS,
     browser,
@@ -205,6 +206,43 @@ def test_a_server_without_ranges_is_named_and_not_read_whole(page, photo_site): 
     page.wait_for_function("queue.running === 0")
     said = page.evaluate("new QueuedTiles(DATA + 'tiles/x.pmtiles').getBytes(0, 16384).catch((e) => e.message)")
     assert said == "the web server sends whole files only, no ranges"
+
+
+@pytest.mark.parametrize("way", ["the whole file", "broken off"])
+def test_a_map_that_was_replaced_under_an_open_page_is_drawn_again(page, photo_site, way):  # noqa: F811
+    """What a server does then: a browser that keeps pieces gets all of the new file, or its answer breaks off."""
+    old, new, asked = raster_pmtiles((20, 140, 60)), raster_pmtiles((200, 30, 30)), []
+
+    def piece(route, file, mark):
+        first, last = map(int, route.request.headers["range"].removeprefix("bytes=").split("-"))
+        route.fulfill(status=206, body=file[first:last + 1], headers={"Etag": mark})
+
+    def replaced(route):
+        asked.append(1)
+        if len(asked) > 1:
+            piece(route, new, '"new"')
+        elif way == "broken off":
+            route.abort()
+        else:
+            route.fulfill(status=200, body=new, headers={"Etag": '"new"'})
+    page.route("**/*.pmtiles", lambda route: piece(route, old, '"old"'))
+    goto(page, photo_site, "map.html?c=trip1")
+    page.locator("#days h2").wait_for()
+    page.get_by_role("button", name="Satellite").click()
+    page.wait_for_function("document.getElementById('map').map.getLayer('photo')")
+    map_ready(page)
+    assert pixel(page, *on_screen(page, 16.05, 48.12)) == (20, 140, 60)
+    page.route("**/*.pmtiles", replaced)
+    page.evaluate("""() => {
+      const ask = window.fetch;
+      window.kept = [];
+      window.fetch = (url, how) => { if (String(url).endsWith(".pmtiles")) kept.push(how.cache); return ask(url, how); };
+      document.getElementById("map").map.refreshTiles("photo");
+    }""")
+    page.wait_for_function("(n) => kept.length >= n && !queue.running", arg=3)
+    map_ready(page)
+    assert pixel(page, *on_screen(page, 16.05, 48.12)) == (200, 30, 30)
+    assert page.evaluate("kept[0]") == "default" and page.evaluate("[...new Set(kept.slice(1))]") == ["reload"], "nothing kept of the old file is used again"
 
 
 def test_a_tile_file_that_changed_under_the_page_is_read_anew(page, photo_site):  # noqa: F811

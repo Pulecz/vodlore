@@ -24,21 +24,23 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
 
   // --- all countries ---------------------------------------------------------------------------
 
+  // `?idea` asks for which country an idea is, and each of them leads to its form (D-222).
   function list() {
-    const field = elem("input"), told = elem("p", "side-meta"), boxes = [];
+    const idea = asked.has("idea") && features.send === true, field = elem("input"), told = elem("p", "side-meta"), boxes = [];
     field.type = "search";
     field.placeholder = say("the name of a country");
     field.setAttribute("aria-label", say("the name of a country"));
     told.setAttribute("role", "status");
     const head = elem("div", "side-head");
-    head.append(elem("h2", "", say("Countries")), field);
-    page.append(head, told);
+    head.append(elem("h2", "", say(idea ? "An idea for which country?" : "Countries")), field);
+    page.append(head, ...(idea ? [elem("p", "hint", say("Its page opens with a form. You log in with Discord, and the team reads what you send before anybody else does."))] : []), told);
+    const wanted = idea ? (places.next || []).map((w) => ({ ...rows.find((r) => r.code === w.c), wanted: wantedWords(w) })).filter((r) => r.code) : [];
     const seen = rows.filter((r) => r.is === "visited").sort((a, b) => b.n - a.n), left = rows.filter((r) => r.is !== "visited").sort((a, b) => a.name.localeCompare(b.name));
-    for (const [title, some] of [[say("Visited"), seen], [say("Still to go"), left]]) {
+    for (const [title, some] of [...(wanted.length ? [[say("Where next?"), wanted]] : []), [say("Visited"), seen], [say("Still to go"), left]]) {
       const box = elem("section", "panel"), all = elem("ul", "country-list");
       for (const r of some) {
-        const li = elem("li"), a = pageLink(hrefOf(r.code), r.name);
-        li.append(a, elem("span", "side-meta", r.n ? plural(r.n, "stream") : r.is === "passed" ? say("only passed through") : ""));
+        const li = elem("li"), a = pageLink(`${hrefOf(r.code)}${idea ? "#have-idea" : ""}`, r.name);
+        li.append(a, elem("span", "side-meta", r.wanted ? r.wanted : r.n ? plural(r.n, "stream") : r.is === "passed" ? say("only passed through") : ""));
         li.dataset.name = fold(`${r.name} ${places.countries.find((c) => c[0] === r.code)[1]}`);
         all.append(li);
       }
@@ -58,6 +60,7 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
       told.textContent = pat ? plural(n, "country", "countries") : "";
     };
     field.addEventListener("input", filter);
+    if (idea) field.focus();
     field.addEventListener("keydown", (e) => {              // Enter opens the first that is left
       const first = [...page.querySelectorAll("li:not([hidden]) a")].find((a) => a.checkVisibility());
       if (e.key === "Enter" && field.value.trim() && first) location.href = first.href;
