@@ -108,13 +108,12 @@ def test_a_corridor_short_of_street_zoom_fails(trip):
 
 
 def test_a_region_file_is_the_coverage_when_present(trip):
-    root, _, _ = trip
+    root, _, conn = trip
     put(tdir(root) / "trip1.pmtiles", pmtiles_bytes(0, 12, COVERS))
-    small = {"type": "MultiPolygon",
-             "coordinates": [[[[15.9, 47.9], [16.12, 47.9], [16.12, 48.3], [15.9, 48.3],
-                               [15.9, 47.9]]]]}
-    put(tdir(root) / "trip1.region.geojson", json.dumps(small))
-    with pytest.raises(SystemExit, match="2 marked place"):
+    shown = geo.build(conn, hide=False)[1]
+    less = tiles.corridor_cells(*tiles.trip_inputs(shown)) - {tiles.cell_of(m["lng"], m["lat"]) for m in shown["markers"]}
+    put(tdir(root) / "trip1.region.geojson", json.dumps(tiles.region_geojson(less)))
+    with pytest.raises(SystemExit, match=f"{len(shown['markers'])} marked place"):
         run_export(trip)
 
 
@@ -292,6 +291,35 @@ def test_a_file_without_its_region_is_asked_by_its_bounds(trip, capsys):
     assert (root / "site/data/tiles/trip1.pmtiles").exists()
 
 
+def test_a_corridor_with_a_way_that_is_gone_is_not_published(trip, tmp_path, capsys):
+    """No zone hides it: the stretch was cut out of the file of the route."""
+    root, _, conn = trip
+    more = ROUTE.replace(FAR, FAR + '<trkpt lat="49.2" lon="16.2"></trkpt>')
+    put(root / geo.DIR / "trip1" / "route.gpx", more)
+    geo.import_all(conn, root)
+    script, _ = fake_pmtiles(tmp_path)
+    tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script))
+    run_export(trip)
+    assert (root / "site/data/tiles/trip1.pmtiles").exists() and "covers more" not in capsys.readouterr().err
+    put(root / geo.DIR / "trip1" / "route.gpx", ROUTE)
+    geo.import_all(conn, root)
+    run_export(trip)
+    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "covers more than the trip shows today" in capsys.readouterr().err
+    tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script))
+    run_export(trip)
+    assert (root / "site/data/tiles/trip1.pmtiles").exists()
+
+
+def test_a_region_is_held_against_the_cells_of_today():
+    need = tiles.corridor_cells([[(16.0, 48.0), (16.9, 48.4)]], [(179.99, -10.0)])
+    boxes = tiles._rects(tiles.region_geojson(need))
+    assert tiles._too_many(boxes, need) == 0 and tiles._too_many(boxes[1:], need) == 0, "one with less is asked for its places"
+    x, y = min(need)
+    assert tiles._too_many(boxes, need - {(x, y)}) == 1
+    assert tiles._too_many([*boxes, tiles.cell_box(x + 900, y)], need) == 1
+    assert tiles._too_many([(-180, -85, 180, 85)], need) > 4_000_000, "said without walking through them"
+
+
 def test_a_corridor_cut_before_nights_were_hidden_is_not_published(trip, tmp_path, capsys):
     """The bed lies 100 m inside the next cell, and only the way to it leads there."""
     root, cfg, conn = trip
@@ -306,7 +334,7 @@ def test_a_corridor_cut_before_nights_were_hidden_is_not_published(trip, tmp_pat
     cfg.site = {}
     capsys.readouterr()
     run_export(trip)
-    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "a night of today" in capsys.readouterr().err
+    assert not (root / "site/data/tiles/trip1.pmtiles").exists() and "a night, a way" in capsys.readouterr().err
     tiles.cut(conn, root, slug="trip1", source="x", pmtiles=str(script), hide=True)
     run_export(trip)
     assert (root / "site/data/tiles/trip1.pmtiles").exists()

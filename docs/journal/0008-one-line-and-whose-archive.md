@@ -3,7 +3,7 @@
 - **Date:** 2026-12-30
 - **Commits:** this commit, and those after it that name this entry
 - **Tier:** 2
-- **Decisions:** D-199
+- **Decisions:** D-199, D-200
 
 ## What + why
 **A row of the Words page** is one line on a computer again. The button of a helper took a
@@ -17,7 +17,12 @@ fetched, written or deleted: is it yours, or from somebody you trust? Its settin
 downloader that can start programs, and a link in it leads a write wherever it points. The
 answer lies outside of the archive. `vodlore trust` gives it before a timer runs.
 
+**A street map** is cut along a route, so its outline draws that route. The export now
+asks of each square of the outline whether the trip needs it as it shows today. Before, a
+stretch that somebody took out of a route was still drawn by the squares along it.
+
 ## Key files walked
+- `src/vodlore/tiles.py` - `_too_many`.
 - `src/vodlore/trust.py` - `stands_out` looks, `ask` asks.
 - `site/app.css` - the grid of `.rows`.
 

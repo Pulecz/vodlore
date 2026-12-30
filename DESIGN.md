@@ -2087,11 +2087,12 @@ has one, so a route planned ahead never shows early; a trip without any dated st
 nothing. A place belongs to its nearest day. While a trip is incomplete its street tiles
 stay off the site too: the shape of the corridor would give the rest away. The days that may
 show are part of `geo_rev`, so `update` exports on the day the next one is due.
-A corridor is cut from what the site shows, so its outline tells nothing more. One that was
-cut before a private place was named or before nights were hidden, and has cells only
-because of them, is left out of the export with a warning until it is cut again (D-193). A
-file without its region is asked by its bounds. A line across 180 degrees is hidden like any
-other.
+A corridor is cut from what the site shows, so its outline tells nothing more. At every
+export each cell of its region has to be one that the trip needs as it shows then (D-200).
+One that was cut before a private place was named, before nights were hidden, or before a
+stretch was taken out of a route is left out with a warning until it is cut again. A file
+without its region is asked by its bounds, and only for what a zone hides: four numbers of a
+box say no more. A line across 180 degrees is hidden like any other.
 
 **Nights and private places (D-123; T-058, T-064, T-066)** `[built 2026-12-25]`. On a
 route one day ends where the next begins: within 300 m on 64 of 70 nights of the practice
@@ -3519,6 +3520,7 @@ the dates of the revision that locked them.
 | D-197 | 2026-12-29 | The game draws its ten in the export, for 30 days ahead, and a day once drawn never changes; one answers by a tap on a map, with points by distance, once a day | 17 | Owner, 2026-12-29: one set for everybody, people compare results, no endless game, and the tap. Ruled out: drawing in the page, because every export changed the ten; a table of the best, which needs a server; four names to choose from, which leaves nothing to compare but right and wrong. Against it: the answers of 30 days lie in a file that anybody can open |
 | D-198 | 2026-12-29 | An export removes the pictures on the page for the team only when something was taken out since they were made; the record of what they show is numbers in the database | 15 | With one sum over the whole site the first new stream removed them. Ruled out: a list beside the pictures, where a guess could be proved; keeping them for a number of days, which shows what was taken out |
 | D-199 | 2026-12-30 | Before the first command that fetches, writes or deletes, and before the desk opens, one question for each archive on each computer: is it yours, or from somebody you trust? | 9 | Owner, 2026-12-30, after the security review of 2026-12-29. Ruled out: a list of the options of yt-dlp that may pass and a look for links at every write, because the list ages and one place is forgotten; to forbid both, since an owner needs them. Against it: one yes for every archive, and a timer that runs before it ends with an error; another archive put in the same place is not asked about |
+| D-200 | 2026-12-30 | A street map goes to the site only when every cell of its region is one that the trip needs as it shows now. Takes the place of D-193 for files with a region | 21 | Security review, 2026-12-29: D-193 compared two builds of today, and a way that was taken out of its file is in neither. Ruled out: a list of what each file was cut for, one more thing to keep in step. Against it: a route that somebody corrects by one cell loses its street map until it is cut again |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

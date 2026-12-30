@@ -1047,9 +1047,9 @@ after adding places far from the route, or after a new route file.
 
 The corridor leaves out what the site hides: private places, and the ends of a day. **When you
 name a private place after the cut**, or hid the nights only later, the outline of the old
-corridor could show where that is.
-The export then leaves the file out and says so: cut it again, and delete the old one on your
-server, because an upload does not do that.
+corridor could show where that is. The same is true when you take a stretch out of a route.
+So the export leaves out every file that covers more than the trip shows today, and says so:
+cut it again, and delete the old one on your server, because an upload does not do that.
 
 **The export checks the tiles before it writes anything.** Every marked place of a
 trip must lie inside the trip's corridor, and the corridor must reach street zoom;
