@@ -181,11 +181,11 @@ def _check_bench_marker():
     path = busy.marker()
     if path is None:
         return                       # no bench_kit beside this repo: nothing is timed on this machine
-    if os.path.isfile(path) and not busy.is_mine(path):
-        pytest.fail(f"bench marker {path} belongs to somebody else, or others can write it: it is not run")
     if not os.path.isfile(path):
         pytest.fail(f"bench marker not found at {path}; set {MARKER_ENV} to the marker script")
-    r = subprocess.run([sys.executable, "-I", path], capture_output=True, text=True, timeout=60)
+    if not (real := busy.mine(path)):
+        pytest.fail(f"bench marker {path} belongs to somebody else, or others can write it: it is not run")
+    r = subprocess.run([sys.executable, "-I", str(real)], capture_output=True, text=True, timeout=60)
     if r.returncode not in (0, 4):
         pytest.fail(f"bench marker refused: exit {r.returncode} ({MARKER_ENV}={path}): "
                     f"{(r.stdout + r.stderr).strip()}")

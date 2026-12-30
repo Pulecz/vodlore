@@ -66,16 +66,16 @@ def test_a_marker_that_others_can_write_is_not_run(tmp_path, monkeypatch, what, 
     tool.write_text("print(1)")
     tool.chmod(what[0])
     tool.parent.chmod(what[1])
-    assert test_browser.busy.is_mine(tool) == mine
+    assert test_browser.busy.mine(tool) == (tool.resolve() if mine else None)
     if mine:                                                    # a folder further up, and a link to a tool of somebody else
         tmp_path.chmod(0o777)
-        assert not test_browser.busy.is_mine(tool)
+        assert not test_browser.busy.mine(tool)
         tmp_path.chmod(0o755)
         (tmp_path / "open").mkdir()
         (tmp_path / "open/marker.py").write_text("print(1)")
         (tmp_path / "open").chmod(0o777)
         (tmp_path / "link.py").symlink_to(tmp_path / "open/marker.py")
-        assert not test_browser.busy.is_mine(tmp_path / "link.py")
+        assert not test_browser.busy.mine(tmp_path / "link.py")
     monkeypatch.setenv(test_browser.MARKER_ENV, str(tool))
     if mine:
         test_browser._check_bench_marker()
@@ -108,6 +108,32 @@ def test_a_suite_runs_under_the_mark_of_the_kit_where_there_is_one(tmp_path, mon
     tool.chmod(0o666)
     with pytest.raises(SystemExit, match="it is not run"):
         busy.command(["make", "x"])
+
+
+def test_the_tool_that_was_asked_about_is_the_one_that_runs(tmp_path, monkeypatch):
+    """The link leads somewhere else as soon as the question is answered."""
+    from tests import test_browser
+    busy, real_mine = test_browser.busy, test_browser.busy.mine
+
+    def link(name, d):
+        (tmp_path / "next").symlink_to(tmp_path / d / name)
+        (tmp_path / "next").replace(tmp_path / "tools" / name)
+
+    def then_moved(path):
+        said = real_mine(path)
+        link(str(path).rsplit("/", 1)[-1], "bad")
+        return said
+    for d, code in (("tools", 1), ("good", 0), ("bad", 9)):
+        (tmp_path / d).mkdir(mode=0o755)
+        for name in ("marker.py", "busy.py"):
+            (f := tmp_path / d / name).write_text(f"raise SystemExit({code})")
+            f.chmod(0o644)
+            link(name, "good")
+    monkeypatch.setenv(busy.MARKER_ENV, str(tmp_path / "tools/marker.py"))
+    monkeypatch.setattr(busy, "mine", then_moved)
+    test_browser._check_bench_marker()
+    assert subprocess.run(busy.command(["make", "x"])).returncode == 0
+    assert (tmp_path / "tools/busy.py").resolve().parent.name == "bad"
 
 
 SAID = "\x1b]0;mine\x07\x1b[2Ka \u202ewalk\x9b1m \r[red]home[/red]"
