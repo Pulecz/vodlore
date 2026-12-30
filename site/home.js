@@ -30,15 +30,14 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     home.classList.toggle("typing", Boolean(state.title));
   }
   document.getElementById("feed").hidden = !meta.feed;
-  const [stats, top, moments, yearsTold, noted] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
-    meta.moments ? loadData("moments.json") : [], meta.years ? loadData("years.json") : {}, meta.countries ? loadData("places.json") : null]);
+  const [stats, top, moments, yearsTold, noted, world] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
+    meta.moments ? loadData("moments.json") : [], meta.years ? loadData("years.json") : {},
+    meta.countries ? loadData("places.json") : null, meta.countries ? loadData("world.json", null) : null]);
   setMode();
   if (noted) theWay(document.getElementById("the-way"));
-  const newest = newestStream(), seen = new Set([newest]);       // one picture stands once on top
-  const newestLine = newest && tellNewest(document.getElementById("newest"));
+  const newest = newestStream(), seen = new Set([newest]);       // no picture stands twice on the first screen
   hello();
   const { trips, land } = await loadTrips(collections, videos);
-  if (newest) newestLine.prepend(...onTrip(newest));
 
   const places = noted ? noted.countries : [];
 
@@ -300,9 +299,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     countSaid();
     const cid = state.c ? bySlug[state.c] : null;
     const pat = fold(state.title);
-    const above = !filtered() && newest;                  // the newest one stands large on top
     const entries = Object.entries(videos)
-      .filter(([id]) => id !== above)
       .filter(([, v]) => videoMatches(v, state.y || null, cid, state.l || null))
       .filter(([id]) => !state.p || (inPlace.has(state.p) && inPlace.get(state.p).ids.has(Number(id))))
       .filter(([, v]) => !state.week ||
@@ -343,24 +340,38 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     list.textContent = "";
     for (const [id, v] of entries.slice(0, state.shown)) list.appendChild(videoRow(id, v, pat));
     const none = document.getElementById("none");
-    none.hidden = entries.length > 0 || Boolean(pat || above);        // the line above the list says it
+    none.hidden = entries.length > 0 || Boolean(pat);        // the line above the list says it
     none.textContent = say(all ? "No stream fits these filters." : "No streams here yet.");
     const step = oneColumn.matches ? PHONE_STEP : ROWS;
     showMore(document.getElementById("more"), entries.length - state.shown, step,
       () => { state.shown += step; render(); });
   }
 
-  // --- above it all: how far the way to the goal is, one line that opens the globe (T-126, D-206) ---------
+  // --- beside the search: the countries that were visited, on a small map that opens the globe (T-126, D-211) ---
   function theWay(box) {
-    const been = countryRows(noted.countries, videos).filter((r) => r.is === "visited").length, own = ownCount(noted.own), n = Math.max(been, own ? own.n : 0), { goal } = noted;
-    if (!been) return;
-    box.append(elem("b", "", fmtN(n)), elem("span", "", goal ? say("of {n} countries visited", { n: fmtN(goal) }) : say(n === 1 ? "country visited" : "countries visited")));
-    if (goal) box.append(goalBar(n, goal));
-    box.append(elem("span", "go", say("Open the globe")));
+    const been = new Set(countryRows(noted.countries, videos).filter((r) => r.is === "visited").map((r) => r.code)), own = ownCount(noted.own), n = Math.max(been.size, own ? own.n : 0), { goal } = noted;
+    if (!been.size) return;
+    if (world) box.append(smallWorld(been));
+    const line = elem("span", "way-line");
+    line.append(elem("b", "", fmtN(n)), elem("span", "", goal ? say("of {n} countries visited", { n: fmtN(goal) }) : say(n === 1 ? "country visited" : "countries visited")));
+    if (goal) line.append(goalBar(n, goal));
+    line.append(elem("span", "go", say("Open the globe")));
+    box.append(line);
     box.hidden = false;
   }
 
-  // --- above the list: what this is, one field, the newest stream, four doors, three moments (D-153, D-206) ---
+  function smallWorld(been) {
+    const svg = svgElem("svg", { viewBox: `0 0 ${world.w} ${world.h}`, class: "way-map", "aria-hidden": "true" }), last = [];
+    for (const [code, d] of Object.entries(world.land)) {
+      const p = svgElem("path", { d, class: been.has(code) ? "been" : "" });
+      if (been.has(code)) last.push(p); else svg.append(p);
+    }
+    for (const [code, [cx, cy]] of Object.entries(world.dots)) if (been.has(code)) last.push(svgElem("circle", { cx, cy, r: 5, class: "been" }));
+    svg.append(...last);                               // their edge lies over the neighbours
+    return svg;
+  }
+
+  // --- above the list: what this is and one field (D-153); beside it the doors and three moments (D-211) ---
 
   function hello() {
     const byId = (id) => document.getElementById(id), said = top && top.words, field = byId("f-title");
@@ -406,36 +417,11 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
   }
 
-  // The last stream of the newest day, as the export asks YouTube for its large picture; none where no stream has one.
+  // The first line of the list: the last stream of the newest day.
   function newestStream() {
     let last = null;
-    for (const [id, v] of Object.entries(videos)) if (v.date && !v.rm && (last === null || v.date >= videos[last].date)) last = id;
-    return meta.pictures ? last : null;
-  }
-
-  // It is large, and a press on it plays. Returns its last line, which gets the trip as soon as that is known.
-  function tellNewest(box) {
-    const v = videos[newest], { name, part } = streamName(v), title = name || v.date, chapters = chaptersOf.get(newest) || [];
-    const day = v.date.slice(0, 4) === dayHere().slice(0, 4) ? dayWords(v.date, { day: "numeric", month: "long" }) : longDay(v.date);
-    const words = elem("div", "on-pic"), text = elem("div"), line = elem("p"), play = playButton(v, 0, title, true);
-    if (v.pic) {
-      const picture = sizedPicture(newest, v, "(max-width: 640px) 100vw, 45vw");
-      picture.loading = "eager";
-      box.append(picture);
-    }
-    const facts = [part ? say("part {n}", { n: part }) : "", v.dur ? fmtTs(v.dur) : ""].filter(Boolean).map((x) => elem("span", "", x));
-    if (chapters.length) facts.push(pageLink(`index.html?y=${v.date}`, plural(chapters.length, "chapter")));
-    line.append(...facts);
-    text.append(elem("p", "", say("The newest stream, {day}", { day })), videoLink(v, 0, play ? "" : "all-of-it", title), line);
-    words.append(text);
-    if (play) {
-      play.lastChild.replaceWith(elem("span", "", play.lastChild.textContent));       // a phone shows the sign alone
-      play.classList.add("do-it", "all-of-it");
-      words.append(play);
-    }
-    box.append(words);
-    box.hidden = false;
-    return line;
+    for (const [id, v] of Object.entries(videos)) if (v.date && !v.rm && (last === null || v.date > videos[last].date)) last = id;
+    return last;
   }
 
   // "Islands in winter, day 6", the way to that day of the trip.
@@ -477,7 +463,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     const id = [...some].find((x) => !seen.has(x)) ?? some[0];
     if (id === undefined) return null;
     seen.add(id);
-    return sizedPicture(id, videos[id], "(max-width: 640px) 50vw, 25vw");
+    return sizedPicture(id, videos[id], "(max-width: 640px) 50vw, (max-width: 1073px) 25vw, 220px");
   }
 
   // Which streams of a year or of a trip have a picture: those of its best moments, then the longest.
@@ -580,6 +566,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       line.append(b);
     }
     line.append(...onTrip(id, chosenTrip()));
+    if (id === newest && !filtered()) line.append(playButton(v, 0, title || v.date, true));
     li.append(below);
     return li;
   }

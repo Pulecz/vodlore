@@ -122,7 +122,7 @@ def test_a_slow_index_never_answers_for_the_word_before(page, talk_site):  # noq
 def test_while_somebody_types_only_the_answer_stands_there(page, year_site):  # noqa: F811
     goto(page, year_site, "index.html")
     page.locator("#videos > li").first.wait_for()
-    greeting = ["#what", "#how-much", "#try", "#newest", "#doors", "#newcomer"]
+    greeting = ["#what", "#how-much", "#try", "#doors", "#newcomer"]
     assert all(page.locator(x).is_visible() for x in greeting)
     page.evaluate("scrollTo(0, 300)")
     page.fill("#f-title", "cake")
@@ -174,53 +174,42 @@ def test_three_moments_for_somebody_new(page, moment_site, year_site):  # noqa: 
     page.locator("#videos > li").first.wait_for()
 
 
-def test_the_newest_stream_stands_large_on_top(page, year_site):  # noqa: F811
-    """D-206: a press on it plays it, and the list below begins with the next one. A stream that has gone is not it."""
-    page.clock.set_fixed_time("2025-12-28T12:00:00Z")
+def test_the_newest_stream_is_the_first_line_and_plays(page, year_site):  # noqa: F811
+    """D-211: the list has every stream, and its first line a button. One that has gone from YouTube has none, the next one does."""
     goto(page, year_site, "index.html")
-    box, rows = page.locator("#newest"), page.locator("#videos > li")
+    rows = page.locator("#videos > li")
     rows.first.wait_for()
     all_of = page.evaluate("fetch('data/videos.json').then((r) => r.json())")
-    ids = sorted((i for i, v in all_of.items() if v.get("date") and not v.get("rm")), key=lambda i: (all_of[i]["date"], int(i)))
-    last = all_of[ids[-1]]
-    assert not last.get("pic") and box.locator("img").count() == 0 and box.bounding_box()["height"] < 200, "its picture is not here yet: a low card"
-    assert box.locator("p").first.inner_text().startswith("The newest stream, ") and "2025" not in box.locator("p").first.inner_text(), "of this year"
-    title = box.locator("div > a")
-    assert last["yt"] in title.get_attribute("href") and title.get_attribute("target") == "_blank"
-    assert page.inner_text("#f-count") == f"{len(all_of)} videos, the newest first" and rows.count() == len(all_of) - 1
-    assert last["yt"] not in "".join(a.get_attribute("href") for a in rows.locator("a.name").all()), "it stands there once"
+    ids = sorted((i for i, v in all_of.items() if v.get("date")), key=lambda i: (all_of[i]["date"], -int(i)), reverse=True)
+    assert page.inner_text("#f-count") == f"{len(all_of)} videos, the newest first" and rows.count() == len(all_of)
+    play = page.locator("#videos").get_by_role("button", name="Play here")
+    assert play.count() == rows.first.get_by_role("button", name="Play here").count() == 1
     page.route("**://*.youtube-nocookie.com/**", lambda r: r.fulfill(body="<p>player</p>", content_type="text/html"))
     assert_clean(page)
-    box.click(position={"x": 60, "y": 8})
+    play.click()
     page.locator(".player iframe").wait_for()
-    assert last["yt"] in page.locator(".player iframe").get_attribute("src"), "the picture itself plays"
+    assert all_of[ids[0]]["yt"] in page.locator(".player iframe").get_attribute("src")
     page.keyboard.press("Escape")
-    altered(page, year_site, "videos", lambda v: v | {ids[-1]: v[ids[-1]] | {"rm": 1}})
+    page.select_option("#f-year", all_of[ids[0]]["date"][:4])
+    assert rows.count() < len(all_of) and play.count() == 0, "what somebody asked for has no newest one"
+    altered(page, year_site, "videos", lambda v: v | {ids[0]: v[ids[0]] | {"rm": 1}})
+    goto(page, year_site, "index.html")
+    rows.first.wait_for()
+    assert play.count() == rows.nth(1).get_by_role("button", name="Play here").count() == 1
     altered(page, year_site, "meta", lambda m: m | {"features": m["features"] | {"play_here": False}})
     goto(page, year_site, "index.html")
     rows.first.wait_for()
-    second = all_of[ids[-2]]
-    assert second["yt"] in box.locator("a.all-of-it").get_attribute("href"), "without a player the picture leads to YouTube"
-    if second.get("pic"):
-        assert box.locator("img").get_attribute("src") == f"data/pictures/{ids[-2]}.jpg" and box.bounding_box()["height"] > 200
-    assert box.locator("button").count() == 0
+    assert play.count() == 0
 
 
-def test_the_newest_stream_names_the_day_of_its_trip(page, trip_site):  # noqa: F811
-    altered(page, trip_site, "meta", lambda m: m | {"pictures": 1})
-    goto(page, trip_site, "index.html")
-    page.locator("#videos > li").first.wait_for()
-    line = page.locator("#newest p").last
-    newest = page.evaluate("fetch('data/videos.json').then((r) => r.json()).then((v) => Object.entries(v).filter((e) => e[1].date).sort((a, b) => a[1].date.localeCompare(b[1].date) || a[0] - b[0]).at(-1))")
-    trips = page.evaluate("fetch('data/trips.json').then((r) => r.json())")["trips"]
-    on = [t for t in trips.values() if newest[0] in t["videos"]]
-    assert line.locator(".on-trip").count() == len(on)
-    chapters = line.locator("a", has_text="chapter")
-    if chapters.count():
-        chapters.click()
-        page.wait_for_url(f"**/index.html?y={newest[1]['date']}")
-        page.locator("#videos > li").first.wait_for()
-        assert newest[1]["yt"] in page.locator("#videos a.name").first.get_attribute("href"), "in the list of its day it is there"
+def test_the_list_begins_beside_the_doors_under_the_search(page, year_site):  # noqa: F811
+    page.set_viewport_size({"width": 1366, "height": 768})
+    goto(page, year_site, "index.html")
+    page.locator(".door").first.wait_for()
+    doors, facets, first = (page.locator(x).first.bounding_box() for x in ("#doors", "#facets", "#videos > li"))
+    assert abs(doors["y"] - facets["y"]) < 2 and doors["x"] > first["x"] + first["width"] and first["y"] + first["height"] < 560
+    two = [d.bounding_box() for d in page.locator(".door").all()][:2]
+    assert two[0]["y"] == two[1]["y"] and two[0]["width"] == two[1]["width"]
 
 
 def test_the_doors(page, year_site, trip_site):  # noqa: F811
@@ -238,7 +227,7 @@ def test_the_doors(page, year_site, trip_site):  # noqa: F811
     assert doors.nth(len(names) - 2).locator(".side-meta").inner_text() == "ten pictures a day, tap the globe"
     away = doors.last.locator("a")
     assert (away.get_attribute("target"), away.get_attribute("rel")) == ("_blank", "noopener noreferrer")
-    shots = [x.get_attribute("src") for x in page.locator("#newest img, .door:not(:last-child) img").all()]
+    shots = [x.get_attribute("src") for x in page.locator("#videos > li:first-child .pic img, .door:not(:last-child) img").all()]
     assert len(set(shots)) == len(shots) >= 2, "no picture twice"
     doors.first.click(position={"x": 100, "y": 60})
     page.wait_for_url("**/year.html?y=2025")                 # the picture itself leads there
@@ -277,7 +266,7 @@ def test_an_archive_without_words_promises_none(page, request, kind):  # noqa: F
     goto(page, request.getfixturevalue(kind), "index.html")
     page.locator("#what").wait_for()
     assert "said" not in page.inner_text("#hello") and page.locator("#look").is_hidden()
-    assert page.locator("#try").is_hidden() and page.locator("#newcomer").is_hidden() and page.locator("#newest").is_hidden() and page.locator("#doors").is_hidden()
+    assert page.locator("#try").is_hidden() and page.locator("#newcomer").is_hidden() and page.locator("#the-way").is_hidden() and page.locator("#doors").is_hidden()
     assert page.get_attribute("#f-title", "placeholder") == "a title or a chapter"
     page.fill("#f-title", "bear")
     assert page.locator("#how-often").is_hidden()
@@ -298,7 +287,8 @@ def test_on_a_phone(browser, year_site):  # noqa: F811
 
     def at(where):
         return pg.locator(where).first.bounding_box()
-    assert at("#newest")["y"] + at("#newest")["height"] < 480 and at("#doors")["y"] < 480 < at("#videos")["y"]
+    first = at("#videos > li")
+    assert at("#doors")["y"] < 300 and at("#doors")["y"] + at("#doors")["height"] < first["y"] and first["y"] + first["height"] < 664, "the newest stream on the first screen"
     doors = [d.bounding_box() for d in pg.locator(".door").all()]
     assert len(doors) >= 2 and doors[0]["y"] == doors[1]["y"] and doors[0]["width"] == doors[1]["width"], "two in a line"
     assert at("#newcomer")["y"] > at("#videos")["y"] and pg.locator("#try").is_hidden() and pg.locator("#how-much").is_hidden()

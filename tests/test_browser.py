@@ -401,10 +401,9 @@ def test_home_shows_a_picture_of_each_stream_when_it_comes_near(page, talk_site)
     browser gets the pictures that are near the screen, not all of them."""
     goto(page, talk_site, "index.html")
     rows = page.locator("#videos > li")
-    assert rows.count() == 47 and rows.locator(".pic").count() == 47 and rows.locator(".pic img").count() == 43
+    assert rows.count() == 48 and rows.locator(".pic").count() == 48 and rows.locator(".pic img").count() == 44
     first = rows.first.locator(".pic")
-    assert first.inner_text() == "1:00:00" and first.get_attribute("href").endswith("/T0000000043?t=0")
-    assert page.locator("#newest a[href*='/T0000000044?']").count() == 1, "the newest one stands above, not twice"
+    assert first.inner_text() == "1:00:00" and first.get_attribute("href").endswith("/T0000000044?t=0"), "the newest one"
     page.wait_for_function("document.querySelector('.pic img').complete")
     asked = {u for u in page.log["requests"] if "/data/pictures/" in u}
     assert asked and len(asked) < 35
@@ -422,10 +421,9 @@ def test_home_on_a_phone_begins_with_the_streams(page, talk_site, told_site):
     rows = page.locator("#videos > li")
     assert rows.count() == 6 and page.locator("#to-trips").is_hidden()
     box = rows.first.bounding_box()
-    newest = page.locator("#newest").bounding_box()
-    assert newest["y"] + newest["height"] < 420 and box["y"] + box["height"] < 800 and page.locator("#found").is_hidden(), "the newest one large, and the next one still on the first screen"
+    assert box["y"] + box["height"] < 700 and page.locator("#found").is_hidden(), "the newest one is on the first screen"
     assert page.get_attribute("#f-title", "placeholder") == "a title, or anything that was ever said"
-    page.get_by_role("button", name="Show 30 more of 41").click()
+    page.get_by_role("button", name="Show 30 more of 42").click()
     assert rows.count() == 36
     assert page.locator("#f-year").is_hidden()
     page.get_by_role("button", name="Filters").click()
@@ -440,7 +438,7 @@ def test_home_on_a_phone_begins_with_the_streams(page, talk_site, told_site):
 
     def top(where):
         return page.locator(where).bounding_box()["y"]
-    assert top("#f-title") < top("#newest") < top("#doors") < top("#jump") < top("#videos") < top("#newcomer") < top("#trips") < top("#heatmap")
+    assert top("#f-title") < top("#doors") < top("#jump") < top("#videos") < top("#newcomer") < top("#trips") < top("#heatmap")
     assert page.evaluate("document.documentElement.scrollWidth") == 390
     assert page.evaluate("(() => { const h = document.getElementById('heatmap'); return h.scrollWidth - h.clientWidth; })()") == 0
     page.locator("#trips .trip").first.click()
@@ -487,7 +485,7 @@ def test_a_row_says_the_day_and_the_part_once(page, told_site):
     page.locator("#videos > li").first.wait_for()
     rows = {(r.locator(".name").inner_text(), r.locator(".nth").inner_text() if r.locator(".nth").count() else "")
             for r in page.locator("#videos > li").all()}
-    assert {("Loop", "part 1"), ("Loop", "part 2")} <= rows and page.locator("#newest").get_by_role("link", name="Back home", exact=True).count() == 1
+    assert {("Loop", "part 1"), ("Loop", "part 2"), ("Back home", "")} <= rows
     assert not [name for name, _ in rows if "Part" in name]
     for typed, n in (("[part 2]", 1), ("loop", 2), ("2025-04-20", 1), ("2025 04 20 back", 0)):
         page.fill("#f-title", typed)
@@ -507,8 +505,7 @@ def test_a_tablet_shows_the_streams_first(page, told_site):
     page.locator("#videos > li").first.wait_for()
     top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
     first = page.locator("#videos > li").first.bounding_box()
-    newest = page.locator("#newest").bounding_box()
-    assert newest["y"] + newest["height"] < first["y"] < 800, "the newest stream, the doors, and the list begins on the first screen"
+    assert top("#doors") < first["y"] and first["y"] + first["height"] < 800, "the doors, and the list begins on the first screen"
     assert top("#videos") < top("#trips") < top("#heatmap")
     assert page.locator("#videos > li").count() == 6, "or the trips are far away"
     map_, trip = page.locator("#trips .minimap").bounding_box(), page.locator("#trips .trip").first.bounding_box()
@@ -948,7 +945,7 @@ def test_a_channel_without_trips_shows_nothing_about_them(page, german_site):
         shown = page.locator("body").inner_text().lower()
         assert not [w for w in ("trip", "route", "countr", "moment", "collection", "language", "on the globe",
                                 "undefined", "nan") if w in shown], (path, shown[:400])
-        assert page.locator("nav a:visible").all_inner_texts() == ["Streams", "Words", "Years"], path
+        assert page.locator("header nav a:visible").all_inner_texts() == ["Streams", "Words", "Years"], path
         assert_clean(page)
     look("index.html")
     assert page.locator("#videos > li, .rows > li").count() == 13
@@ -1725,7 +1722,7 @@ def told_site(tmp_path_factory):
 
 def test_trip_page_tells_one_trip(page, told_site):
     goto(page, told_site, "year.html")
-    page.locator("nav").get_by_role("link", name="Trips").click()
+    page.locator("header nav").get_by_role("link", name="Trips").click()
     page.get_by_role("link", name="Island loop").click()
     page.locator("#trip-cards .card").first.wait_for()
     assert page.locator("#trip-title").inner_text() == "Island loop" and page.title().startswith("Island loop")
@@ -1937,7 +1934,7 @@ def test_trip_page_on_a_phone(page, told_site):
     page.locator(".box-day .day-part").first.wait_for()
     places = [".trip-head", ".day-row", ".box-day", ".box-route", "#trip-moments", '[aria-label="The words of this trip"]']
     assert sorted(places, key=top) == places
-    tabs = page.locator("nav a:visible")
+    tabs = page.locator("header nav a:visible")
     assert tabs.all_inner_texts()[:6] == ["Streams", "Words", "Map", "Years", "Trips", "Moments"]
     assert len({round(t.bounding_box()["y"]) for t in tabs.all()}) == 1
     assert page.evaluate("document.documentElement.scrollWidth") == 390
@@ -1960,7 +1957,7 @@ def test_trip_page_is_linked_and_named_after_what_there_is(page, told_site):
     kinds = json.loads((told_site["root"] / "site/data/collections.json").read_text(encoding="utf-8"))
     page.route("**/data/collections.json", lambda r: r.fulfill(json={k: {**c, "kind": "tag"} for k, c in kinds.items()}))
     goto(page, told_site, "trip.html")
-    page.locator("nav").get_by_role("link", name="Series").wait_for()
+    page.locator("header nav").get_by_role("link", name="Series").wait_for()
     page.locator(".trip-card").first.wait_for()
     assert page.inner_text("#trips-title") == "3 series" and page.locator("#trips-cards h3").count() == 0
     page.get_by_role("link", name="Island loop").click()

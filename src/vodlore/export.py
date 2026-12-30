@@ -27,7 +27,7 @@ from . import archive, db, geo as geo_mod, theme, tiles as tiles_mod, tokens as 
 from . import achievements as achievements_mod, clips as clips_mod, counters as counters_mod, landing, listen
 from . import country as country_mod, feed, frames, goal as goal_mod, guess, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
 from . import overrides, shots, sights, stats as stats_mod, takeout, team, ui
-from . import translated, trips as trips_mod, year as year_mod
+from . import translated, trips as trips_mod, world, year as year_mod
 from .search import Around, read_stopwords, slugify
 from .subs import track_lang
 from .tokenizer import REV, keys
@@ -316,6 +316,7 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
         w.emit(name, dumps(obj))
     if "data/places.json" in diary:
         w.emit("data/countries.geojson", dumps(places_mod.outlines({r[0] for r in diary["data/places.json"]["countries"]})))
+        w.emit(world.NAME, dumps(world.small()))
         for code, page in country_mod.build(conn, root, diary["data/places.json"], trips, never, geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), own).items():
             w.emit(f"{country_mod.FOLDER}/{code}.json", dumps(page))
 
@@ -760,7 +761,7 @@ def _scope_matcher(conn, dirty_words, dirty_vids):
             return slug in dirty_slugs or slug not in all_slugs
         return base in ("data/meta.json", "data/videos.json", "data/timeline.json",
                         "data/titles.json", "data/collections.json", "data/trips.json",
-                        "data/places.json", "data/countries.geojson", "data/stats.json",
+                        "data/places.json", "data/countries.geojson", world.NAME, "data/stats.json",
                         "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME, guess.NAME,
-                        "data/ngrams.json", "data/world.json")  # no longer written (D-085, D-206): go away
+                        "data/ngrams.json")  # no longer written (D-085): goes away
     return in_scope

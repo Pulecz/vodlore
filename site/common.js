@@ -266,13 +266,35 @@ function mountPage(meta, page, collections) {
   document.title = page ? `${say(page)} — ${title}` : title;
   document.getElementById("site-title").textContent = title;
   const footer = document.getElementById("site-footer"), who = meta.site.made_by, own = document.getElementById("elsewhere");
-  footer.replaceChildren(...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go? Tell {name}.", { name: who })]
-    .filter(Boolean).map((line) => elem("p", "", line)), ...(own ? [own] : []));
-  footer.hidden = !footer.childElementCount;
+  footer.replaceChildren(siteMap(meta, collections, own ? [...own.children] : []), ...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go? Tell {name}.", { name: who })]
+    .filter(Boolean).map((line) => elem("p", "", line)));
+  footer.hidden = false;
   mountThemeToggle(document.getElementById("theme-toggle"));
   if (features.random !== false && (meta.moments || meta.chapters)) mountRandom(meta);
   document.getElementById("theme-toggle").before(languageButton());
   if (features.send === true && new URLSearchParams(location.search).has("login")) (typeof loginFailed === "function" ? Promise.resolve() : loadLater("send.js")).then(() => loginFailed());
+}
+
+// The bottom of every page: what this archive has, in groups, and how it works (D-212). `own`: the operator's links.
+// Beside the map is room for the last group only. The list of streams has the address of its tab, which is another one where the globe opens first.
+function siteMap(meta, collections, own) {
+  const some = Object.values(collections), nav = elem("nav", "site-map"), help = [["help.html", say("How this site works")], meta.feed && [meta.feed, say("New streams as a feed")]];
+  const groups = document.body.classList.contains("map-page") ? [["", help]] : [
+    [say("Find"), [[document.querySelector("header nav a").getAttribute("href"), say("Streams")], ["words.html", say("Words")], meta.moments && ["moments.html", say("Moments")]]],
+    [say("Places"), [meta.countries && ["map.html?v=countries", say("The countries")], some.some((c) => c.has_geo) && ["map.html?v=trips", say("Trips on the map")],
+      meta.recap && ["trip.html", say(some.some((c) => c.kind === "trip") ? "Trips" : "Series")]]],
+    [say("Numbers"), meta.years ? [["year.html", say("Years")], ["year.html#years-numbers", say("Numbers of all years")]] : [["stats.html", say("Stats")]]],
+    [say("To play"), [meta.guess && features.guess !== false && ["guess.html", say("Which country is this?")], ...(meta.doors || []).map((d) => [d.href, d.title])]],
+    [say("This site"), help]];
+  nav.setAttribute("aria-label", say("all pages"));
+  for (const [title, links] of groups) {
+    const box = elem("div"), all = links.filter(Boolean).map(([href, text]) => Object.assign(pageLink(href, text), /^https:/.test(href) ? { target: "_blank", rel: "noopener noreferrer" } : {}));
+    if (links === help) all.push(...own);
+    if (title) box.append(elem("b", "", title));
+    box.append(...all);
+    if (all.length) nav.append(box);
+  }
+  return nav;
 }
 
 // Names the next language in that language, so whoever needs it can read it.

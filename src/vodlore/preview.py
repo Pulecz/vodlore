@@ -21,6 +21,7 @@ ABOUT = {
     "trip.html": ("Trips", "Each trip or series in numbers: its days, its hours and what was said."),
     "moments.html": ("Moments", "Chosen moments. Each opens the video at that second."),
     "team.html": ("The team", "Where the team says yes or no to what people send."),
+    "help.html": ("How this site works", "A short part for each page, with examples to press."),
     "guess.html": ("Which country is this?", "Ten pictures a day, the same for everybody: tap on the globe where each one is."),
 }
 TITLE = "<title>{}</title>"

@@ -2,6 +2,7 @@
 globe, the countries nobody will go to, and which page opens first."""
 
 import json
+import re
 import threading
 
 import pytest
@@ -10,7 +11,7 @@ from tests.helpers import A, B, C, seed_archive, tick_all
 from tests.test_browser import _served, assert_clean, browser, goto, map_ready, on_screen, page  # noqa: F401  (fixtures)
 from tests.test_goal import desk  # noqa: F401  (fixture)
 from tests.test_stays import arch as ten_days  # noqa: F401  (fixture)
-from vodlore import admin, country, export, indexer, goal, places, wishes
+from vodlore import admin, country, export, indexer, goal, places, wishes, world
 from vodlore.door import Refused
 
 NEVER = '\n[[never]]\ncountry = "KP"\n'
@@ -91,6 +92,23 @@ def test_a_country_that_is_only_named_is_not_asked_about(desk, ten_days):  # noq
     assert desk.where.never({"code": "PE"})["count"]["lost"] == []
 
 
+# --- the small world ---------------------------------------------------------------------------------
+
+def test_the_small_world_has_every_country_and_is_small():
+    w = world.small()
+    assert set(places.world()) - set(w["land"]) - set(w["dots"]) == {"AQ"}
+    assert len(json.dumps(w)) < 50_000
+    for code, path in w["land"].items():
+        for part in re.findall(r"M([^z]+)z", path):
+            x, y, *steps = map(int, re.findall(r"-?\d+", part))
+            for dx, dy in zip(steps[::2], steps[1::2]):
+                x, y = x + dx, y + dy
+                assert -2 <= x <= w["w"] + 2 and -2 <= y <= w["h"] + 2, code
+    assert set(w["dots"]) >= {"MT", "SG", "MV"} and not set(w["dots"]) & {"FR", "JP", "TW"}
+    x, y = w["dots"]["SG"]
+    assert 720 < x < 800 and 200 < y < 260, "right of the middle, near the equator"
+
+
 # --- what opens first --------------------------------------------------------------------------------
 
 def test_the_first_page_is_a_setting(arch):
@@ -129,7 +147,7 @@ def test_what_is_wanted_of_what_is_left(arch):
 
 @pytest.mark.browser
 @pytest.mark.parametrize("width", [1280, 390])
-def test_the_line_on_the_first_page(page, arch, width):  # noqa: F811
+def test_the_small_map_on_the_first_page(page, arch, width):  # noqa: F811
     root, cfg, conn = arch
     page.set_viewport_size({"width": width, "height": 800})
     tick_all(conn, root, but=(A,))
@@ -138,11 +156,16 @@ def test_the_line_on_the_first_page(page, arch, width):  # noqa: F811
         goto(page, site, "index.html")
         box = page.locator("#the-way")
         box.wait_for()
-        assert box.locator("b").inner_text() == "2" and box.locator("span").first.inner_text() == "of 10 countries visited"
-        assert box.bounding_box()["height"] < 60, "one line"
+        assert box.locator("b").inner_text() == "2" and box.locator(".way-line > span").first.inner_text() == "of 10 countries visited"
+        on = page.evaluate("fetch('data/world.json').then((r) => r.json())")
+        assert box.locator(".way-map .been").count() == 2 and box.locator(".way-map path").count() == len(on["land"])
+        place, ask = box.bounding_box(), page.locator("#ask").bounding_box()
         done = box.locator(".goal-bar").evaluate("(b) => [b.style.getPropertyValue('--done'), b.style.getPropertyValue('--of')]")
         assert done == ["0.2", "10"]
-        assert (box.bounding_box()["y"] < page.locator("#ask").bounding_box()["y"]) == (width > 640), "on a phone it stands above the list"
+        if width > 640:
+            assert place["x"] > ask["x"] + ask["width"] and place["height"] < 330, "beside the search"
+        else:
+            assert place["y"] > ask["y"] + ask["height"] and place["height"] < 90, "low, below the search"
         assert page.evaluate("document.documentElement.scrollWidth") <= width
         page.locator("#f-title").fill("hello")
         assert box.is_hidden(), "who asks for something wants the answer"

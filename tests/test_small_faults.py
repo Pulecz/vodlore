@@ -10,7 +10,7 @@ from tests.test_browser import altered, assert_clean, browser, goto, page, told_
 from tests.test_year_page import opened, year_site  # noqa: F401
 from vodlore import archive, export, preview, report
 
-PAGES = ("index.html", "words.html", "map.html", "year.html", "trip.html", "moments.html", "guess.html")
+PAGES = ("index.html", "words.html", "map.html", "year.html", "trip.html", "moments.html", "guess.html", "help.html")
 LINE = {"en": "Unofficial, made by a fan. Should something go? Tell Sam.",
         "ko": "\ube44\uacf5\uc2dd \ud32c \uc0ac\uc774\ud2b8\uc785\ub2c8\ub2e4. \uc9c0\uc6cc\uc57c \ud560 \uac83\uc774 \uc788\uc73c\uba74 Sam\uc5d0\uac8c \uc54c\ub824 \uc8fc\uc138\uc694."}
 OVER = """([one, other]) => { const [a, b] = [one, other].map((q) => document.querySelector(q).getBoundingClientRect());
@@ -60,11 +60,11 @@ def test_the_example_of_the_settings_is_a_name():
 def test_every_page_leads_to_the_years(page, told_site):  # noqa: F811
     for path in PAGES:
         goto(page, told_site, path)
-        tab = page.locator("nav").get_by_role("link", name="Years", exact=True)
+        tab = page.locator("header nav").get_by_role("link", name="Years", exact=True)
         tab.wait_for()
         assert (tab.get_attribute("aria-current") == "page") == (path == "year.html"), path
     goto(page, told_site, "words.html")
-    page.locator("nav").get_by_role("link", name="Years").click()
+    page.locator("header nav").get_by_role("link", name="Years").click()
     page.locator("#years-title").get_by_text("3 years").wait_for()
     assert_clean(page)
 
@@ -96,7 +96,7 @@ def test_nobody_is_named_without_the_setting(page, told_site):  # noqa: F811
     for path in PAGES:
         goto(page, told_site, path)
         page.wait_for_load_state("networkidle")
-        assert page.locator("#site-footer").is_hidden(), path
+        assert page.locator("#site-footer p").count() == 0, path
 
 
 @pytest.mark.browser

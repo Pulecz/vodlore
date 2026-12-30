@@ -169,7 +169,7 @@ def test_every_year_on_one_page(page, year_site):  # noqa: F811
     page.wait_for_function("document.getElementById('year-title').textContent === '2024'")
     page.go_back()
     page.wait_for_function("document.getElementById('year-title').textContent === '2025'")
-    page.get_by_role("link", name="All years").click()
+    page.get_by_role("link", name="All years", exact=True).click()
     cards.first.wait_for()
     assert page.locator("#year-one").is_hidden() and page.locator("#year-note").inner_text().startswith("Counted when")
     assert_clean(page)

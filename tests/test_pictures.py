@@ -135,8 +135,8 @@ def test_the_days_of_the_game_get_large_ones_where_the_place_has_no_pictures(arc
     assert pictures.wanted_large(conn, root) == [C], "two pictures of the place are enough; an empty file is none"
 
 
-def test_the_newest_stream_gets_a_large_one(arch):
-    """The first page shows it large."""
+def test_the_newest_stream_needs_no_large_one(arch):
+    """It is a line of the list (D-211), so only the longest of the month is asked for."""
     root, _, conn = arch
     conn.execute("UPDATE videos SET stream_date='2024-03-01', duration=60*id")
     conn.execute("UPDATE videos SET stream_date='2024-03-09' WHERE id=1")
@@ -145,8 +145,7 @@ def test_the_newest_stream_gets_a_large_one(arch):
     (root / pictures.DIR).mkdir(parents=True)
     for yid in (A, B, C):
         (root / pictures.DIR / f"{yid}.jpg").write_bytes(JPEG)
-    assert pictures.wanted_large(conn, root) == [A, C]
-    assert pictures.wanted_large(conn, root, waiting={1}) == [C]
+    assert pictures.wanted_large(conn, root) == [C]
 
 
 def test_a_large_one_only_where_a_page_shows_it_large(arch, youtube, capsys):

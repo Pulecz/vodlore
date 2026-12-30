@@ -42,7 +42,7 @@ def test_a_line_of_doors_or_years_has_no_hole(page, year_site):  # noqa: F811
     altered(page, year_site, "meta", lambda m: m | {"doors": [{"title": "Shop", "href": "https://shop.example/", "picture": "globe.jpg", "text": "far away"}]})
     goto(page, year_site, "index.html")
     page.locator(".door").nth(2).wait_for()
-    assert abs(page.locator(".door").last.evaluate(RIGHT) - page.locator("#newest").evaluate(RIGHT)) <= 1
+    assert abs(page.locator(".door").last.evaluate(RIGHT) - page.locator("#doors").evaluate(RIGHT)) <= 1
     goto(page, year_site, "year.html")
     page.locator(".year-card").nth(2).wait_for()
     for n in (5, 6, 8, 9, 10, 12):

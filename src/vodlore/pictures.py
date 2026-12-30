@@ -51,9 +51,7 @@ def wanted_large(conn, root, waiting=()):
     seen = Counter(p.name[:11] for p in (Path(root) / DIR / "at").glob("*.jpg") if p.stat().st_size)
     asked = [vid for (vid,) in conn.execute("SELECT video_id FROM guess_days WHERE day >= ? ORDER BY day, n", (today,))
              if vid in small and vid not in waiting and seen[small[vid].stem] < guess.FEWEST]
-    newest = [vid for (vid,) in conn.execute("SELECT id FROM videos WHERE COALESCE(date_override, stream_date) IS NOT NULL "
-                                             "ORDER BY COALESCE(date_override, stream_date) DESC, id DESC") if vid in small and vid not in waiting][:1]
-    return [small[vid].stem for vid in dict.fromkeys([*newest, *year.pictured(conn, small, waiting), *asked]) if small[vid].stem not in have]
+    return [small[vid].stem for vid in dict.fromkeys([*year.pictured(conn, small, waiting), *asked]) if small[vid].stem not in have]
 
 
 def get(url, tmp, most):

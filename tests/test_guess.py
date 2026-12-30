@@ -393,7 +393,7 @@ def test_a_screen_reader_can_play_it(page, guess_site):  # noqa: F811
 def test_the_way_to_it(page, guess_site):  # noqa: F811
     page.clock.set_fixed_time("2026-02-01T12:00:00Z")
     goto(page, guess_site, "index.html")
-    card = page.get_by_role("link", name="Which country is this?")
+    card = page.locator("a.all-of-it[href='guess.html']")
     card.wait_for()
     assert page.locator(".door", has=card).locator("img").evaluate("(e) => e.decode().then(() => [e.getAttribute('src'), e.naturalWidth])") == ["globe.jpg", 640]
     card.click()

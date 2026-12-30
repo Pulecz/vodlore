@@ -404,8 +404,7 @@ delete the file to ask again. About 3,000 videos take a quarter of an hour and 4
 
 A few come a second time, large (1280 x 720, `data/pictures/large/`): those that the page of a
 year and its show put over the whole screen. That is the stream of each chosen moment, the
-longest of every month, trip and year, one for each new country, and the newest stream for the
-first page. The game needs one only for a stream without pictures of the place. A new moment on the desk
+longest of every month, trip and year, and one for each new country. The game needs one only for a stream without pictures of the place. A new moment on the desk
 gets its large picture with the next `vodlore pictures` or `vodlore update`; until then the
 small one stands there.
 
@@ -591,20 +590,19 @@ The pages fetch data over HTTP and never work from a `file://` open.
 ## The site's pages
 
 **Streams** (the first page) begins with what a new visitor needs: what the site is, one
-field, and the newest stream as a large picture that plays with one press. **The field** finds titles and
+field, and the visited countries on a small map that opens the globe. **The field** finds titles and
 chapters while somebody types, and says how often a single word was said. **Enter** or
 **Show every place** opens the Words page with all of them. The three moments are those with
 `start = true`; where there are fewer, the newest ones. The three texts beside "Try" come
 from the archive itself; `not_said_most` under `[site]` keeps a word out of them, and a word about
 hotels is never among them.
 
-Between that and the list stand the doors, each a picture that leads somewhere: the newest
-year, the newest trip, the country game, and pages of your own that have a picture (see "A
-link of your own"). The archive fills the first three by itself. With a goal for the
-countries, one line above it all says how far it is. The three moments for somebody new
-stand beside the list.
+Beside the list stand the doors, each a picture that leads somewhere: the newest year, the
+newest trip, the country game, and pages of your own that have a picture (see "A link of your
+own"). The archive fills the first three by itself. With a goal for the countries, the small
+map says how far it is. The three moments for somebody new stand below the doors.
 
-Below it stands every video, the newest first. The filters narrow by year, trip, country
+The list has every video, the newest first, and the newest one plays with one press. The filters narrow by year, trip, country
 and caption language; **Clear filters** resets them all. Each square of the calendar is one
 week; the stronger its colour, the more hours were streamed that week, compared with this
 archive's other weeks. Click a square to see only that week, click it again to undo. With
@@ -614,6 +612,14 @@ small picture (see `vodlore pictures`) and its length; **12 chapters** opens the
 A title is shown without its date and its "[ Part 2 ]", because both stand under it; the
 field still finds the whole title as YouTube has it. On a phone **Start here**, **Calendar**
 and **Trips** jump further down, **Filters** opens the rest.
+
+**The bottom of every page** has all pages of this archive in groups, your own links, your
+footer and whom to tell. The map has only the last group, and the country game has none,
+because the globe fills the screen.
+
+**How this site works** (`help.html`, linked there) is the manual for your visitors: the idea
+in five steps, then a short part for each page with examples to press. You write nothing for
+it. The examples come from the archive, and a part whose page is not there is left out.
 
 **English and Korean.** The site speaks the language of the visitor's browser; the button at
 the top right names the other one. Titles and what was said stay as they are. The Korean was
@@ -836,8 +842,9 @@ title = "My guide"
 href = "extra/guide/index.html"    # a path inside the site, or an https:// address
 ```
 
-It stands at the bottom of every page after the next export. With a picture it is a door on
-the first page instead, beside the year and the newest trip:
+It stands at the bottom of every page after the next export, under "This site". With a picture
+it is a door on the first page instead, beside the year and the newest trip, and the bottom
+has it under "To play":
 
 ```toml
 [[site.links]]
@@ -1434,8 +1441,8 @@ Below the stay stands **How many countries**. Write the goal there, and the stre
 count with the YouTube link of the second in which it is said. The globe then shows both:
 "40 of 50 countries, the goal", and how many of them are found. Under it are countries that
 something names and that lie in no stay, an hour in a small country for example. Listen, then
-press "Was there" or "Was not there". The first page of the site begins with the same number and
-a bar. A press on what is left, "10 to go", shows "Where next?": the countries that somebody
+press "Was there" or "Was not there". The first page of the site has the same number and a bar
+under its small map. A press on what is left, "10 to go", shows "Where next?": the countries that somebody
 wants to see; the ideas and wishes you keep on the page **Ideas** put a country there.
 
 **Not going there**, in the same box, is for a country that is out of the question. It leaves

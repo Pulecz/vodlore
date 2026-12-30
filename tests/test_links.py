@@ -115,13 +115,13 @@ def test_the_bottom_of_every_page_leads_there(page, seeded, width):  # noqa: F81
     with _served(root, conn, cfg) as site:
         for name in ("index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html"):
             goto(page, site, name)
-            link = page.get_by_role("navigation", name="elsewhere").get_by_role("link", name="Baking bread")
+            link = page.get_by_role("navigation", name="all pages").get_by_role("link", name="Baking bread")
             link.wait_for()
             assert page.evaluate("document.documentElement.scrollWidth") <= width, name
             box = link.bounding_box()
             assert box["x"] >= 0 and box["x"] + box["width"] <= width and box["height"] < 40, name
             top = page.locator("#theme-toggle").bounding_box()
-            assert box["y"] > top["y"] + 100 and page.locator("#site-footer").inner_text().startswith("Hello"), "below the page"
+            assert box["y"] > top["y"] + 60 and "Hello" in page.locator("#site-footer").inner_text(), "below the page"
         assert_clean(page)
         goto(page, site, "index.html")
         door = page.locator(".door", has_text="Ride along")

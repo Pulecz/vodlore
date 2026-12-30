@@ -938,6 +938,7 @@ site/data/
                                 #   collection counts + sparklines client-side
   words/<slug>/<year>-<i>.json  # HOT word occurrence pages: year-partitioned,
                                 #   <= 10 k occ/page (~250 KB gz, under the 1 MB-gz ceiling)
+  world.json                    # the outlines for the small map of the first page (D-211), 9 KB gz
   pictures/<video_id>.jpg       # hard links to data/pictures/ (D-119); `pic: 1` in videos.json
   pictures/large/<video_id>.jpg # 1280 x 720, a few of them (D-150); `pic: 2`
   pictures/at/<video_id>_<second>.jpg   # a frame of that place or chosen moment (D-172); `at: 1`
@@ -1170,16 +1171,16 @@ What is new leaves them alone. The numbers stay in the database, never beside th
 
 ## 17. Site pages `[draft - v1 shell in M3]`
 
-- `index.html` - the first page (D-153, D-206). First the way to the goal in one line
-  (D-175, section 28). Then, for somebody who has never seen the site: one sentence on what
-  it is, how many streams, one field and three texts to try; beside it *the newest stream*,
-  large: a press on its picture plays it, its title leads to YouTube, its trip to that day.
-  It is the last one of the newest day, and the list below begins with the next one.
-  *The doors* are up to three pictures that the archive fills by itself: the newest year
-  (its show is a link of its own there), the newest trip, the game; then one for each link
-  of the operator that has a picture. No picture stands there twice while there is another.
-  Three or more fill the line; one or two keep 480 px (round 12).
-  Beside the list stand three moments: those marked for a new viewer, then the newest, each
+- `index.html` - the first page (D-153, D-211). First, for somebody who has never seen the
+  site: one sentence on what it is, how many streams, one field and three texts to try;
+  beside it the visited countries on a small map, with the way to the goal below it (D-175,
+  section 28). Right under both the list begins with the newest stream, so it is on the
+  first screen; that line alone has "Play here". Beside the list *the doors*, two by two:
+  the newest year (its show is a link of its own there), the newest trip, the game; then one
+  for each link of the operator that has a picture. The archive fills the first three by
+  itself. No picture stands there twice while there is another. One that is alone in its
+  line fills it.
+  Below the doors stand three moments: those marked for a new viewer, then the newest, each
   of another stream. *The field* searches titles and
   chapters (substring, accent-folded) while somebody types, and what was said. A single
   word gets its number from one index file, "boat was said 79 times in 12 videos", after
@@ -1195,9 +1196,9 @@ What is new leaves them alone. The numbers stay in the database, never beside th
   today's day in other years, and the stream calendar: one row a year, one square a
   week, 24 px high to press; a click filters to that week (D-079), a trip's weeks are
   edged. *In one column,* up to 1073 px, six streams come before the trips and the
-  calendar (on a tablet the map beside their names, T-083). On a phone the newest stream
-  and the first doors are on the first screen, the way to the goal stands above the list
-  and the three moments below it; "Start here",
+  calendar (on a tablet the map beside their names, T-083), and the doors stand above the
+  list. On a phone the small map is one low line, the newest stream is on the first screen,
+  and the three moments stand below the list; "Start here",
   "Calendar" and "Trips" jump there, "Filters" opens the rest, and a press down there
   scrolls back to the list (T-063).
 - `words.html` before a search - three examples to press (a word, a sentence, either of
@@ -1282,15 +1283,25 @@ What is new leaves them alone. The numbers stay in the database, never beside th
   (default-on, JS-gated - static HTML is shared).
 - White-label: site title/colors/branding entirely from operator config.
 - Links of the operator (`[[site.links]]`, D-147, D-206) `[built 2026-12-28, changed
-  2026-12-30]`: `title` and `href`, written into the footer of every page. With a `picture`
-  (a .jpg, .png or .webp inside the site) and one line of `text` it is a door of the first
-  page instead (`doors` in `meta.json`). `href` is a path inside the site (no leading `/`,
-  no part that begins with a dot, no other scheme) or an `https://` address, which opens in
-  a new tab; anything else stops the export and is a FAIL of `check`. A path that is not in
-  `site/` yet is a note, because files under `extra/` may come later. Without the setting
-  every page keeps its bytes.
+  2026-12-30]`: `title` and `href`, written into the site map of every page. With a
+  `picture` (a .jpg, .png or .webp inside the site) and one line of `text` it is a door of
+  the first page instead (`doors` in `meta.json`). `href` is a path inside the site (no
+  leading `/`, no part that begins with a dot, no other scheme) or an `https://` address,
+  which opens in a new tab; anything else stops the export and is a FAIL of `check`. A
+  path that is not in `site/` yet is a note, because files under `extra/` may come later.
+  Without the setting every page keeps its bytes.
 - The bar of every page has six tabs. "Stats" is one only where no page of a year is there
   to have its numbers (D-206); `stats.html` leads to `year.html` otherwise (D-208).
+- **The site map (D-212, T-172)** `[built 2026-12-30]` is the bottom of every page: what the
+  archive has, in groups (find, places, numbers, to play, this site), then the operator's
+  line and whom to tell. Beside the map is room for the last group only; the game fills the
+  screen and has none.
+- **"How this site works"**, `help.html` (D-212, T-172) `[built 2026-12-30]`: the idea in
+  five steps, the same for every streamer (a tool reads a channel, gets the words, each word
+  has its second, many moments make one video, the map), then a short part for each page
+  that the archive has, with examples to press. Every example comes from the archive's own
+  files, so none leads to an empty page. The last part says how to suggest a change and that
+  minutes can be left out on purpose, never which.
 
 ### The next phase `[designed 2026-12-23; play here, chapters, satellite built]`
 
@@ -3101,10 +3112,14 @@ streamer first: a name, and the number of the account at Discord. Not the name o
 account: a name can be given up, and somebody else takes it. A role on the Discord server
 counts for nothing.
 
-**The way to the goal (D-175, D-206)** `[built 2026-12-29: T-126, one line since T-161]`.
-The first page begins with "40 of 50 countries visited" and a bar, one line that opens the
-globe. Who searches does not see it. It had a small map and named the newest and the most
-wanted country; the globe behind the line shows both, and the page has room for streams.
+**The way to the goal (D-175, D-211)** `[built 2026-12-29: T-126, the map again since
+T-171]`. Beside the search of the first page: the visited countries on a small flat map,
+"40 of 50 countries visited" and a bar; all of it opens the globe. Who searches does not see
+it. The newest and the most wanted country are on the globe behind it.
+
+- The small map has a file of its own, `data/world.json`: 9 KB on the wire, where the
+  outlines of the globe are 1.4 MB. A country too small to see is a dot. Without the file
+  the number and the bar stay.
 
 - "Where next?", behind "59 to go" beside the globe, lists the countries that are left and
   that somebody wants to see, those with the most first, each with the reason. Without a
@@ -3117,9 +3132,9 @@ wanted country; the globe behind the line shows both, and the page has room for 
   on the globe has a name and nothing else. One with a stream stays. "193 UN members" does
   not change with it.
 
-**The first page shows what else there is (D-188, D-206)** `[built 2026-12-29: T-141,
-changed 2026-12-30: T-161]`. Beside the list stands help for somebody new; between the
-search and the list the doors of section 17. The archive chooses, nobody keeps a list. The
+**The first page shows what else there is (D-188, D-211)** `[built 2026-12-29: T-141,
+changed 2026-12-30: T-161, T-171]`. Beside the list stand the doors of section 17, and below
+them help for somebody new. The archive chooses, nobody keeps a list. The
 row of four numbers is gone: they are numbers of the years.
 
 **Sights out of a travel guide (D-184)** `[built 2026-12-29: T-130]`. The guide is
@@ -3632,6 +3647,8 @@ the dates of the revision that locked them.
 | D-208 | 2026-12-30 | Trips and Years open with all of them on one page; one has arrows, a row of pictures and no drop-down. The numbers of Stats are on the page of the years, `stats.html` leads there. Changes D-121 and D-144 | 17, 28 | Owner, 2026-12-30: a drop-down is "the worst possible way to switch to other trip", and chose the drawings (T1, T2, Y1, Y2). Ruled out: the newest trip first with the others below, as it was. Against it: one press more to the newest trip, and the bars with the hours of each day are gone |
 | D-209 | 2026-12-30 | What was found can be played one after another and kept with ticks; a moment plays from its picture and has two small signs; a country nobody was in says how often its name was said. Changes D-154 and T-076: the card has no "Open at", "Play here" and "Suggest a change" any more | 17, 24, 28 | Owner, 2026-12-30, chose the drawings (W1, W2, C1, K1). 33 cards had five things to press each, and a page of an unseen country was empty. Ruled out: all lines in a row, a quarter of an hour for a common word; guessing which Georgia is meant, which a count cannot know. Against it: 8 seconds can stop in the middle of a sentence, and the way to correct a moment is one press longer |
 | D-210 | 2026-12-30 | `super -o x.xml` works without the whole streams: each moment is a file of its own beside the timeline, with 5 seconds more on both sides and with its sound. `.edl` stays with local streams | 18 | Owner, 2026-12-30: who can make a compilation "and later video edit them?" The archive holds no stream, so the timeline was empty, and it had no sound in any case. Ruled out: pointing to the clip cache, whose `.webm` files open in neither program and whose names say nothing; the whole streams, 10 GB each (D-008). Against it: each moment is encoded once more, and a folder has to travel with the timeline |
+| D-211 | 2026-12-30 | The first page has the small map beside the search again, and right under both the list, which begins with the newest stream; the doors stand beside the list, two by two. Changes D-206 | 17, 28 | Owner, 2026-12-30, on the page of D-206: the countries were only a bar, and the newest stream stood beside the search while the list below began with the second one. They looked at the real page with their own data before it was finished. Ruled out: the newest stream large and in the list as well, which is one stream twice; the doors between search and list, which push the list off the first screen. The first line of the list rises from 787 to 440 px at 1366 x 768, from 886 to 650 on a phone. Against it: the doors are smaller, and who came for the large picture finds a line |
+| D-212 | 2026-12-30 | The bottom of every page is a site map of what the archive has, and one page says how the site works: the idea in five steps, then a part for each page with examples to press | 17 | Owner, 2026-12-30: "we can also have manual of the page and site map on the footer". Ruled out: help in a window that opens by itself, by the owner; a page of help for each page, which nobody keeps true; the operator's manual on the site, which is for somebody else. Against it: one more page whose sentences can become untrue, and a test finds only a dead example |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

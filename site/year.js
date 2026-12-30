@@ -58,6 +58,7 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
     numbers = await allNumbers(meta, videos, trips, counters, placed);
     byId("years-sums").replaceChildren(numbers.strip);
     byId("years-numbers").replaceChildren(...numbers.boxes);
+    if (location.hash === "#years-numbers") byId("years-numbers").scrollIntoView();      // they came after the browser had looked for them
     if (!byId("years-all").hidden) byId("year-note").textContent = numbers.note;
   }
 
