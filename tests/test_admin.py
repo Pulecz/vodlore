@@ -340,6 +340,9 @@ def test_what_is_switched_off_is_said(desk, arch):
     (arch / "vodlore.toml").write_text("[site]\nhide_nights = false\n", encoding="utf-8")
     off = desk.state()["protected"][0]
     assert not off["on"] and "none" not in off and "where the streamer slept is on the map" in off["text"]
+    (arch / "vodlore.toml").write_text("[site]\nplace_delay_days = 0\n", encoding="utf-8")
+    at_once = next(p for p in desk.state()["protected"] if p["name"] == "Places show at once")
+    assert not at_once["on"] and at_once["none"], "no tick, and no warning either"
 
 
 # --- files ----------------------------------------------------------------------------------

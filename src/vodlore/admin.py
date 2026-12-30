@@ -630,7 +630,8 @@ def protected(conn, cfg):
             row("hold_minutes", "Minutes about hotels wait", f"{_n(geo.hold_days(cfg), 'day')}, with others by chance"),
             *([row("hold_returns", "Hotels of towns you come back to stay hidden", _returned(conn))] if cfg.site.get("hold_minutes", True) else []),
             row("place_delay_days", "Places wait until a stay is over", _n(delay, "day")) if delay else
-            row("place_delay_days", "Places show at once", f"what is said about hotels still waits {_n(geo.hold_days(cfg), 'day')}" if cfg.site.get("hold_minutes", True) else "0 days"),
+            row("place_delay_days", "Places show at once", f"what is said about hotels still waits {_n(geo.hold_days(cfg), 'day')}" if cfg.site.get("hold_minutes", True) else "0 days")
+            | {"on": False, "none": True},                    # a tick says "protected", and here somebody chose that it is not
             {"on": bool(zones.get("private")), "none": not zones.get("private"), "name": "Private places",
              "text": f"{_n(zones['private'], 'place')}, on no page" if zones.get("private") else
              "none given: a home on a route shows until it is marked on the map"},
