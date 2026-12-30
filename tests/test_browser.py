@@ -260,6 +260,7 @@ LEAP_DAY = """if (/(\\/|index\\.html)$/.test(location.pathname)) {
 def goto(page, site, path):
     page.goto(site["url"] + "/" + path)
     page.wait_for_function("document.getElementById('site-title').textContent !== '…'")
+    page.wait_for_function("document.getElementById('f-count')?.textContent !== ''")     # the first page counts its list last
     return page
 
 
