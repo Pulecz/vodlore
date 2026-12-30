@@ -263,11 +263,11 @@ def beds(places, long, told):
 
     places = [(name, lat, lng, stream or None, second)], long = {stream: its seconds}, told =
     {(name, lat, lng): what a person said}."""
-    def near(a, b):
-        return same((a[2], a[1]), (b[2], b[1]))
+    def near(a, b):                                  # the first question is a quick one: 0.01 degrees are 1.1 km
+        return abs(a[1] - b[1]) < 0.01 and same((a[2], a[1]), (b[2], b[1]))
 
     def alike(p, others):                            # the same name at the same spot, pinned again
-        return any(fold(p[0]) == fold(o[0]) and near(p, o) for o in others)
+        return any(near(p, o) and fold(p[0]) == fold(o[0]) for o in others)
     no, yes = ([k for k, v in told.items() if v is said] for said in (False, True))
     places = [p for p in places if not alike(p, no)]
     ends = [p for p in places if p[3] is not None and not EDGE_S < p[4] < long.get(p[3], 0) - EDGE_S
