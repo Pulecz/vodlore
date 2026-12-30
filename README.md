@@ -9,7 +9,7 @@ Claude Opus 5.6, Claude Fable 5, Claude Opus 5.5 and Claude Fable 5.1, following
 [llm_slop_rules](https://git.pulec.foo/llm_slop_rules). No human wrote it line by line.
 Treat it as potentially dangerous: it may contain hallucinated code.
 
-![The words page: every stream in which one word was said](docs/public/words.png)
+![The first page: search, visited countries, newest streams](docs/public/home.png)
 
 The streamer in the pictures is made up, and so is everything they say. The logo was
 drawn by Recraft, a program that makes pictures, on a paid plan that leaves the rights
@@ -21,6 +21,8 @@ condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Sou
 [GitHub](https://github.com/Pulecz/vodlore), where the issues are.
 
 ## What it does
+![The Words page: every second at which one word was said](docs/public/words.png)
+
 - **Words.** Type a word or a sentence and get every second at which it was said, over
   thousands of streams. A press opens YouTube at that second.
 - **Trips.** A route file and a date make a day on a globe, with what was said and done
@@ -35,7 +37,8 @@ condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Sou
   over the whole screen for a stream: one thing at a time, by key, click or swipe. The
   browser saves the year as one picture to post.
 - **Which country is this?** A game for a chat: ten places a day, the same for everybody, to
-  be found on a globe.
+  be found on a globe, or on a flat map as long as nobody made the satellite picture
+  (`vodlore tiles --satellite`).
 - **Counters.** Count what you like: how often a phrase falls, or how often something
   happened, each with its second in the video.
 - **A site of files.** No server program, no account, no cookies, no request to anybody else
@@ -91,7 +94,7 @@ Archivist.
 
 ## What stayed private
 The program was written on the real archive of one streamer. That archive, the journal of
-the work (more than 130 entries) and the old history are not here, because all of them talk
+the work (more than 150 entries) and the old history are not here, because all of them talk
 about a real person. This repository begins with one commit; `DESIGN.md` carries the
 decisions and the numbers.
 
