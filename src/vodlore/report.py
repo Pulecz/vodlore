@@ -336,7 +336,8 @@ def check(root, cfg=None, connect=None):
         if not p.is_file():
             fail("cookies", f"{p} missing - [ytdlp] cookies points nowhere")
         else:
-            head = p.read_bytes()[:200].lstrip()
+            with p.open("rb") as f:                      # the settings name it, so it can be any file, however large
+                head = f.read(200).lstrip()
             first = head.splitlines()[0].decode("utf-8", "replace") if head else ""
             if head[:1] in (b"[", b"{"):
                 fail("cookies", f"{p} looks like a browser JSON export - yt-dlp needs "

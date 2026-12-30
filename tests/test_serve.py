@@ -1,5 +1,6 @@
 """Who `vodlore serve` answers: this computer, and with --lan the network."""
 
+import contextlib
 import functools
 import gzip
 import http.client
@@ -133,3 +134,15 @@ def test_a_file_is_packed_once(served, monkeypatch):
         ask(port, "localhost", f"/{n}.json", **{"Accept-Encoding": "gzip"})
     assert serve.packed.size <= 300 and serve.packed.size == sum(map(len, serve.packed.files.values())) and len(serve.packed.files) < 20
     assert serve.RangeHandler.timeout == 30
+
+
+def test_a_large_file_is_never_packed_in_memory(served, monkeypatch):
+    root, start = served
+    port = start(serve.RangeHandler)
+    monkeypatch.setattr(serve, "KEEP", 300)
+    for size, packs in ((300, True), (301, False)):
+        (root / "all.json").write_text("7" * size)
+        with pytest.raises(OSError) if not packs else contextlib.nullcontext():
+            serve.packed.of(str(root / "all.json"))
+        body = ask(port, "localhost", "/all.json", **{"Accept-Encoding": "gzip"})[1]
+        assert (gzip.decompress(body) if packs else body) == b"7" * size

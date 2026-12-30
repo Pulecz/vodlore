@@ -9,6 +9,32 @@ through repr differently across values).
 
 import json, zlib
 
+MOST = 16 << 20                 # bytes of one packed text when it is unpacked; the words of a stream of a whole day have about 2 MB
+
+
+class Broken(ValueError):
+    """What a database holds is no packed text of this program. cli.main says it in one line."""
+
+
+def unpack(blob):
+    """The bytes in a packed text. A small one can hold gigabytes, and searching asks nobody whose archive it is (D-199)."""
+    d = zlib.decompressobj()
+    try:
+        text = d.decompress(blob, MOST)
+    except (TypeError, zlib.error) as e:
+        raise Broken(f"the words of a stream can not be unpacked - {e}") from e
+    if d.unconsumed_tail or not d.eof:
+        raise Broken(f"the words of a stream are cut off, or more than {MOST >> 20} MB. Is this archive from somebody else?")
+    return text
+
+
+def loads(blob):
+    """The JSON in a packed text."""
+    try:
+        return json.loads(unpack(blob))
+    except RecursionError as e:
+        raise Broken("the words of a stream are nested without an end") from e
+
 
 def encode(words):
     """[(start_seconds, raw), ...] -> compressed blob."""
@@ -24,4 +50,4 @@ def decode(blob):
 
 def milliseconds(blob):
     """[[t_ms, raw], ...] as it is kept: half the time of decode(), for whoever reads every stream."""
-    return json.loads(zlib.decompress(blob))
+    return loads(blob)

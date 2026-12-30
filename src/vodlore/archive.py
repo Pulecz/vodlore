@@ -105,8 +105,8 @@ def git_tells(root):
         out.append(f"git holds {', '.join(held)}: exact private places, or a key. Take it out with  git rm -r --cached {' '.join(p.rstrip('/') for p in held)}  "
                    f"and commit. The older commits keep it, so this repository must never leave this computer.")
     try:
-        lines = {x.strip().strip("/") for x in (Path(root) / ".gitignore").read_text(encoding="utf-8").splitlines()}
-    except (OSError, UnicodeDecodeError):
+        lines = {x.strip().strip("/") for x in plain_bytes(Path(root) / ".gitignore", MAX_SETTINGS).decode("utf-8").splitlines()}
+    except (OSError, ValueError):
         lines = set()
     if "data" not in lines and (new := [p for p in PRIVATE if p.strip("/") not in lines]):
         out.append(f".gitignore does not name {', '.join(new)}: write {'it' if len(new) == 1 else 'each on a line of its own'} there, or the next "
@@ -149,7 +149,7 @@ title = ""
 # footer = ""
 # streamer = "Mara"       # whose streams these are; the title above is the name of the page
 # streamer_page = "https://example.org/mara"   # their own page: the name on the first page leads to it
-# made_by = "Sam"         # a fan-made site: "Unofficial, made by a fan. Should something go? Tell Sam."
+# made_by = "Sam"         # a fan-made site: "Unofficial, made by a fan. Should something go away? Tell Sam."
 # preview = "https://example.org/extra/preview.jpg"   # the picture a shared link shows
 # address = "https://example.org/archive/"   # of the site itself: then it has a feed of new streams
 # first_page = "globe"    # who opens the site gets the globe with the countries, not the streams

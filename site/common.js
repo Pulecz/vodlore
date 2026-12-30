@@ -266,7 +266,7 @@ function mountPage(meta, page, collections) {
   document.title = page ? `${say(page)} — ${title}` : title;
   document.getElementById("site-title").textContent = title;
   const footer = document.getElementById("site-footer"), who = meta.site.made_by, own = document.getElementById("elsewhere");
-  footer.replaceChildren(siteMap(meta, collections, own ? [...own.children] : []), ...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go? Tell {name}.", { name: who })]
+  footer.replaceChildren(siteMap(meta, collections, own ? [...own.children] : []), ...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go away? Tell {name}.", { name: who })]
     .filter(Boolean).map((line) => elem("p", "", line)));
   footer.hidden = false;
   mountThemeToggle(document.getElementById("theme-toggle"));

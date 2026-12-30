@@ -353,18 +353,26 @@ def connect(path):
 
 
 # What SQLite writes in front of the text of a table or an index, whoever made it.
-TABLE = re.compile(r"CREATE (TABLE|INDEX|UNIQUE INDEX|VIRTUAL TABLE) ")
+TABLE = re.compile(r"CREATE (TABLE|INDEX|UNIQUE INDEX) ")
 
 
 def _own_parts(conn, path):
     """A trigger runs with the first write, so after a yes to what the question showed that can be something else a
-    moment later (D-221). Only the ones in MIGRATIONS may be there, word for word. The text of a part is
-    asked and not the kind that stands beside it, which whoever made the file can write as they like."""
+    moment later (D-221), and so can a column that is computed from the others. Only the triggers in MIGRATIONS and the word
+    index may be there, word for word, and no such column. The text of a part is asked and not the kind that
+    stands beside it, which whoever made the file can write as they like."""
     for name, sql in conn.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL").fetchall():
-        if not TABLE.match(str(sql)) and not any(str(sql) in step for step in MIGRATIONS if isinstance(step, str)):
+        if not TABLE.match(str(sql)) and sql != FTS_DDL and not any(str(sql) in step for step in MIGRATIONS if isinstance(step, str)):
             conn.close()
-            raise SystemExit(f"{path}: it has a trigger or a view that this program does not make: {str(name)[:80]!r}. Such a part changes what stands in the "
-                             "database while it is used. Is this archive from somebody else? In your own one, take it out with sqlite3: DROP TRIGGER or DROP VIEW")
+            what, drop = ("a virtual table", "DROP TABLE") if str(sql).startswith("CREATE VIRTUAL TABLE ") else ("a trigger or a view", "DROP TRIGGER or DROP VIEW")
+            raise SystemExit(f"{path}: it has {what} that this program does not make: {str(name)[:80]!r}. Such a part changes what stands in the "
+                             f"database while it is used. Is this archive from somebody else? In your own one, take it out with sqlite3: {drop}")
+    computed = conn.execute("SELECT t.name, x.name FROM pragma_table_list t, pragma_table_xinfo(t.name) x "
+                            "WHERE t.schema='main' AND t.type<>'virtual' AND x.hidden IN (2, 3)").fetchone()
+    if computed:
+        conn.close()
+        raise SystemExit(f"{path}: the table {str(computed[0])[:80]!r} has a column that is computed from the others: {str(computed[1])[:80]!r}. This program makes none, and "
+                         "it can say something else after each change. Is this archive from somebody else? In your own one, take it out with sqlite3: ALTER TABLE ... DROP COLUMN")
 
 
 def _checked(conn, path):

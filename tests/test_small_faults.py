@@ -11,7 +11,7 @@ from tests.test_year_page import opened, year_site  # noqa: F401
 from vodlore import archive, export, preview, report
 
 PAGES = ("index.html", "words.html", "map.html", "year.html", "trip.html", "moments.html", "guess.html", "help.html")
-LINE = {"en": "Unofficial, made by a fan. Should something go? Tell Sam.",
+LINE = {"en": "Unofficial, made by a fan. Should something go away? Tell Sam.",
         "ko": "\ube44\uacf5\uc2dd \ud32c \uc0ac\uc774\ud2b8\uc785\ub2c8\ub2e4. \uc9c0\uc6cc\uc57c \ud560 \uac83\uc774 \uc788\uc73c\uba74 Sam\uc5d0\uac8c \uc54c\ub824 \uc8fc\uc138\uc694."}
 OVER = """([one, other]) => { const [a, b] = [one, other].map((q) => document.querySelector(q).getBoundingClientRect());
   return [Math.round(b.left - a.right), a.width > 0 && b.width > 0]; }"""

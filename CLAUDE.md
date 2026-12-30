@@ -32,8 +32,8 @@ Answer from the docs, not from memory; a miss means re-read, not edit.
   (D-003).
 - Code is ASCII except the files on `[code] unicode_files` in `standard.toml`. Reason:
   D-036.
-- A session pushes only a commit whose `.auditer-stamp` holds, never anything else. Reason:
-  D-181.
+- A session pushes only when the owner said so, and never with a test that fails. Reason:
+  D-216.
 
 ## Tests
 `make lint`, `make test`, `make test-js`; `make test-browser` and `make check-site` for the

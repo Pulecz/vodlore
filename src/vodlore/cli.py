@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, archive, collections as collections_mod, db
 from . import export as export_mod, fetch as fetch_mod, geo, indexer, ingest as ingest_mod
-from . import clips, frames, listen, moments, nights, pictures, places, reading, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, translate, twitch
+from . import clips, frames, listen, moments, nights, pictures, places, reading, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, tokens, translate, twitch
 from . import happened, recap, sending, settle, trust, ui
 
 
@@ -730,7 +730,10 @@ def main(argv=None):
             trust.ask(archive.find_root(args.chdir))
         elif args.func is cmd_serve and (links := trust.out_of_site(archive.find_root(args.chdir))):      # and to everybody on this computer
             trust.ask(archive.find_root(args.chdir), links)
-        args.func(args)
+        try:
+            args.func(args)
+        except tokens.Broken as e:
+            raise SystemExit(f"archive.db: {e}")
 
 
 if __name__ == "__main__":

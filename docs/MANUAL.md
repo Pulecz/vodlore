@@ -93,8 +93,11 @@ archive.
 - After you moved one, or copied it to another computer, the question comes once more.
 - **"a trigger or a view that this program does not make"**: the database has a part that changes
   it while it is used, so no command opens it, also not after a yes. If you made that part
-  yourself, take it out with `sqlite3 archive.db`; the message says how.
-- A file with settings is at most 1 MB.
+  yourself, take it out with `sqlite3 archive.db`; the message says how. The same goes for a
+  virtual table, and for a column that is computed from others.
+- A file with settings is at most 1 MB. "The words of a stream are cut off, or more than 16 MB":
+  the database holds something that is no list of words. In your own archive, put your backup
+  of `archive.db` back.
 - **A timer can not answer.** It ends with an error until you ran `vodlore trust` once.
 - `vodlore trust --forget` takes it back. The answers lie in `~/.local/state/vodlore/`.
 
@@ -896,7 +899,7 @@ accent = "#8a5a00"
 said in them". With `streamer_page` the name leads there, in a new tab. Without `streamer` the
 sentence names nobody. The feed of new streams calls the streamer its author.
 
-`made_by` writes "Unofficial, made by a fan. Should something go? Tell Sam." at the bottom of
+`made_by` writes "Unofficial, made by a fan. Should something go away? Tell Sam." at the bottom of
 every page, in English or Korean like the page. Use it when the streamer did not ask for the
 site: people see that it is not official, and somebody who is in a stream knows whom to ask.
 Leave it out for a site of the streamer's own.

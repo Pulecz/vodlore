@@ -8,7 +8,7 @@ basemap. This adds 206 Partial Content so `make serve` behaves like nginx.
     python serve.py [--port 8000] [--dir site]
 """
 
-import argparse, contextlib, gzip, http.server, io, os, sys, threading, urllib.parse
+import argparse, contextlib, errno, gzip, http.server, io, os, sys, threading, urllib.parse
 from collections import OrderedDict
 from functools import partial
 
@@ -16,7 +16,7 @@ from functools import partial
 # raw / ~4.5 MB gz). Range requests (pmtiles) skip this and stream bytes uncompressed.
 GZIP_EXTS = {".json", ".geojson", ".js", ".css", ".html", ".svg"}
 LOCAL = {"127.0.0.1", "localhost", "::1"}
-KEEP = 64 * 1024 * 1024     # bytes of packed files that stay in memory
+KEEP = 64 * 1024 * 1024     # bytes of packed files that stay in memory, and of one file that is packed
 
 
 class Packed:
@@ -31,7 +31,9 @@ class Packed:
         with self.lock:                        # one at a time: ten requests for one file pack it once
             if (body := self.files.get(key)) is None:
                 with open(path, "rb") as f:
-                    body = self.files[key] = gzip.compress(f.read())
+                    if st.st_size > KEEP or len(raw := f.read(KEEP + 1)) > KEEP:
+                        raise OSError(errno.EFBIG, "too large to be packed in memory")      # it goes out as it is, piece by piece
+                body = self.files[key] = gzip.compress(raw)
                 self.size += len(body)
                 while self.size > self.most and len(self.files) > 1:
                     self.size -= len(self.files.popitem(last=False)[1])

@@ -2,6 +2,7 @@
 one is told and left out; it ends no run, and it reaches nothing outside of the archive."""
 
 import errno
+import hashlib
 import io
 import json
 import os
@@ -14,12 +15,13 @@ import threading
 import time
 import tomllib
 import tracemalloc
+import zlib
 
 from rich.console import Console
 
 from tests.helpers import A, B, FakeYtdlp, make_clip, requires_ffmpeg, seed_archive
 from tests.test_super import ns
-from vodlore import admin, archive, chapters, clips, collections, db, edits, export, fanmap, frames, geo, indexer, ingest, moments, overrides, serve, subs, supercut, trust, ui
+from vodlore import admin, archive, chapters, cli, clips, collections, db, edits, export, fanmap, frames, geo, indexer, ingest, moments, overrides, report, serve, subs, supercut, tokens, translate, translated, trust, ui
 from vodlore.door import Refused
 
 
@@ -412,6 +414,25 @@ def test_a_database_brings_no_program_of_its_own(arch, part):
             opens(root / "archive.db")
 
 
+COMPUTED = {"when it is read": "ALTER TABLE videos ADD COLUMN other TEXT GENERATED ALWAYS AS ('/home/' || export_dirty) VIRTUAL",
+            "when it is written": "CREATE TABLE more (a TEXT, other TEXT AS ('/home/' || a) STORED)",
+            "a virtual table": "CREATE VIRTUAL TABLE other USING fts5(text)"}
+
+
+@pytest.mark.parametrize("part", COMPUTED)
+def test_a_database_computes_no_column(arch, part):
+    """It says another path after the first write, as a trigger does."""
+    root, _, conn = arch
+    conn.execute(COMPUTED[part])
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    for opens in (db.connect, db.look):
+        with pytest.raises(SystemExit, match="a virtual table that this program does not make: 'other'" if part == "a virtual table" else
+                           "'(videos|more)' has a column that is computed from the others: 'other'"):
+            opens(root / "archive.db")
+
+
 def test_the_parts_of_every_version_are_known(tmp_path):
     """What the program itself makes goes through, with and without the word index."""
     for fts in (True, False):
@@ -496,3 +517,74 @@ def test_one_description_is_read_once(monkeypatch):
     assert len(got.pins) == 500 and len(read) == 1 and got.pins[0][:2] == (A, 600)
     plain = geo.read_kml(KML.format(f"<Placemark><name>{'n' * 5000}</name><MultiGeometry>{POINT * 2}</MultiGeometry></Placemark>"), "x.kml")
     assert [len(n) for n, *_ in plain.points] == [500, 500]
+
+
+# --- what a command reads that asks nobody --------------------------------------------------------
+
+def test_the_list_of_git_is_small(arch):
+    root, _, _ = arch
+    (root / ".git").mkdir()
+    path = root / ".gitignore"
+    path.write_text("".join(p + "\n" for p in archive.PRIVATE))
+    assert archive.git_tells(root) == []
+    path.write_text(path.read_text() + "#" * archive.MAX_SETTINGS)
+    assert ".gitignore does not name" in archive.git_tells(root)[0], "one that is too large counts as none"
+
+
+def test_of_the_cookies_only_the_first_line_is_read(arch, tmp_path, capsys):
+    root, _, _ = arch
+    path = tmp_path / "cookies.txt"
+    path.write_text("# Netscape HTTP Cookie File\n")
+    path.chmod(0o600)
+    os.truncate(path, 40 << 20)                         # a hole: it needs no place on the disk, but in memory it does
+    (root / "vodlore.toml").write_text(f"[ytdlp]\ncookies = {json.dumps(str(path))}\n", encoding="utf-8")
+    tracemalloc.start()
+    try:
+        report.check(root)
+    except SystemExit:
+        pass
+    finally:
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+    assert "cookies.txt (Netscape)" in capsys.readouterr().out and peak < 20 << 20
+
+
+def test_a_translation_that_is_too_large_is_nobody_s_work_of_ours(arch, monkeypatch):
+    root, _, conn = arch
+    path = translate.path_of(root, A, "ko")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x" * 2000)
+    (vid,) = conn.execute("SELECT id FROM videos WHERE youtube_id=?", (A,)).fetchone()
+    of = hashlib.sha1(path.read_bytes()).hexdigest()
+    columns = {name: need for _, name, _, need, default, _ in conn.execute("PRAGMA table_info(translations)") if need and default is None}
+    row = {**dict.fromkeys(columns, 0), "video_id": vid, "lang": "ko", "file_sha1": of, "source_sha1": "s"}
+    conn.execute(f"INSERT INTO translations ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+    assert translate.state(conn, root, vid, A, "ko", "s") == "made"
+    monkeypatch.setattr(archive, "MAX_OWN", 1999)
+    assert translate.state(conn, root, vid, A, "ko", "s") == "hand"
+    path.rename(path.with_name("before"))
+    path.symlink_to("/dev/null")
+    assert translate.state(conn, root, vid, A, "ko", "s") == "hand"
+
+
+@pytest.mark.parametrize("blob", [zlib.compress(b"[" + b" " * (16 << 20) + b"]"), zlib.compress(b"[" * 100_000), zlib.compress(b"[[1,\"word\"]]")[:-6], b"no packed text", 7],
+                         ids=["large", "deep", "cut off", "none", "a number"])
+def test_a_packed_text_is_a_small_one(arch, blob, monkeypatch):
+    root, _, conn = arch
+    with pytest.raises(ValueError):
+        tokens.decode(blob)
+    (vid,) = conn.execute("SELECT id FROM videos WHERE youtube_id=?", (A,)).fetchone()
+    conn.execute("INSERT OR REPLACE INTO tr_tokens (video_id, lang, file_sha1, state, lines, blob) VALUES (?, 'ko', '', '', 1, ?)", (vid, blob))
+    with pytest.raises(ValueError):
+        translated.matches(conn, vid, "ko", "word")
+    (word,) = conn.execute("SELECT w.word FROM words w LIMIT 1").fetchone()
+    conn.execute("UPDATE tokens SET blob=?", (blob,))
+    conn.commit()
+    monkeypatch.setattr(trust, "known", lambda root: True)
+    with pytest.raises(SystemExit, match="^archive.db: the words of a stream "):
+        cli.main(["-C", str(root), "search", word])
+
+
+def test_a_packed_text_of_ours_goes_through():
+    words = [(n / 10, "word" * 5) for n in range(200_000)]              # more than anybody says in a day
+    assert tokens.decode(tokens.encode(words)) == words

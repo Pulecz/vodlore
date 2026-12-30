@@ -10,7 +10,7 @@ import bisect, hashlib, json, re, zlib
 from collections import Counter
 from pathlib import Path
 
-from . import archive, fixes, takeout
+from . import archive, fixes, takeout, tokens
 from .search import occurrences
 from .subs import BadSubs, parse_sub, srt_cues, track_lang
 from .tokenizer import REV, tokenize
@@ -124,7 +124,7 @@ def matches(conn, vid, lang, query):
     """The lines of one video that hold the query: [(seconds, translated, original)]."""
     (blob,) = conn.execute("SELECT blob FROM tr_tokens WHERE video_id=? AND lang=?",
                            (vid, lang)).fetchone()
-    return [(a / 10, text, original) for a, _, text, original in json.loads(zlib.decompress(blob))
+    return [(a / 10, text, original) for a, _, text, original in tokens.loads(blob)
             if next(occurrences([(0, text)], query), None)]
 
 
@@ -154,7 +154,7 @@ def emit(conn, w, stopset, emit_shards):
         for vid in vids:
             (blob,) = conn.execute("SELECT blob FROM tr_tokens WHERE video_id=? AND lang=?",
                                    (vid, lang)).fetchone()
-            w.emit(f"data/tr/{lang}/{vid}.json", zlib.decompress(blob))
+            w.emit(f"data/tr/{lang}/{vid}.json", tokens.unpack(blob))
         ok, words = set(vids), {}
         for word, vid in conn.execute("SELECT word, video_id FROM tr_postings WHERE lang=? "
                                       "ORDER BY word, video_id", (lang,)):

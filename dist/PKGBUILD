@@ -3,13 +3,13 @@
 # Vibecoded: pulec had it written by Claude Opus 5.6, Claude Opus 5.5 and Claude Opus 4.8, following llm_vibecoding_standard.
 # It may contain hallucinated code; read it before you build it.
 #
-# Built from this checkout: `make build`, or `make install`, which asks for your password. No url: the code is not
-# published yet, and namcap asks for one until it is.
+# Built from this checkout: `make build`, or `make install`, which asks for your password.
 pkgname=vodlore
 pkgver=0.6.0dev4
 pkgrel=1
 pkgdesc="Makes a searchable website out of a streamer's YouTube archive (vibecoded)"
 arch=('any')
+url='https://github.com/Pulecz/vodlore'
 # The exception (a website made with it is free) and the licences of the libraries in site/vendor are shipped as files.
 license=('AGPL-3.0-or-later' 'LicenseRef-vodlore-website-exception')
 # vodlore starts yt-dlp, ffmpeg, ffprobe and curl by their names, so namcap says that they may not be needed. It also

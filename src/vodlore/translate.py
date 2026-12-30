@@ -154,7 +154,7 @@ def path_of(root, yid, lang):
 
 
 def _sha1(path):
-    return hashlib.sha1(Path(path).read_bytes()).hexdigest()
+    return hashlib.sha1(archive.plain_bytes(path, archive.MAX_OWN)).hexdigest()
 
 
 def state(conn, root, vid, yid, lang, subs_sha1):
@@ -164,7 +164,10 @@ def state(conn, root, vid, yid, lang, subs_sha1):
         return "none"
     row = conn.execute("SELECT file_sha1, source_sha1 FROM translations "
                        "WHERE video_id=? AND lang=?", (vid, lang)).fetchone()
-    if row is None or row[0] != _sha1(p):
+    try:
+        if row is None or row[0] != _sha1(p):
+            return "hand"
+    except (OSError, ValueError):                # `status` asks in an archive that nobody said yes to; this program wrote no such file
         return "hand"
     return "made" if row[1] == subs_sha1 else "stale"
 
