@@ -1610,10 +1610,12 @@ has no tab, "Map" is marked there.
 *Where exactly was this? (D-236, T-195) `[built 2026-12-30]`.* The second game of the day,
 at `guess.html?exact`: ten other pictures, and the kilometres to the place itself count.
 
-- **One after the other.** The page opens with the country, as before. Its result has the
-  button "Now the exact place", and the first question a small link for who wants only that.
-  Each game has its own ten, its own points and its own text to share, and shows the points
-  of the other one once that is played.
+- **One after the other (D-237).** The page opens with the country, as before. Its result
+  has the button "Now the exact place", and nothing else leads there: the ten countries are
+  the warm-up. `guess.html?exact`, from a shared result or from "What's new", opens the
+  country game as long as one of its ten has no answer in that browser, and says so in the
+  first question. Each game has its own ten, its own points and its own text to share, and
+  shows the points of the other one once that is played.
 - **Other streams.** After an answer the first game tells the title and the town, so with
   the same pictures the second one would be no question. A stream that one game asks is not
   in the other one for a week, in a small archive not on that day.
@@ -1626,6 +1628,28 @@ at `guess.html?exact`: ten other pictures, and the kilometres to the place itsel
   700): 83 at 134 km, 24 at 1,000 km.
 - It is drawn and kept as the first one (`guess_days`, the numbers 10 to 19). Where thirty
   days can not be filled there is no second game, and nothing points to it.
+
+*The game on a phone (D-237) `[built 2026-12-30]`.* Up to 720 px wide the globe has the
+screen, at least 60 % of its height, and the rest is small:
+
+- The menu of the pages is gone while somebody plays; the name of the site stays, and the
+  result has the menu again.
+- One line has the question, the points and which of the ten it is. Where the text is so
+  large that not all of it fits, the number goes, because the ten marks below say it too:
+  full is right, more than half is near, a quarter is far.
+- The pictures lie large over the upper part of the globe. The first touch of the globe
+  makes them a row of 56 px, and a press on one shows it large again. The globe has the
+  room of the row from the beginning, so it does not move under the finger.
+- The answer is a card of three lines: what it was with the points, how far with "Next",
+  and the title of the stream with a play sign. Day, town and trip are in the result.
+- **Two fingers zoom the globe and never the page** (`touch-action`). A page that is zoomed
+  already may be made small again, and the result can be zoomed, because some people have
+  to.
+- **The text of a phone has the size its owner chose.** The line on top, the pictures, the
+  button and the credit stand in one column. Nothing is placed by a distance in pixels from
+  the edge, so nothing lies on a button when the text grows. The tests play at 360, 412 and
+  430 px, with text of 100 and 130 %.
+- The flat map keeps its layout, below the pictures.
 
 *Its cards (D-151).* The cards that tell of a place or a day are pictures over the whole
 screen, with the words on their darkened lower part, because a face is in the upper one:
@@ -4015,6 +4039,7 @@ the dates of the revision that locked them.
 | D-234 | 2026-12-30 | The menu of the desk has five words instead of eleven, its first page says what is next, and a stream has one page | 24 | Owner, 2026-12-30, chose the drawings. Ruled out: a menu on the side, which takes the width that the pictures and the map need. Against it: who knew the old places searches for some days |
 | D-235 | 2026-12-30 | What somebody of the team says about the countries, towns and borders of a stream counts at once; the desk asks only when a check, a chapter or the local model says something else | 26 | Owner, 2026-12-30. Ruled out: a yes for each correction, which would be given by the name of the sender without looking; and counting everything at once, which would let one wrong press undo what somebody had checked. Against it: a mistake is on the site with the next export, and somebody has to notice it |
 | D-236 | 2026-12-30 | A second game each day, "Where exactly was this?", with ten other streams, where the kilometres to the place count; the result of the country game leads to it | 17 | Owner, 2026-12-30, after a visitor asked for it. Ruled out: a choice of two modes at the start, which asks before anybody knows the difference; and the same pictures, whose town the first game has told already. Against it: a town is one point, so a right tap at the edge of a large city loses some points |
+| D-237 | 2026-12-30 | The exact place comes only after the ten countries of the day; and on a phone the globe has the screen, with small pictures, a small card and no zoom of the page | 17 | Owner, 2026-12-30, after playing on a phone with text of 130 %: everything was too large, and the button for the answer was outside the zoomed page. Ruled out: a link to the exact place at the start, as D-236 had it; and small pictures from the beginning, which show too little to guess. Against it: who gets a shared result of the exact place has to play the countries first, and who played them on another device plays them again |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

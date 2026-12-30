@@ -858,14 +858,15 @@
 "Where exactly was this?": "정확히 어디였을까요?",
 "{right} at the place, {near} near it, {far} far away, {left} to go": "정확한 곳 {right}, 가까운 답 {near}, 먼 답 {far}, 남은 문제 {left}",
 "Zoom in: up to 25 km from the place it is 100 points.": "확대해 보세요. 그곳에서 25 km 안이면 100점이에요.",
-"Or first: which country is this?": "아니면 먼저: 여기는 어느 나라일까요?",
-"Or go straight to the exact place": "아니면 바로 정확한 장소 맞히기로",
+"First the country, then the exact place.": "먼저 나라, 그다음 정확한 장소예요.",
+"Zoom in, then tap the place.": "확대한 다음 그곳을 누르세요.",
+"Tap the globe where this was.": "여기가 어디인지 지구본을 누르세요.",
+"Show the pictures large": "사진 크게 보기",
 "It was {place} in {country}.": "{country}의 {place}였어요.",
 "Right there": "바로 거기예요",
 "Where exactly was this? {day}, the same ten for everybody": "정확히 어디였을까요? {day}, 모두에게 같은 10장",
 "{site}, where exactly was this? {day}": "{site}, 정확히 어디였을까요? {day}",
 "Now the exact place": "이제 정확한 장소 맞히기",
-"Ten other pictures, and only the country counts.": "다른 사진 10장, 나라만 맞히면 돼요.",
 "Ten other pictures, and the kilometres to the place count.": "다른 사진 10장, 그곳까지의 거리로 점수가 정해져요.",
 "It was in another country later": "나중에 다른 나라로 갔어요"
 }

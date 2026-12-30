@@ -128,6 +128,7 @@ html.waiting body { visibility: hidden; }        /* until the page speaks its la
   #random-moment { padding: 6px; }
 }
 @media (max-width: 640px) {      /* the title and the round buttons in one line, the tabs below */
+  header { column-gap: 8px; padding: 8px 12px; }              /* one line at 360 px, with text of 130 %, too */
   header > * { order: 2; }
   header > h1, #live-now, #random-moment, #feedback, #language, #theme-toggle { order: 0; }
   #feedback { padding: 6px; }
@@ -261,6 +262,9 @@ footer { padding: 16px; text-align: center; font-size: 12px; color: var(--muted)
 body.guessing { height: 100vh; height: 100dvh; min-height: 460px; }                 /* the globe fills what the header leaves */
 .guessing #guess-page { flex: 1; min-height: 0; display: flex; }
 .guessing #site-footer { display: none; }
+.guessing:not(.page-zoomed) { touch-action: pan-x pan-y; }      /* two fingers zoom the globe, never the page */
+#guess-page .on-phone, #guess-larger { display: none; }
+#guess-view { display: contents; }
 #guess-note { margin: 16px; }
 #guess-stage { flex: 1; min-width: 0; position: relative; display: flex; align-items: flex-start; }
 .globe #guess-stage { background: var(--space); overflow: hidden; }
@@ -339,7 +343,6 @@ body.guessing { height: 100vh; height: 100dvh; min-height: 460px; }             
 #guess-end h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 #guess-score { font-size: 44px; line-height: 1.2; letter-spacing: -.02em; }
 #guess-page #guess-of { font-size: 17px; font-weight: 400; }
-#guess-other { font-size: 13px; }
 #guess-second { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 #guess-second[hidden] { display: none; }
 #guess-second .do-it { min-height: 44px; padding: 10px 20px; font-size: 15px; }
@@ -367,8 +370,8 @@ body.guessing { height: 100vh; height: 100dvh; min-height: 460px; }             
   #guess-ten { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
 }
 @media (max-width: 720px) {
+  .guessing header nav { display: none; }                  /* the globe needs the height; the result has the pages again */
   #guess-stage { flex-direction: column; align-items: stretch; }
-  .globe #guess-panel { width: auto; max-width: none; max-height: none; margin: 12px 12px auto; padding: 10px 12px; gap: 8px; overflow: visible; }
   #guess-head h2 { font-size: 21px; }
   #guess-when { display: none; }
   .guess-marks { gap: 4px; }
@@ -377,18 +380,51 @@ body.guessing { height: 100vh; height: 100dvh; min-height: 460px; }             
   #guess-picture { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: 6px; }
   #guess-picture > *, #guess-picture:has(> :nth-child(2):last-child) > * { flex: none; width: 88%; aspect-ratio: 16 / 9; scroll-snap-align: center; }
   #guess-picture > :only-child { width: 100%; }
-  .globe #guess-ask { position: absolute; left: 12px; right: 12px; bottom: 26px; justify-content: center; }
+  /* on the globe (D-237): one line on top, the pictures, the button or the answer at the lower edge, then the credit. They
+     stand in one column, so nothing lies on another one, however large the text of the phone is */
+  .globe #guess-page .on-wide { display: none; }
+  .globe #guess-page .on-phone { display: inline; }
+  .globe #guess-panel { flex: 1; min-height: 0; width: auto; max-width: none; max-height: none; margin: 0; padding: 0; gap: 0; overflow: visible; border: 0; border-radius: 0; background: none; pointer-events: none; }
+  .globe #guess-panel > * { flex: none; pointer-events: auto; }
+  .globe :is(#guess-head, #guess-row) { padding: 6px 12px 4px; background: var(--panel); }
+  .globe #guess-head h2 { flex: none; font-size: 16px; }
+  /* the points, and which of the ten where there is room for it: what does not fit goes to a second line, and that is cut */
+  .globe #guess-head .quiet { flex: 1; align-self: stretch; contain: size; overflow: hidden; display: flex; flex-flow: row-reverse wrap; align-content: flex-start; gap: 40px 10px; padding-top: 2px; font-size: 12px; white-space: nowrap; }
+  .globe #guess-row { order: 1; padding: 0 12px 6px; border-bottom: 1px solid var(--line); }
+  .globe #guess-sum { display: none; }
+  .globe .guess-marks { flex: 1; gap: 3px; }
+  .globe .guess-marks i { --part: 0%; flex: 1; width: auto; height: 4px; border: 0; border-radius: 2px; background: linear-gradient(to right, var(--is) var(--part), color-mix(in srgb, var(--muted) 45%, transparent) var(--part)); }
+  .globe .guess-marks .here { --is: var(--fg); --part: 100%; }
+  .globe .guess-marks .good { --is: var(--good); --part: 100%; }
+  .globe .guess-marks .near { --is: var(--near); --part: 60%; }
+  .globe .guess-marks .bad { --is: var(--trip); --part: 25%; }
+  /* large over the globe until somebody touches it, then a row; the globe has the room of the row from the beginning */
+  .globe #guess-view { display: block; order: 2; position: relative; height: 64px; margin: 0 12px; }
+  .globe #guess-picture { position: absolute; inset: 8px 0 auto; }
+  .globe.small-pictures #guess-view { align-self: flex-start; max-width: calc(100% - 24px); }
+  .globe.small-pictures #guess-picture { position: static; margin-top: 8px; }
+  .globe.small-pictures #guess-picture > :nth-child(n) { display: block; flex: 0 1 auto; width: auto; height: 56px; }
+  .globe.small-pictures #guess-larger { position: absolute; inset: 8px 0 0; display: grid; place-items: end; padding: 3px; border: 0; background: none; }
+  #guess-larger svg { box-sizing: content-box; padding: 4px; border-radius: 4px; background: var(--panel); }
+  .globe #guess-ask { order: 3; margin: auto 12px 4px; justify-content: center; pointer-events: none; }
   .globe #guess-how { font-size: 14px; color: var(--on-space); text-align: center; }
-  .globe #guess-sure { max-width: 420px; }
+  .globe.small-pictures #guess-how { display: none; }
+  .globe #guess-sure { max-width: 420px; pointer-events: auto; }
   .globe #guess-map .zoom-bar, #guess-legend { display: none; }                          /* two fingers do it there */
-  /* the answer is a sheet at the lower edge, the map above it */
-  .globe.told #guess-panel { margin: auto 12px 12px; display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px 12px; align-items: center; }
-  .globe.told #guess-head { display: none; }
-  .globe.told #guess-picture > :first-child { width: 100%; }
-  .globe.told #guess-row { flex-direction: column; align-items: flex-start; order: 1; }
-  .globe.told #guess-told { grid-column: 1 / -1; order: 2; }
-  .globe.told #guess-credit { bottom: auto; top: 0; }
-  .globe.told .guess-answer h3 { font-size: 20px; }
+  .globe #guess-credit { position: static; align-self: flex-end; padding: 0 10px 3px; font-size: 10px; white-space: nowrap; }
+  /* the answer: what it was and the points, how far and the way on, the stream */
+  .globe #guess-told { order: 3; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 3px 10px; margin: auto 8px 4px; padding: 7px 8px 7px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .globe .guess-answer { grid-column: 1 / -1; }
+  .globe .guess-answer h3 { font-size: 18px; }
+  .globe .guess-answer b { font-size: 20px; }
+  .globe #guess-told > p { grid-area: 2 / 1 / 3 / 3; line-height: 1.35; }
+  .globe .guess-foot { display: contents; }
+  .globe .guess-foot .do-it { grid-area: 2 / 3; }
+  .globe .guess-foot .play { grid-area: 3 / 1; position: relative; min-height: 0; padding: 5px 8px; font-size: 0; }
+  .globe .guess-foot .play::before { content: ""; position: absolute; inset: -8px; }       /* a finger needs more than it shows */
+  .globe .guess-stream { grid-area: 3 / 2 / 4 / 4; padding: 0; border: 0; font-size: 13px; }
+  .globe .guess-stream .guess-title { display: block; padding: 5px 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .globe .guess-stream .quiet { display: none; }           /* the result has its day, town and trip */
   .flat #guess-stage { padding: 12px; gap: 12px; }
   .flat #guess-panel { width: auto; max-width: none; padding: 10px 12px; }
   .flat #guess-map { flex: none; }

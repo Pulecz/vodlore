@@ -72,6 +72,7 @@ def _game(tmp_path_factory, globe=False):
 
 
 FAR = (-60.0, -10.0)          # in Brazil
+START = (12, 30)              # the middle of the globe when a question comes
 SECONDS = (300, 1800, 3300)   # of the pictures of the place, one in each third
 STILL = "(q) => { const m = document.querySelector(q)?.map; return Boolean(m && m.loaded() && !m.isMoving()); }"
 
@@ -82,10 +83,10 @@ def opened(page, site, day="2026-02-01", path="guess.html", hour=12):  # noqa: F
     page.locator("#guess-map .world").wait_for()
 
 
-def globe(page, site, day="2026-02-01", hour=12):  # noqa: F811
+def globe(page, site, day="2026-02-01", path="guess.html", hour=12):  # noqa: F811
     page.emulate_media(reduced_motion="reduce")                 # the camera jumps, so a tap finds its place at once
     page.clock.set_fixed_time(f"{day}T{hour:02}:00:00Z")
-    goto(page, site, "guess.html")
+    goto(page, site, path)
     page.wait_for_function(STILL, arg="#guess-map")
 
 
@@ -588,11 +589,20 @@ def with_exact(page, site):  # noqa: F811
 
 
 def test_first_the_country_then_the_exact_place(page, globe_site):  # noqa: F811
-    """The result of one leads to the other, and both are there after a reload."""
+    """Nothing but the result of the first one leads to the second (D-237), and both are there after a reload."""
     placed = with_exact(page, globe_site)
-    globe(page, globe_site)
-    assert page.locator("#guess-other a").inner_text() == "Or go straight to the exact place"
+    globe(page, globe_site, path="guess.html?exact")
+    assert page.inner_text("#guess-title") == "Which country is this?" and page.title().startswith("Which country is this?")
+    assert page.inner_text("#guess-how").startswith("First the country, then the exact place. Tap the globe")
+    assert page.locator('main a[href*="exact"]').count() == 0
     played(page, km=0)
+    page.evaluate("() => { const k = kept('guess', null); delete k.a[Object.keys(k.a)[0]]; keep('guess', k); }")
+    page.reload()
+    page.wait_for_function(STILL, arg="#guess-map")
+    assert page.inner_text("#guess-title") == "Which country is this?" and marks(page).count("good") == 9, "one is left"
+    assert page.locator('main a[href*="exact"]').count() == 0
+    played(page, km=0)
+    page.goto(page.url.split("?")[0])
     page.reload()
     page.get_by_role("link", name="Now the exact place").click()
     page.wait_for_function(STILL, arg="#guess-map")
@@ -604,7 +614,7 @@ def test_first_the_country_then_the_exact_place(page, globe_site):  # noqa: F811
         said = page.inner_text("#guess-told")
         far = re.search(r"([\d,]+) km away", said)           # a pixel of the whole globe is up to 20 km
         assert "Right there" in said if n < 8 else abs(int(far[1].replace(",", "")) - (133 if n == 8 else 4448)) < 40, said
-        assert "It was Middle of " in said and page.locator("#guess-other").is_hidden()
+        assert "It was Middle of " in said
         page.locator("#guess-told button.do-it").click()
     page.locator("#guess-end").wait_for()
     line = page.inner_text("#guess-line").split("\n")
@@ -623,6 +633,8 @@ def test_first_the_country_then_the_exact_place(page, globe_site):  # noqa: F811
 def test_the_exact_place_on_the_flat_map_and_in_korean(page, guess_site):  # noqa: F811
     placed = with_exact(page, guess_site)
     page.add_init_script("localStorage.setItem('language', 'ko')")
+    opened(page, guess_site)
+    played(page)
     opened(page, guess_site, path="guess.html?exact")
     assert page.inner_text("#guess-title") == KO["Where exactly was this?"]
     lon, lat = placed[page.locator("#guess-picture img").first.get_attribute("data-v")]
@@ -636,9 +648,113 @@ def test_the_exact_place_on_the_flat_map_and_in_korean(page, guess_site):  # noq
 
 def test_an_archive_without_exact_places_has_the_first_game_only(page, guess_site):  # noqa: F811
     opened(page, guess_site, path="guess.html?exact")
-    assert page.inner_text("#guess-title") == "Which country is this?" and page.locator("#guess-other").is_hidden()
+    assert page.inner_text("#guess-title") == "Which country is this?" and "exact" not in page.inner_text("#guess-how")
     played(page)
     page.reload()
     page.locator("#guess-end").wait_for()
     assert page.locator("#guess-second").is_hidden()
     assert_clean(page)
+
+
+# --- on a phone (D-237) -----------------------------------------------------------------------------
+
+BOX = "(q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }"
+IN_THE_MIDDLE = """(q) => { const e = document.querySelector(q), r = e.getBoundingClientRect(), at = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+  return e.contains(at) ? "" : at.id || at.className || at.tagName; }"""
+
+
+def phone(browser, site, width, height, text=100, lang="en", path="guess.html"):  # noqa: F811
+    """The globe on a phone whose owner has set the size of the text to `text` percent."""
+    ctx = browser.new_context(viewport={"width": width, "height": height}, is_mobile=True, has_touch=True, locale="ko-KR" if lang == "ko" else "en-US")
+    pg = ctx.new_page()
+    pg.log = {"requests": [], "failed": [], "console": [], "errors": []}
+    css = Path("site/app.css").read_text(encoding="utf-8") + f"html {{ text-size-adjust: {text}%; -webkit-text-size-adjust: {text}%; }}"
+    pg.route("**/app.css", lambda r: r.fulfill(body=css, content_type="text/css"))
+    if "exact" in path:
+        with_exact(pg, site)
+        globe(pg, site)
+        played(pg)
+    globe(pg, site, path=path)
+    return pg
+
+
+def tapped(page, lon, lat):  # noqa: F811
+    turned_to(page, lon, lat)
+    page.touchscreen.tap(*on_globe(page, lon, lat))
+    page.locator("#guess-sure").wait_for()
+
+
+@pytest.mark.parametrize("path", ["guess.html", "guess.html?exact"], ids=["country", "exact"])
+@pytest.mark.parametrize("width,height,text,lang", [(360, 640, 100, "en"), (360, 640, 130, "ko"), (412, 781, 100, "ko"), (412, 781, 130, "en"), (430, 780, 100, "en"), (430, 780, 130, "ko")])
+def test_on_a_phone_the_globe_has_the_room(browser, globe_site, width, height, text, lang, path):  # noqa: F811
+    """Whatever the size of its text: one line on top, 60 % of the height for the globe, and nothing lies on a button."""
+    pg = phone(browser, globe_site, width, height, text, lang, path)
+    size, title = pg.evaluate("parseFloat(getComputedStyle(document.querySelector('#guess-title')).fontSize)"), pg.evaluate(BOX, "#guess-title")
+    assert size == pytest.approx(16 * text / 100), "the browser makes the text as large as the phone says"
+    assert title[3] - title[1] < size * 2, "the title is one line"
+    assert pg.locator("header nav").is_hidden() and pg.evaluate(BOX, "header")[3] < 54
+    ask, view = pg.evaluate(BOX, "#guess-ask"), pg.evaluate(BOX, "#guess-view")
+    assert ask[1] - view[3] > height * 0.6, (view, ask)
+    how = pg.evaluate(BOX, "#guess-how")
+    assert how[3] - how[1] < 14 * 1.5 * text / 100 + 4 and how[0] >= 0 and how[2] <= width, "the hint is one line"
+    tapped(pg, *FAR)
+    assert pg.evaluate(BOX, "#guess-ask")[1] == pytest.approx(ask[1], abs=2.5) and pg.evaluate(BOX, "#guess-view")[3] == view[3], "nothing moves at the first touch"
+    assert pg.evaluate(IN_THE_MIDDLE, "#guess-sure") == ""
+    pg.locator("#guess-sure").tap()
+    pg.locator("#guess-told").wait_for()
+    card = pg.evaluate(BOX, "#guess-told")
+    assert card[3] - card[1] <= (130 if text == 100 else 170) and card[3] <= pg.evaluate(BOX, "#guess-credit")[1] + 1, card
+    for what in (".do-it", ".play", "a.guess-title"):
+        assert pg.evaluate(IN_THE_MIDDLE, f"#guess-told {what}") == "", what
+    assert pg.evaluate("[document.documentElement.scrollWidth, scrollY, document.documentElement.scrollHeight]") == [width, 0, height]
+    pg.context.close()
+
+
+def test_on_a_phone_the_pictures_make_room(browser, globe_site):  # noqa: F811
+    """Large until a finger is on the globe, which stays where it is; a press on a small one shows that one large."""
+    pg = phone(browser, globe_site, 412, 781)
+    first, third = "#guess-picture > :first-child", "#guess-picture > :nth-child(3)"
+
+    def tall(what):
+        _, top, _, bottom = pg.evaluate(BOX, what)
+        return round(bottom - top)
+    assert tall(first) == 192 and pg.locator("#guess-larger").is_hidden()
+    was = on_globe(pg, *START)
+    pg.touchscreen.tap(206, 640)                          # low on the globe or beside it
+    assert tall(first) == tall(third) == 56 and on_globe(pg, *START) == was
+    assert pg.locator("#guess-how").is_hidden()
+    box = pg.evaluate(BOX, third)
+    pg.touchscreen.tap((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+    pg.wait_for_function("() => { const r = document.querySelector('#guess-picture > :nth-child(3)').getBoundingClientRect(); return r.height > 190 && r.left >= 0 && r.right <= innerWidth; }")
+    tapped(pg, *FAR)
+    assert tall(first) == 56
+    pg.locator("#guess-sure").tap()
+    pg.locator("#guess-told").wait_for()
+    assert tall(third) == 56, "they can be looked at again beside the answer"
+    pg.locator("#guess-told .do-it").tap()
+    assert tall(first) == 192, "the next question"
+    assert pg.log["errors"] == []
+    pg.context.close()
+
+
+def test_two_fingers_zoom_the_globe_and_never_the_page(browser, globe_site):  # noqa: F811
+    """But a page that is zoomed can be made small again, and the result can be zoomed."""
+    pg = phone(browser, globe_site, 412, 781)
+    cdp = pg.context.new_cdp_session(pg)
+
+    def fingers():
+        return pg.evaluate("getComputedStyle(document.body).touchAction")
+
+    def zoomed(n):
+        cdp.send("Emulation.setPageScaleFactor", {"pageScaleFactor": n})
+        pg.wait_for_function("(n) => Math.abs(visualViewport.scale - n) < 0.01 && document.body.classList.contains('page-zoomed') === n > 1", arg=n)
+    assert fingers() == "pan-x pan-y"
+    zoomed(1.7)
+    assert fingers() == "auto"
+    zoomed(1)
+    assert fingers() == "pan-x pan-y"
+    played(pg)
+    pg.reload()
+    pg.locator("#guess-end").wait_for()
+    assert fingers() == "auto" and pg.locator("header nav").is_visible()
+    pg.context.close()

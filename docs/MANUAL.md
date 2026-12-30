@@ -908,8 +908,10 @@ answers: the points of each one with a sign that goes with the number, and their
 come at midnight UTC, for everybody at once.
 **Now the exact place** under the result opens the second game of the day, "Where exactly was
 this?": ten other pictures, and the kilometres to the place count. Up to 25 km away it is 100
-points, about 85 at 100 km and 25 at 1,000 km, so zoom in before you tap. The first question of
-each game has a small link to the other one. The second game takes streams with a route, and
+points, about 85 at 100 km and 25 at 1,000 km, so zoom in before you tap. It is there for who has
+answered the ten countries of the day in that browser; a shared link to it opens the countries
+first. On a phone the pictures get small when you touch the globe, and a press on one shows it
+large again. Two fingers zoom the globe. The second game takes streams with a route, and
 those with exactly one town that somebody here said: a town that only the other list named
 counts after you confirmed it. It is there as soon as twenty streams or more can be asked.
 

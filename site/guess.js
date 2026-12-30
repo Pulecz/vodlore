@@ -3,26 +3,27 @@
 // title comes after the answer, because many titles carry the flag. guess.json knows no more than the map does: a
 // stream whose place still waits is in none of its days.
 // guess.html?exact is the second game, "Where exactly was this?" (D-236): ten other streams, and the kilometres to the
-// place itself count. The result of the first one leads to it.
+// place itself count. The result of the first one leads to it, and nothing else does (D-237).
 "use strict";
 
 (async function () {
   const [meta, videos, collections] = await Promise.all(["meta", "videos", "collections"].map((n) => loadData(`${n}.json`)));
   const byId = (id) => document.getElementById(id), wish = new URLSearchParams(location.search).has("exact");
   const drawn = meta.guess && meta.features?.guess !== false ? await loadData("guess.json", null) : null;       // `features` is empty before mountPage
-  const exact = wish && Boolean(drawn?.exact);           // a small archive has the first game only
+  const games = drawn && { guess: guessToday(drawn, Date.now()), ...(drawn.exact && { "guess-exact": guessToday(drawn, Date.now(), drawn.exact) }) };    // a small archive has the first one only
+  const exact = wish && Boolean(drawn?.exact) && !toGo("guess");
   mountPage(meta, exact ? "Where exactly was this?" : "Which country is this?", collections);
   if (!drawn) {
     byId("guess-note").textContent = say("There is no game here: it needs ten streams with a picture in four countries.");
     byId("guess-note").hidden = false;
     return;
   }
-  const { day, next, ten: all } = guessToday(drawn, Date.now(), exact ? drawn.exact : drawn.days), ten = all.filter(({ id }) => videos[id]);
+  const KEPT = exact ? "guess-exact" : "guess", OTHER = exact ? "guess" : "guess-exact";
+  const { day, next, ten: all } = games[KEPT], ten = all.filter(({ id }) => videos[id]);
   const dayName = dayWords(day, { day: "numeric", month: "long" });
   const NEAR = 60, SMALL = 3, FINGER = 30;               // points of a yellow square; units and km of a country that a finger covers
   const TOWNS = 2;                                       // so many are named with a stream
   const STEP = 60, FINE = 8;                             // pixels that an arrow key turns the globe, with Shift the small one
-  const KEPT = exact ? "guess-exact" : "guess", OTHER = drawn.exact && { href: exact ? "guess.html" : "guess.html?exact", ten: guessToday(drawn, Date.now(), exact ? drawn.days : drawn.exact).ten };
   const answers = savedAnswers(KEPT);                    // {video id: [longitude, latitude, km, points]}
   const body = document.body.classList, host = byId("guess-map"), sure = byId("guess-sure");
   let ahead = null;                                      // the pictures of the next question, on their way already
@@ -31,6 +32,10 @@
   const canGlobe = Boolean(meta.satellite_tiles) && features.satellite !== false;
   body.add(canGlobe ? "globe" : "flat");
   byId("guess-title").textContent = say(exact ? "Where exactly was this?" : "Which country is this?");
+  host.addEventListener("pointerdown", () => body.add("small-pictures"));      // on a phone they lie over the globe
+  byId("guess-larger").addEventListener("click", larger);
+  window.visualViewport?.addEventListener("resize", zoomed);
+  zoomed();
   if (at() < ten.length) draw();                         // the outlines are 1.5 MB: the pictures do not wait for them
   const [land, known, library] = await Promise.all([landShapes(), loadData("places.json", null).catch(() => null), canGlobe && mapLibrary()]);
   const naming = countryNamer(), name = (code) => naming(code, land.get(code)?.name || code);
@@ -39,7 +44,13 @@
 
   function savedAnswers(key) {
     const saved = kept(key, null), good = (a) => Array.isArray(a) && a.length === 4 && a.every(Number.isFinite);
-    return saved && saved.d === day && saved.a && !Array.isArray(saved.a) ? Object.fromEntries(Object.entries(saved.a).filter(([, a]) => good(a))) : {};
+    return saved && saved.d === games[key].day && saved.a && !Array.isArray(saved.a) ? Object.fromEntries(Object.entries(saved.a).filter(([, a]) => good(a))) : {};
+  }
+
+  // How many of the ten of that game have no answer yet.
+  function toGo(key) {
+    const had = savedAnswers(key);
+    return games[key].ten.filter(({ id }) => videos[id] && !had[id]).length;
   }
 
   // The first one without an answer. A stream that left the site gave its place to another one, and only that one is asked.
@@ -70,7 +81,7 @@
     const box = byId("guess-marks"), n = (what) => ten.filter(({ id }) => answers[id] && level(answers[id]) === what).length;
     box.setAttribute("aria-label", say(exact ? "{right} at the place, {near} near it, {far} far away, {left} to go" : "{right} in the right country, {near} near it, {far} far away, {left} to go", { right: n("good"), near: n("near"), far: n("bad"), left: ten.filter(({ id }) => !answers[id]).length }));
     box.replaceChildren(...ten.map(({ id }, i) => elem("i", answers[id] ? level(answers[id]) : i === here ? "here" : "")));
-    byId("guess-sum").textContent = plural(points(), "point");
+    byId("guess-sum").textContent = byId("guess-got").textContent = plural(points(), "point");
   }
 
   // --- a question --------------------------------------------------------------------------------
@@ -104,14 +115,29 @@
     byId("guess-picture").scrollLeft = 0;
   }
 
+  // On a phone: the small row is large again, at the picture that was pressed.
+  function larger(e) {
+    const box = byId("guess-picture"), all = [...box.children], n = all.findIndex((b) => e.clientX <= b.getBoundingClientRect().right);
+    body.remove("small-pictures");
+    box.scrollLeft = all.at(n).offsetLeft - all[0].offsetLeft;
+  }
+
+  // While somebody plays two fingers belong to the globe. A page that is zoomed already must get small again.
+  function zoomed() {
+    body.toggle("page-zoomed", window.visualViewport?.scale > 1.01);
+  }
+
   function ask(question, n) {
-    const { id } = question;
-    if (byId("guess-picture").querySelector("img")?.dataset.v !== id) show(ahead?.[0].dataset.v === id ? ahead : pictures(question));
+    const { id } = question, onGlobe = canGlobe && (!map || map.set), warmUp = !n && wish && !exact && games[OTHER] && say("First the country, then the exact place.");
+    if (byId("guess-picture").querySelector("img")?.dataset.v !== id) {
+      show(ahead?.[0].dataset.v === id ? ahead : pictures(question));
+      body.remove("small-pictures");
+    }
     byId("guess-when").textContent = `${dayName},`;
     byId("guess-number").textContent = say("{n} of {all}", { n: n + 1, all: ten.length });
-    byId("guess-how").textContent = [say(canGlobe && (!map || map.set) ? "Tap the globe where this was. Drag to turn it." : "Tap on the map where this was."), n ? "" : say(exact ? "Zoom in: up to 25 km from the place it is 100 points." : "The nearer, the more points.")].filter(Boolean).join(" ");
-    byId("guess-other").hidden = n > 0 || !OTHER;
-    if (!n && OTHER) byId("guess-other").replaceChildren(pageLink(OTHER.href, say(exact ? "Or first: which country is this?" : "Or go straight to the exact place")));
+    byId("guess-how").replaceChildren(
+      elem("span", "on-wide", [warmUp, say(onGlobe ? "Tap the globe where this was. Drag to turn it." : "Tap on the map where this was."), n ? "" : say(exact ? "Zoom in: up to 25 km from the place it is 100 points." : "The nearer, the more points.")].filter(Boolean).join(" ")),
+      elem("span", "on-phone", warmUp || say(exact && !n ? "Zoom in, then tap the place." : "Tap the globe where this was.")));
     byId("guess-told").hidden = true;
     byId("guess-told").replaceChildren();
     byId("guess-ask").hidden = false;
@@ -139,11 +165,11 @@
     return true;
   }
 
-  // How much of the map lies under the panel: at its left, or on a phone above or below.
+  // How much of the map lies under something: the panel at its left, or on a phone the small pictures above and the button or the answer below.
   function room() {
-    const box = host.getBoundingClientRect(), panel = byId("guess-panel").getBoundingClientRect(), below = byId("guess-ask").getBoundingClientRect();
+    const [box, panel, view, low] = ["guess-map", "guess-panel", "guess-view", byId("guess-told").hidden ? "guess-ask" : "guess-told"].map((id) => byId(id).getBoundingClientRect());
     if (panel.width < box.width * 0.7) return { left: panel.right - box.left };
-    return open ? { top: panel.bottom - box.top, bottom: box.bottom - below.top } : { bottom: box.bottom - panel.top };
+    return { top: view.bottom - box.top, bottom: box.bottom - low.top };
   }
 
   // The globe, or the flat map where the site has no picture of the earth or the browser cannot draw it.
@@ -159,7 +185,7 @@
       return flatMap();
     }
     host.setAttribute("aria-label", say("the globe without names: the arrow keys turn it, Enter sets your pin in the middle, Enter again is your answer"));
-    byId("guess-credit").replaceChildren(say("satellite picture: NASA Blue Marble"), ", ", say("borders: Natural Earth"), " - ", pageLink("vendor/LICENSES.txt", say("licences")));
+    byId("guess-credit").replaceChildren(elem("span", "on-wide", `${say("satellite picture: NASA Blue Marble")}, ${say("borders: Natural Earth")}`), elem("span", "on-phone", "NASA Blue Marble, Natural Earth"), " - ", pageLink("vendor/LICENSES.txt", say("licences")));
     byId("guess-credit").hidden = false;
     host.addEventListener("keydown", (e) => {
       const to = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
@@ -249,6 +275,7 @@
     answers[id] = [Number(point[0].toFixed(3)), Number(point[1].toFixed(3)), exact ? Math.round(gap.km) : Math.ceil(gap.km), exact ? placePoints(gap.km) : guessPoints(gap.km)];
     keep(KEPT, { d: day, a: answers });
     open = false;
+    body.add("small-pictures");
     if (exact) {
       tell(question, null);
       map.tell(code, gap, place);
@@ -296,7 +323,7 @@
     byId("guess-said").textContent = `${head}. ${plural(got, "point")}. ${how}`;
     told.replaceChildren(line, elem("p", "quiet", how), stream, foot);
     told.hidden = false;
-    byId("guess-ask").hidden = byId("guess-other").hidden = true;
+    byId("guess-ask").hidden = true;
     marks();
     body.add("told");
     go.focus({ preventScroll: true });
@@ -336,13 +363,13 @@
 
   // The way to the other game of the day, or its points where it is played.
   function otherGame() {
-    const box = byId("guess-second");
-    box.hidden = !OTHER;
-    if (!OTHER) return;
-    const had = savedAnswers(exact ? "guess" : "guess-exact"), left = OTHER.ten.filter(({ id }) => videos[id] && !had[id]).length, sum = OTHER.ten.reduce((n, { id }) => n + (had[id]?.[3] || 0), 0);
-    const go = pageLink(OTHER.href, say(exact ? "Which country is this?" : "Now the exact place"));
+    const box = byId("guess-second"), other = games[OTHER];
+    box.hidden = !other;
+    if (!other) return;
+    const had = savedAnswers(OTHER), left = toGo(OTHER), sum = other.ten.reduce((n, { id }) => n + (had[id]?.[3] || 0), 0);
+    const go = pageLink(exact ? "guess.html" : "guess.html?exact", say(exact ? "Which country is this?" : "Now the exact place"));
     if (left) go.className = "do-it";
-    box.replaceChildren(go, elem("span", "side-meta", left ? say(exact ? "Ten other pictures, and only the country counts." : "Ten other pictures, and the kilometres to the place count.") : say("{n} of {all} points", { n: sum, all: OTHER.ten.length * 100 })));
+    box.replaceChildren(go, elem("span", "side-meta", left ? say("Ten other pictures, and the kilometres to the place count.") : say("{n} of {all} points", { n: sum, all: other.ten.length * 100 })));
   }
 
   // One of the ten in the result: what stream it was, when, in which town and on which trip. Its number shows it on the map.
@@ -370,7 +397,7 @@
       box.textContent = [say("The next ten come in {time}, for everybody at the same moment.", { time: spanText(left * 60) }), numbers ? say("Press a number to see where it was.") : ""].filter(Boolean).join(" ");
       waiting = setTimeout(wait, 20000, numbers);
     } else {
-      box.replaceChildren(pageLink(exact ? "guess.html?exact" : "guess.html", say("The next ten are here.")));
+      box.replaceChildren(pageLink("guess.html", say("The next ten are here.")));
     }
   }
 })();

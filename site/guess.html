@@ -32,11 +32,13 @@
   <div id="guess-stage" hidden>
     <div id="guess-map" tabindex="0" role="application"></div>
     <section id="guess-panel" class="panel" aria-label="the question">
-      <div id="guess-head"><h2 id="guess-title">Which country is this?</h2><span class="quiet"><span id="guess-when"></span> <span id="guess-number"></span></span></div>
-      <div id="guess-picture"></div>
+      <div id="guess-head"><h2 id="guess-title">Which country is this?</h2><span class="quiet"><span id="guess-when"></span> <span id="guess-number"></span> <span id="guess-got" class="on-phone"></span></span></div>
+      <div id="guess-view">
+        <div id="guess-picture"></div>
+        <button id="guess-larger" type="button" aria-label="Show the pictures large"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M5 11H1V7M11 1 7 5M1 11l4-4" fill="none" stroke="currentColor" stroke-width="1.6"></path></svg></button>
+      </div>
       <section id="guess-told" aria-label="the stream" hidden></section>
       <div id="guess-ask"><p id="guess-how" class="side-meta"></p><button id="guess-sure" class="do-it" type="button" hidden>This is my answer</button></div>
-      <p id="guess-other" class="side-meta" hidden></p>
       <div id="guess-row"><span id="guess-marks" class="guess-marks" role="img"></span><span id="guess-sum"></span></div>
     </section>
     <p id="guess-credit" hidden></p>
