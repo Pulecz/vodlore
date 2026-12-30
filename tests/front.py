@@ -16,15 +16,15 @@ KEY = "k" * 43
 class Front(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, folder, data):
+    def __init__(self, folder, data, login=True):
         super().__init__(("127.0.0.1", 0), partial(Page, directory=str(folder)))
         self.site = f"http://localhost:{self.server_port}/streams/"
-        self.discord, self.data, self.receiver, self.clock = Discord(), data, None, [0.0]
+        self.discord, self.data, self.receiver, self.clock, self.login = Discord(), data, None, [0.0], login
         self.up()
         threading.Thread(target=self.serve_forever, args=(0.02,), daemon=True).start()
 
     def up(self):
-        self.receiver = receive.Receiver({"site": self.site, "key": hashlib.sha256(KEY.encode()).hexdigest(), "client": CLIENT, "server": SERVER, "secret": SECRET, "port": 0, "data": str(self.data)},
+        self.receiver = receive.Receiver({"site": self.site, "key": hashlib.sha256(KEY.encode()).hexdigest(), "client": CLIENT if self.login else "", "server": SERVER if self.login else "", "secret": SECRET, "port": 0, "data": str(self.data)},
                                          discord=self.discord.url, now=lambda: time.time() + self.clock[0])
         threading.Thread(target=self.receiver.serve_forever, args=(0.02,), daemon=True).start()
 

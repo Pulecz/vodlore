@@ -110,8 +110,8 @@ class Browser:
         return self
 
 
-def sync(s, team=("Ana",), ideas=(), countries=("GE", "IS"), got=(), back=(), refused=(), key=KEY):
-    status, said = Browser(s).post("/sync", {"team": [[PEOPLE[n]["id"], n] for n in team], "ideas": list(ideas), "countries": list(countries), "got": list(got), "back": list(back), "refused": list(refused)}, **{"X-Key": key})
+def sync(s, team=("Ana",), ideas=(), countries=("GE", "IS"), got=(), back=(), refused=(), key=KEY, feedback=False):
+    status, said = Browser(s).post("/sync", {"team": [[PEOPLE[n]["id"], n] for n in team], "ideas": list(ideas), "countries": list(countries), "got": list(got), "back": list(back), "refused": list(refused), "feedback": feedback}, **{"X-Key": key})
     return said if status == 200 else status
 
 

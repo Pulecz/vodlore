@@ -728,7 +728,7 @@ def _line_of(text):
 FILES = {"": ("admin_page/index.html", "text/html"), "door.js": ("setup_page/door.js", "text/javascript"),
          "player.js": ("site/player.js", "text/javascript"),
          "app.css": ("site/app.css", "text/css"), "admin.css": ("admin_page/admin.css", "text/css"),
-         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "where", "sheet", "townless", "happened", "wishes", "ideas", "team", "placelist", "game")}}
+         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "where", "sheet", "townless", "happened", "wishes", "ideas", "team", "feedback", "placelist", "game")}}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
          ".pbf": "application/x-protobuf"}
 
@@ -797,6 +797,8 @@ class Handler(door.Handler):
             return lambda: d.idealist.list(query), False
         if name == "team":
             return d.teamlist.list, True
+        if name == "feedback":
+            return d.teamlist.feedback, False
         if name == "placelist":
             return lambda: d.placelist.list(query), False
         if name == "gamelist":
@@ -819,7 +821,7 @@ class Handler(door.Handler):
         do = do or {n: getattr(d.years, n) for n in ("pick", "word")}.get(name)
         do = do or {n: getattr(d.where, n) for n in ("right", "rights", "aside", "goal", "own", "never", "nobody", "towns")}.get(name)
         do = do or {"named": d.townless.named, "town": d.townless.put}.get(name)
-        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "game-picture": d.gamelist.picture, "person": d.teamlist.person, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away}.get(name)
+        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "game-picture": d.gamelist.picture, "person": d.teamlist.person, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away, "heard": d.teamlist.feedback}.get(name)
         do = do or {"tick": d.checklist.tick, "letread": d.happened.start, "noline": d.happened.refuse}.get(name)
         return do and (lambda: do(asked))
 

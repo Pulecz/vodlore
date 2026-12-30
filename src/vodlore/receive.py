@@ -1,5 +1,5 @@
 """receive.py - the program on the server that takes what people send (T-118, D-161, D-165 to D-167, DESIGN
-section 27). Python alone: with suggestions.py and diary.py it goes into one file, `receive.pyz`, and nothing
+section 27). Python alone: with suggestions.py, diary.py and feedback.py it goes into one file, `receive.pyz`, and nothing
 is installed there.
 
     python3 receive.pyz receive.toml        behind nginx, which hands it what is asked below <site>send/
@@ -13,6 +13,7 @@ Who only logs in leaves nothing here: who they are stands in a signed cookie of 
     POST /report       tell the team          POST /out      log out
     GET  /waiting      the team's list        POST /answer   yes, or no
     POST /ignore       a person               POST /sync     the owner's computer
+and what feedback.py has: /proof, /feedback, /read.
 
 The unit gives it 128 MB (sending.SERVICE). So what lies here has a limit in bytes, a list stops at LIST bytes and says
 what is left, and stored JSON goes out as it lies, without being read: Python takes four bytes a letter for a text with
@@ -41,13 +42,14 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import suggestions
 from .diary import Broken, visible
+from .feedback import BODY, TABLES as MORE_TABLES, Feedback
 
 DISCORD = "https://discord.com"
 HOUR, DAY = 3600, 86400
 SESSION, LOGIN = HOUR, 600                 # seconds that a cookie counts
 NEW_HERE, NEW_ACCOUNT = 7 * DAY, 30 * DAY
 A_DAY = {"send": {"team": 200, "member": 20, "new": 3}, "want": {"team": 200, "member": 100, "new": 30},
-         "report": {"team": 50, "member": 10, "new": 3}}
+         "report": {"team": 50, "member": 10, "new": 3}, "feedback": {"team": 50, "member": 10, "new": 3}}
 WAITS, WAITS_NEW = 2000, 300               # things that wait, all together; and those of new people
 SHOWN, WHYS = 100, 20                      # of them on one page of the team; reasons of one report
 MB = 1024 * 1024
@@ -57,6 +59,7 @@ NAMES, FORGOTTEN = 90 * DAY, 180 * DAY     # who sent it is known so long after 
 ANSWER, WAIT = 64 * 1024, 5                # bytes and seconds that Discord gets
 SMALL, SYNC = 4096, 8 * MB        # bytes of a press; of what the owner's computer says
 AT_ONCE, LOGINS, LARGE, PATIENCE = 32, 8, 4, 10      # requests worked at the same time, logins, and files that are read; seconds for a silent connection
+NONE = "none"
 PAGE = re.compile(r"[a-z-]{1,40}\.html(\?[A-Za-z0-9=&%._-]{0,200})?")
 ID, NUMBER, COUNTRY = re.compile(r"[0-9a-f]{12}"), re.compile(r"\d{15,20}"), re.compile(r"[A-Z]{2}")
 TABLES = """
@@ -106,7 +109,8 @@ class Receiver(ThreadingHTTPServer):
         home = Path(conf["data"])
         home.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(home / "receive.db", check_same_thread=False, isolation_level=None)
-        self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; " + TABLES)
+        self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; " + TABLES + MORE_TABLES)
+        self.feedback = Feedback(self, No, PAGE)
         self.salt = _salt(home / "salt")
         self.public = None                   # the answer to /ideas until something changes
         super().__init__(("127.0.0.1", conf["port"]), Answer)
@@ -399,8 +403,10 @@ class Receiver(ThreadingHTTPServer):
                 db.execute("DELETE FROM ignored WHERE person=?", (person,))
                 return {}
             name = db.execute("SELECT name FROM sent WHERE person=? ORDER BY at DESC", (person,)).fetchone()
+            name = name or db.execute("SELECT name FROM feedback WHERE person=?", (person,)).fetchone()
             if not name:
                 raise No(404, "Nothing of this person is here.")
+            db.execute("DELETE FROM feedback WHERE person=?", (person,))
             db.execute("INSERT OR IGNORE INTO ignored VALUES (?, ?)", (person, name[0]))
             db.execute("UPDATE sent SET state='ignored' WHERE person=? AND (state='waiting' OR state='yes' AND kind='changes')", (person,))
             db.execute("UPDATE sent SET body='' WHERE person=? AND state='ignored' AND kind='changes'", (person,))
@@ -413,7 +419,7 @@ class Receiver(ThreadingHTTPServer):
 
     def sync(self, asked):
         """{"team": [[number, name]], "ideas": [[id, country, name]] of the archive, "countries": [codes that take
-        ideas], "got": [ids that the archive has taken or does not show], "back": [ids that were taken away and stay after all],
+        ideas], "feedback": whether the site has the button, "got": [ids that the archive has taken or does not show], "back": [ids that were taken away and stay after all],
         "refused": [ids of what it can not read: the team sees them, and they are not sent again]}
         -> {"ideas": [...], "changes": [...], "wants": {}, "gone": [ids], "waiting": n, "more": whether something with a
         yes did not fit; it comes when `got` has named what did}. As bytes."""
@@ -429,6 +435,7 @@ class Receiver(ThreadingHTTPServer):
             for table, rows, values in (("team", team, "?, ?"), ("known", known, "?, ?, ?"), ("countries", countries, "?")):
                 db.execute(f"DELETE FROM {table}")
                 db.executemany(f"INSERT OR REPLACE INTO {table} VALUES ({values})", rows)
+            self.feedback.switch(db, asked.get("feedback") is True)
             db.executemany("DELETE FROM sent WHERE id=? AND state='yes'", got)
             db.executemany("DELETE FROM gone WHERE idea=?", back)
             db.executemany("UPDATE sent SET state='refused' WHERE id=? AND state='yes' AND by!=''", refused)
@@ -441,13 +448,14 @@ class Receiver(ThreadingHTTPServer):
                 db.execute(f"DELETE FROM {table} WHERE idea NOT IN (SELECT id FROM known) AND idea NOT IN (SELECT id FROM sent WHERE state='yes')")
             db.execute("UPDATE sent SET person=NULL, since=NULL WHERE state IN ('yes', 'refused') AND answered<?", (now - NAMES,))
             db.execute("DELETE FROM sent WHERE state IN ('waiting', 'ignored', 'refused') AND at<?", (now - FORGOTTEN,))
+            self.feedback.tidy(db, now - FORGOTTEN)
             said, found = "FROM sent WHERE state='yes' AND by!=''", {"idea": [], "changes": []}
             rows = self._some(f"SELECT id, size {said} ORDER BY answered, rowid")
             for i in rows:
                 kind, body, name, named, at = db.execute("SELECT kind, CAST(CASE kind WHEN 'idea' THEN body ELSE json_extract(body, '$.changes') END AS BLOB), name, named, answered FROM sent WHERE id=?", (i,)).fetchone()
                 found[kind].append(_with({"id": i, "by": name if named else ""}, "idea", body) if kind == "idea"
                                    else _with({"id": i, "from": name, "day": datetime.fromtimestamp(at, timezone.utc).date().isoformat()}, "changes", body))
-            rest = {"wants": self._wants(), "gone": [i for (i,) in db.execute("SELECT idea FROM gone")],
+            rest = {"wants": self._wants(), "feedback": self.feedback.waits(db), "gone": [i for (i,) in db.execute("SELECT idea FROM gone")],
                     "waiting": db.execute("SELECT COUNT(*) FROM sent WHERE state='waiting'").fetchone()[0], "more": db.execute(f"SELECT COUNT(*) {said}").fetchone()[0] > len(rows)}
             return _with(rest, "ideas", _list(found["idea"]), "changes", _list(found["changes"]))
 
@@ -597,7 +605,14 @@ class Answer(BaseHTTPRequestHandler):
             if at.path == "/waiting":
                 self.who(team=True)
                 return self.say(200, s.waiting())
+            if at.path == "/read":
+                self.who(team=True)
+                return self.say(200, s.feedback.list())
+            if at.path == "/proof":
+                return self.say(200, s.feedback.proof())
             if at.path == "/in":
+                if not s.conf["client"]:
+                    raise No(404, "This site has no login.")
                 state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
                 going = {"state": state, "verifier": verifier, "to": to if PAGE.fullmatch(to := q.get("to", "")) else "index.html"}
                 ask = urlencode({"response_type": "code", "client_id": s.conf["client"], "scope": "identify guilds.members.read", "state": state, "redirect_uri": f"{s.site}send/back",
@@ -628,10 +643,15 @@ class Answer(BaseHTTPRequestHandler):
                 raise No(401, "This is not the key.")
             asked = self.body(SYNC)
             with self.turn():
-                return self.say(200, s.sync(self.object(asked)))
+                asked = self.object(asked)
+                return self.say(200, s.feedback.desk(asked["heard"]) if "heard" in asked else s.sync(asked))
         if self.headers.get("Origin") != s.origin:
             raise No(403, "This did not come from the site.")
-        do = {"/send": (s.send, False), "/want": (s.want, False), "/report": (s.report, False), "/answer": (s.answer, True), "/ignore": (lambda _, x: s.ignore(x), True),
+        if self.path == "/feedback":             # the one press that needs no login
+            who, asked = s.signed("person", self.cookie("__Host-me")), self.body(BODY)
+            with self.turn():
+                return self.say(200, s.feedback.send(who, asked, self.headers.get("X-Proof", "")))
+        do = {"/send": (s.send, False), "/want": (s.want, False), "/report": (s.report, False), "/answer": (s.answer, True), "/ignore": (lambda _, x: s.ignore(x), True), "/read": (s.feedback.put_away, True),
               "/out": (None, False)}.get(self.path)
         if not do:
             raise No(404, "There is nothing here.")
@@ -653,20 +673,23 @@ def settings(path):
         raise SystemExit(f"receive: {path}: site is the address of the site; it begins with https:// and ends with /")
     if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key):
         raise SystemExit(f"receive: {path}: key is the line that `vodlore receive setup` wrote")
+    login = bool(raw.get("client") or raw.get("server"))          # both empty: feedback alone, and nobody logs in
     for k in ("client", "server"):
-        if not isinstance(raw.get(k), str) or not NUMBER.fullmatch(raw[k]):
+        if login and (not isinstance(raw.get(k), str) or not NUMBER.fullmatch(raw[k])):
             raise SystemExit(f"receive: {path}: {k} is a number of Discord in quotes, 15 to 20 digits")
     secret = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "discord-secret" if "CREDENTIALS_DIRECTORY" in os.environ else Path(path).with_name("discord-secret")
     try:
-        said = secret.read_text(encoding="utf-8").strip()
+        said = secret.read_text(encoding="utf-8").strip() if login else NONE
     except (OSError, ValueError) as e:
         raise SystemExit(f"receive: the secret of the Discord application is missing: {e}")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", said):
+    if login and said == NONE:                      # what the unit gives when there is no such file
+        raise SystemExit("receive: the secret of the Discord application is missing: write it into discord-secret beside the settings")
+    if login and not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", said):
         raise SystemExit(f"receive: {secret} does not hold the secret of a Discord application")
     port = raw.get("port", 8437)
     if not isinstance(port, int) or not 1024 <= port <= 65535:
         raise SystemExit(f"receive: {path}: port is a number from 1024 to 65535")
-    return {"site": site, "key": key, "client": raw["client"], "server": raw["server"], "secret": said, "port": port,
+    return {"site": site, "key": key, "client": raw["client"] if login else "", "server": raw["server"] if login else "", "secret": said, "port": port,
             "data": os.environ.get("STATE_DIRECTORY") or raw.get("data") or str(Path(path).parent / "data")}
 
 
@@ -675,6 +698,6 @@ def main():
         raise SystemExit("receive: python3 receive.pyz receive.toml")
     os.umask(0o077)
     s = Receiver(settings(sys.argv[1]))
-    print(f"receive: ready on 127.0.0.1:{s.server_port} for {s.site}", flush=True)
+    print(f"receive: ready on 127.0.0.1:{s.server_port} for {s.site}" + ("" if s.conf["client"] else ", for feedback alone: client and server are empty"), flush=True)
     with contextlib.suppress(KeyboardInterrupt):
         s.serve_forever()

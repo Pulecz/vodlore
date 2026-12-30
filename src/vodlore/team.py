@@ -42,14 +42,14 @@ def team(root):
 
 
 def state(root):
-    """What the last sync left: {"wants": {idea: how many}, "waiting": n, "at": when, "came": [ids of ideas that came from
+    """What the last sync left: {"wants": {idea: how many}, "waiting": n, "feedback": n, "at": when, "came": [ids of ideas that came from
     the server], "pending": [ids that it is told to let go of], "handled": [ids that the team took away once], "asks": [ids that
     it may only take away when the owner says so], "refused": [ids of what could not be read here], "team": what the list was when it went there (mark)}."""
     try:
         said = {"refused": []} | json.loads((Path(root) / STATE).read_text(encoding="utf-8"))          # a file from before has none
-        return {"wants": dict(said["wants"]), "waiting": int(said["waiting"]), "at": said["at"], "team": str(said["team"])} | {k: list(said[k]) for k in LISTS}
+        return {"wants": dict(said["wants"]), "waiting": int(said["waiting"]), "feedback": int(said.get("feedback", 0)), "at": said["at"], "team": str(said["team"])} | {k: list(said[k]) for k in LISTS}
     except (OSError, ValueError, KeyError, TypeError):
-        return {"wants": {}, "waiting": 0, "at": None, "team": ""} | {k: [] for k in LISTS}
+        return {"wants": {}, "waiting": 0, "feedback": 0, "at": None, "team": ""} | {k: [] for k in LISTS}
 
 
 def mark(people):

@@ -1,5 +1,6 @@
 """The part of the desk's page "Ideas" that knows the server (T-118): who is on the team, how much waits for them, and
-"Ask the server", which is what `vodlore receive sync` does. Without `vodlore receive setup` it is not there."""
+"Ask the server", which is what `vodlore receive sync` does. Without `vodlore receive setup` it is not there. And the
+page "Feedback" (T-185), which asks the server each time and keeps nothing here."""
 
 import sqlite3
 
@@ -22,6 +23,15 @@ class TeamList:
             return {"ready": False}
         said, people = team.state(self.desk.root), self._file()[1]
         return {"ready": True, "team": people, "told": said["team"] == team.mark(people), "waiting": said["waiting"], "at": said["at"], "site": sending.site(self.desk.root), "asks": self._asks(said)}
+
+    def feedback(self, asked=None):
+        """What people wrote, now. `asked`: one of the presses of the page."""
+        if not sending.ready(self.desk.root) or self.desk.cfg().features.get("feedback") is not True:
+            return {"ready": False}
+        try:
+            return {"ready": True, "site": sending.site(self.desk.root)} | sending.heard(self.desk.root, asked or {})
+        except sending.Silent as e:
+            raise Refused(409, f"The server: {e}.")
 
     def _asks(self, said):
         """[{id, name, land}] that the team wants to take away and a sync may not."""

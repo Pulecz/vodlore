@@ -67,7 +67,7 @@ incrementally; that claim rests on the measured numbers in section 3, not on res
   the fan who watches and finds, the admin who keeps the archive, and the helper whom the
   admin lets correct things (section 24). Multi-channel archives are a non-goal. Accounts
   and a server that strangers can reach were one until D-161: a small program that takes
-  suggestions, and nothing else (section 27).
+  suggestions and feedback, and nothing else (section 27).
 - **Beta status**: everything through the last designed milestone is a BETA. The first
   production cleanup of a real ~3000-video archive is EXPECTED to force design
   revisions; that feedback loop is the plan. Changes go through this file first.
@@ -3054,6 +3054,32 @@ has the keyboard. Nobody is sent to Discord without a press. A country that take
 (D-169) is not in the list. There is no second form: an idea belongs to a country, and its
 page shows what is there already.
 
+**Feedback, without a login (D-225)** `[built 2026-12-30: T-185]`. *Feedback* stands in the
+header of every page, which stays in sight, so the button covers nothing. It opens a small
+box below it: up to 1,000 letters, and the address of the page goes with them. The page
+stays usable beside it. The owner reads it on the desk, page "Feedback", and the team on
+`team.html`; it is on no page of the site, and the archive learns only how many there are.
+`[features] feedback = true` switches it on, and the program takes nothing before a sync has
+told it so.
+
+It needs no application at Discord. With `client` and `server` empty the program starts for
+feedback alone and has no login. With `send = true` the box offers one, for who wants an
+answer.
+
+| Against a flood | How |
+|---|---|
+| each text costs a calculation | SHA-256 with 14 zero bits over the hour and the text itself: 0.05 s on a computer, 0.3 s on a slow phone; good for this text and for two hours; who is logged in needs none |
+| programs that fill in every field | a field that no person sees; the answer is the same, and nothing is kept |
+| many from one address | nginx: 6 a minute, 5 at once. The program never learns an address |
+| many from many addresses | 300 wait without a login and 1,000 with one, in two heaps, so the first can not fill the second |
+| the same text again | kept once, also after it was put away |
+| advertisements by hand | read by a person. A text with an address in it stands last, and the address is no link |
+
+Who has a login stands first, then who has none. "Put it away" has an Undo, and is final
+after a day; "Put all without a login away" takes what was there when the list was read, and
+nothing that came later. What nobody reads goes after 180 days. The desk asks with its key,
+through the door of the sync, and reads the answer like a stranger's file.
+
 ## 28. Countries, towns and ideas (D-164 to D-188) `[built 2026-12-29, without what
 members send]`
 
@@ -3780,6 +3806,7 @@ the dates of the revision that locked them.
 | D-222 | 2026-12-30 | "Send an idea" on the first page asks for the country in the list of all countries, and the form stays on the page of the country | 27 | Owner, 2026-12-30, asked where people suggest something for a country and where the login is: both were only on a country's page, and nothing on the first page said so. Ruled out: a form of its own on the first page, which would not show what is there already; a login button without a purpose |
 | D-223 | 2026-12-30 | "Most visited" colours the countries of the globe from cold to hot by their number of streams, in five fixed steps from 1, 3, 10, 30 and 100, with an address of its own and a picture to save | 17 | A viewer asked for a heatmap, 2026-12-30. The first draft had five shades of the site's orange, which the owner did not read as heat. Ruled out: steps that follow the largest number, because then a colour changes its meaning from year to year; a scale with green, which one man in twelve does not tell from red |
 | D-224 | 2026-12-30 | "Play the journey" replaces "Play the years": from country to country in the order of the streams, with the picture of each arrival, one second a stop and a slider for the speed | 17 | Owner, 2026-12-30: the streamer should appear in one country after another. The first draft went five times faster in late years, which nobody could follow. Ruled out: a turn of the globe at each stop; a stop for each stream, which is 2,000 stops and mostly the same country |
+| D-225 | 2026-12-30 | A button "Feedback" on every page, for everybody and without a login; the owner reads it on the desk. It works without an application at Discord. Changes D-161 (only who has a login sends something) for this one part | 27 | Owner, 2026-12-30: anybody can send, and what filters the spam is what another project of theirs does. Ruled out: a login for all, which most people with one sentence to say would not make; a picture riddle, which comes from a third party (D-004); the list on `team.html` alone, since the owner would need a login to read it. Against it: a door without a login is open to programs, and nobody can be answered |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

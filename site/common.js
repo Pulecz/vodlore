@@ -271,6 +271,7 @@ function mountPage(meta, page, collections) {
   footer.hidden = false;
   mountThemeToggle(document.getElementById("theme-toggle"));
   if (features.random !== false && (meta.moments || meta.chapters)) mountRandom(meta);
+  if (features.feedback === true) mountFeedback();
   document.getElementById("theme-toggle").before(languageButton());
   if (meta.live) loadLater("live.js").then(() => mountLive(meta.live));
   if (features.send === true && new URLSearchParams(location.search).has("login")) (typeof loginFailed === "function" ? Promise.resolve() : loadLater("send.js")).then(() => loginFailed());
@@ -310,6 +311,36 @@ function languageButton() {
     location.reload();
   });
   return b;
+}
+
+// "Feedback" in the header, which stays in sight on every page, so it covers nothing (T-185). Who went to Discord from its
+// box finds the box as it was.
+function mountFeedback() {
+  const b = elem("button");
+  b.id = "feedback";
+  b.type = "button";
+  b.setAttribute("aria-label", say("Feedback"));
+  b.setAttribute("aria-expanded", "false");
+  b.title = say("Feedback");
+  b.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5h12v8.5H7.5L4 14v-3H2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"></path></svg>';
+  b.append(elem("span", "", say("Feedback")));
+  document.getElementById("theme-toggle").before(b);
+  const open = async (draft) => {
+    try {
+      if (typeof askTeam !== "function") await loadLater("send.js");
+      await loadLater("feedback.js");
+    } catch (_) {
+      b.title = say("There is no answer now. Try again later.");
+      return;
+    }
+    openFeedback(b, draft);
+  };
+  b.addEventListener("click", () => open());
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(here("feedback")));
+    sessionStorage.removeItem(here("feedback"));
+    if (draft) open(draft);
+  } catch (_) { /* a browser that keeps nothing */ }
 }
 
 // How much of the goal is done, a piece for each country.

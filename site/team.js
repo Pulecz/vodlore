@@ -23,13 +23,13 @@
   note(elem("h2", "", say("The list of the team")), elem("p", "", say("Only the team sees this list. To be on it, send this number to whoever runs the site:")), elem("p", "own-number", who.number), told, whoLine(who, told));
 
   async function list() {
-    const said = await askTeam("waiting"), rows = elem("ul", "team-rows");
+    const [said, heard] = await Promise.all([askTeam("waiting"), askTeam("read")]), rows = elem("ul", "team-rows");
     const head = elem("div", "side-head"), first = elem("section");
     head.append(elem("h2", "", say("Waiting for a yes")), elem("span", "side-meta", plural(said.rows.length + said.left, "thing", "things")), asking(say("Look again"), told, list));
     rows.append(...said.rows.map(row));
     first.append(head, told, said.rows.length ? rows : elem("p", "panel", say("Nothing waits.")));
     if (said.left) first.append(elem("p", "side-meta", say("{n} more come after these: answer some, then look again.", { n: fmtN(said.left) })));
-    page.replaceChildren(first, ...[said.reported.length && box(say("Reported"), said.reported.map(reported)),
+    page.replaceChildren(first, ...[heard.rows.length && feedback(heard), said.reported.length && box(say("Reported"), said.reported.map(reported)),
       said.refused.length && box(say("Not taken by the site"), said.refused.map(refused)), said.ignored.length && box(say("Ignored"), said.ignored.map(ignored))].filter(Boolean), whoLine(who, told));
   }
 
@@ -38,6 +38,55 @@
     ul.append(...rows);
     b.append(elem("h2", "", title), ul);
     return b;
+  }
+
+  // What people wrote about a page: with a login first. An address in it is text and no link, since anybody can write one.
+  function feedback(heard) {
+    const b = elem("section"), head = elem("div", "side-head"), ul = elem("ul", "team-rows"), near = toldLine();
+    b.id = "team-feedback";
+    head.append(elem("h2", "", say("Feedback")), elem("span", "side-meta", fmtN(heard.rows.length + heard.left)));
+    ul.append(...heard.rows.map((r) => {
+      const li = elem("li", "panel"), from = elem("p", "side-meta"), foot = elem("div", "change-row"), told_ = toldLine();
+      from.append(...[r.person ? elem("b", "", r.name) : elem("span", "", say("without a login")), r.is === "new" && elem("span", "new-here", say("new here")),
+        elem("span", "", dayWords(new Date(r.at * 1000).toISOString().slice(0, 10), { day: "numeric", month: "short" })), r.page && pageLink(r.page, r.page)].filter(Boolean));
+      const away = asking(say("Put it away"), told_, async () => {
+        await askTeam("read", { id: r.id, away: true });
+        const old = [...li.childNodes], line = elem("p", "side-meta answered", say("Put away.")), near_ = toldLine();
+        line.append(" ", asking(say("Undo"), near_, async () => { await askTeam("read", { id: r.id, away: false }); li.replaceChildren(...old); away.focus(); }));
+        li.replaceChildren(line, near_);
+        line.querySelector("button").focus();
+      });
+      foot.append(...[away, r.person && ignoreButton(r, li, told_)].filter(Boolean), told_);
+      li.append(from, elem("p", "wrote", r.text), foot);
+      return li;
+    }));
+    b.append(head, ul);
+    if (heard.left) b.append(elem("p", "side-meta", say("{n} more come after these: answer some, then look again.", { n: fmtN(heard.left) })));
+    if (heard.without > 1) {
+      const all = elem("p", "side-meta"), ask = press(say("Put all {n} without a login away", { n: fmtN(heard.without) }), () => {
+        all.replaceChildren(say("Also those that nobody has read."), " ", asking(say("Put them away"), near, async () => { await askTeam("read", { without: heard.now }); await list(); }), " ",
+          press(say("Leave it"), () => { all.replaceChildren(ask); ask.focus(); }));
+        all.querySelector("button").focus();
+      });
+      all.append(ask);
+      b.append(all, near);
+    }
+    return b;
+  }
+
+  // Everything of a person goes; asked once more in a line below.
+  function ignoreButton(r, li, near) {
+    const ignore = press(say("Ignore this person"), () => {
+      const sure = elem("p", "side-meta");
+      sure.append(say("Everything of {name} goes, and nothing more of them comes here. They are not told.", { name: r.name }), " ", asking(say("Ignore them"), near, async () => {
+        await askTeam("ignore", { person: r.person, on: true });
+        await list();
+      }), press(say("Leave it"), () => { sure.remove(); ignore.hidden = false; ignore.focus(); }));
+      ignore.hidden = true;
+      li.append(sure);
+      sure.querySelector("button").focus();
+    }, "link");
+    return ignore;
   }
 
   // What an answer leaves in the place of the row: a line, and the way back.
@@ -82,17 +131,7 @@
       change.hidden = true;
       body.querySelector("input").focus();
     });
-    const ignore = press(say("Ignore this person"), () => {
-      const sure = elem("p", "side-meta");
-      sure.append(say("Everything of {name} goes, and nothing more of them comes here. They are not told.", { name: r.name }), " ", asking(say("Ignore them"), near, async () => {
-        await askTeam("ignore", { person: r.person, on: true });
-        await list();
-      }), press(say("Leave it"), () => { sure.remove(); ignore.hidden = false; ignore.focus(); }));
-      ignore.hidden = true;
-      li.append(sure);
-      sure.querySelector("button").focus();
-    }, "link");
-    foot.append(...[yes_, no, r.idea && change, ignore].filter(Boolean), near);
+    foot.append(...[yes_, no, r.idea && change, ignoreButton(r, li, near)].filter(Boolean), near);
     write();
     li.append(from, body, foot);
     return li;

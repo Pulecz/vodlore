@@ -118,6 +118,9 @@ html.waiting body { visibility: hidden; }        /* until the page speaks its la
 #language { margin-left: auto; padding: 4px 12px; font-size: 13px; white-space: nowrap; }
 #random-moment ~ #language { margin-left: 0; }
 #random-moment { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 12px; font-size: 13px; }
+#feedback { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 12px; font-size: 13px; white-space: nowrap; }
+#random-moment ~ #feedback, #feedback ~ #language { margin-left: 0; }
+#feedback[aria-expanded="true"] { border-color: var(--accent); }
 #language + #theme-toggle { margin-left: 0; }
 @media (max-width: 1340px) { header nav { gap: 1px; } header nav a { padding: 4px 6px; } }      /* the search box of the Words page needs the room */
 @media (max-width: 1060px) {
@@ -126,7 +129,9 @@ html.waiting body { visibility: hidden; }        /* until the page speaks its la
 }
 @media (max-width: 640px) {      /* the title and the round buttons in one line, the tabs below */
   header > * { order: 2; }
-  header > h1, #live-now, #random-moment, #language, #theme-toggle { order: 0; }
+  header > h1, #live-now, #random-moment, #feedback, #language, #theme-toggle { order: 0; }
+  #feedback { padding: 6px; }
+  #feedback span { display: none; }
   header:has(#live-now) { column-gap: 6px; }
   #live-now { gap: 4px; padding: 2px 7px; }
   #live-now .long { display: none; }
@@ -1695,7 +1700,7 @@ button.badge[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
 .who-line { align-items: baseline; }
 .login-failed { margin: 12px 16px 0; border-color: var(--bad); }
 .own-number { font-size: 22px; font-variant-numeric: tabular-nums; user-select: all; }
-#team-page { max-width: 860px; margin: 0 auto; padding: 16px; }
+#team-page { box-sizing: border-box; width: 100%; max-width: 860px; margin: 0 auto; padding: 16px; }
 #team-page > section { margin-bottom: 28px; }
 #team-page h2 { font-size: 18px; margin: 0 0 12px; }
 .team-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
@@ -1707,6 +1712,13 @@ button.badge[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--accent); }
 .team-rows details li { padding: 4px 0; font-size: 14px; }
 .team-rows label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .new-here { color: var(--bad); }
+#team-feedback .wrote { white-space: pre-line; }
+/* what the button "Feedback" opens: below the header, and the page stays in use beside it */
+#feedback-box { position: fixed; top: 56px; right: 16px; z-index: 40; box-sizing: border-box; width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 72px); overflow: auto; margin: 0; box-shadow: 0 8px 28px var(--shadow); }
+#feedback-box h2 { margin: 0 0 10px; font-size: 16px; }
+#feedback-box .change-form { padding: 0; border: 0; background: none; }
+#feedback-box .change-form textarea { background: var(--field); }
+#feedback-box p { margin: 0; }
 /* a name for a driver: black on white in every theme, as large as the screen lets it */
 .name-large { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 20px; border: 0; background: var(--paper); color: var(--ink); }
 .name-large[open] { display: flex; flex-direction: column; }

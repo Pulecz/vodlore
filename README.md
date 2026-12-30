@@ -46,6 +46,9 @@ issues: [GitHub](https://github.com/Pulecz/vodlore).
 - **Ideas from the audience**, if you want them: a small program on your server takes an
   idea or a correction after a login with Discord. It is off from the start, and nobody
   sees what was sent before your team says yes.
+- **Feedback**: a button on every page for everybody, without a login. You read it on the
+  admin's desk. A short calculation in the browser and a limit on your server keep the spam
+  small.
 - **Live now**, if you want it: a small program on your server asks Twitch and Kick, and the
   pages say that the channel is live. No visitor asks them, and no title is shown.
 - **Work for the person behind it** is on a page of their own computer (`vodlore admin`):

@@ -89,5 +89,6 @@
 
   part(say("Something is wrong or missing?"), [features.suggest_changes === true ? say("Press the pencil or \"Suggest a change\" beside a line, a place or a moment. Nothing changes before somebody of the team has said yes.")
     : features.suggest !== false && say("\"Suggest this moment\" copies a line that you can send to the streamer."),
+  features.feedback === true && say("\"Feedback\", at the top of every page, sends a few lines to the team. It needs no login."),
   say("Minutes can be left out on purpose, above all where somebody sleeps. So a word may have been said more often than this site knows.")]);
 })();

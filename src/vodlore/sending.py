@@ -22,17 +22,19 @@ import tomllib
 import urllib.error
 import urllib.request
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
-from . import edits, goal, ideas, places, suggestions, takeout, ui
+from . import archive, edits, goal, ideas, places, suggestions, takeout, ui
 from .diary import Broken
 from .door import Refused
-from .receive import ID
+from .feedback import PAGE as PAGE_LONG, SHOWN, TEXT, tidy_text
+from .receive import ID, NONE, PAGE, one_line
 from .team import DIR, STATE, mark, state, team
 
 KEYS = DIR / "key.toml"
 FILES = "for-the-server"                 # below DIR
-PARTS = ("__init__.py", "diary.py", "suggestions.py", "receive.py")          # what goes to the server, and nothing else
+PARTS = ("__init__.py", "diary.py", "suggestions.py", "feedback.py", "receive.py")          # what goes to the server, and nothing else
 MOST, ANSWER, WAIT = 500, 8 * 1024 * 1024, 20       # things of one kind in a sync; bytes and seconds of an answer
 ROUNDS, AT_MOST = 10, 90                 # answers of one sync, and seconds for all of them
 AWAY = 5                                 # ideas that a sync takes away without the owner
@@ -73,7 +75,8 @@ def setup(root, site):
 
 
 SETTINGS = """\
-# The program that takes what people send. The secret of the Discord application does not stand here: it lies
+# The program that takes what people send. With client and server empty it takes feedback alone, and nobody logs in.
+# The secret of the Discord application does not stand here: it lies
 # beside this file, in "discord-secret", readable for root alone.
 site = {site}
 key = "{key}"      # what the key of the archive adds up to; the key itself is not on the server
@@ -115,6 +118,7 @@ Wants=network-online.target
 [Service]
 ExecStart=/usr/bin/python3 -I /etc/vodlore-receive/receive.pyz /etc/vodlore-receive/receive.toml
 LoadCredential=discord-secret:/etc/vodlore-receive/discord-secret
+SetCredential=discord-secret:{NONE}
 DynamicUser=yes
 StateDirectory=vodlore-receive
 StateDirectoryMode=0700
@@ -132,6 +136,7 @@ WantedBy=multi-user.target
 NGINX = """\
 # In "http": who asks how often. One line for each address.
 limit_req_zone $binary_remote_addr zone=receive:1m rate=5r/s;
+limit_req_zone $binary_remote_addr zone=feedback:1m rate=6r/m;
 
 # In "server", beside the location of the site. The slash at the end of both addresses takes "send/" away.
 # A site behind a password: this location asks for the same one, and the program does not get to see it.
@@ -144,6 +149,18 @@ location ^~ {path}send/ {{
     proxy_set_header Authorization "";
     proxy_read_timeout 30s;
     access_log off;                      # the way back from Discord has a code in its address
+}}
+
+# Feedback needs no login, so one address sends less of it.
+location = {path}send/feedback {{
+    limit_req zone=feedback burst=5 nodelay;
+    limit_req_status 429;
+    client_max_body_size 16k;
+    proxy_pass http://127.0.0.1:8437/feedback;
+    proxy_set_header Host $host;
+    proxy_set_header Authorization "";
+    proxy_read_timeout 30s;
+    access_log off;
 }}
 
 # The computer of the owner has a key instead of the password of the site.
@@ -185,11 +202,11 @@ class Silent(Exception):
     """The server gave no answer that can be used; the text says why."""
 
 
-def _ask(keys, said, seconds):
+def _ask(keys, said, seconds, fits=None):
     """The answer to one question, or Silent. A thread asks, since the timeout of a connection begins anew with each
     byte: a server that sends one now and then would hold the archive for ever."""
     got = []
-    asker = threading.Thread(target=lambda: got.append(_answer(keys, said, time.monotonic() + seconds)), daemon=True)
+    asker = threading.Thread(target=lambda: got.append(_answer(keys, said, time.monotonic() + seconds, fits or _is_sync)), daemon=True)
     asker.start()
     asker.join(seconds)
     if not got:
@@ -199,7 +216,11 @@ def _ask(keys, said, seconds):
     return got[0]
 
 
-def _answer(keys, said, end):
+def _is_sync(found):
+    return all(isinstance(found.get(k), t) for k, t in (("ideas", list), ("changes", list), ("wants", dict), ("gone", list), ("waiting", int), ("more", bool)))
+
+
+def _answer(keys, said, end, fits):
     ask = urllib.request.Request(f"{keys['site']}send/sync", json.dumps(said).encode(), {"X-Key": keys['key'], "Content-Type": "application/json", "User-Agent": "receive-sync"})
     try:
         with urllib.request.build_opener(_Straight).open(ask, timeout=WAIT) as r:
@@ -210,7 +231,7 @@ def _answer(keys, said, end):
                 if size > ANSWER or time.monotonic() > end:
                     raise ValueError("it does not end")
         found = json.loads(b"".join(parts))
-        if not isinstance(found, dict) or not all(isinstance(found.get(k), t) for k, t in (("ideas", list), ("changes", list), ("wants", dict), ("gone", list), ("waiting", int), ("more", bool))):
+        if not isinstance(found, dict) or not fits(found):
             raise ValueError
         return found
     except urllib.error.HTTPError as e:
@@ -222,6 +243,28 @@ def _answer(keys, said, end):
 
 def site(root):
     return _keys(root)["site"]
+
+
+def heard(root, asked):
+    """What people wrote with the button "Feedback" (T-185), from the server and nowhere kept here. `asked`: {} for the
+    list, or one of the presses of feedback.put_away and receive.ignore first. {"rows", "left", "without", "now"}; raises Silent."""
+    said = _ask(_keys(root), {"heard": asked}, WAIT, lambda x: isinstance(x.get("rows"), list) and all(isinstance(x.get(k), (int, float)) for k in ("left", "without", "now")))
+    rows = [r for x in said["rows"][:SHOWN] if (r := _heard(x))]
+    return {"rows": rows, "left": max(0, int(said["left"])) + len(said["rows"]) - len(rows), "without": max(0, int(said["without"])), "now": said["now"]}
+
+
+def _heard(x):
+    """One of them as the desk shows it, or None for one that no server of ours would send."""
+    try:
+        text, page, at = x["text"][:TEXT], x["page"], datetime.fromtimestamp(x["at"])
+        if not ID.fullmatch(x["id"]) or not tidy_text(text):
+            return None
+        who = {"person": x["person"], "name": one_line(x["name"]), "new": x["is"] == "new"} if x.get("person") else {}
+        if who and not re.fullmatch(r"[0-9a-f]{32}", who["person"]):
+            return None
+        return {"id": x["id"], "day": at.date().isoformat(), "text": tidy_text(text), "page": page if len(page) <= PAGE_LONG and PAGE.fullmatch(page) else ""} | who
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def sync(conn, root, book=None):
@@ -251,7 +294,7 @@ def _round(conn, root, book, done, seconds):
     hidden = {i["id"] for i in found if ideas.hidden(i, blocked)}
     # Of what the site hides, only that is named which the server had first: the id of another one is nothing it knows.
     said = _ask(keys, {"team": [[p["number"], p["name"]] for p in people], "ideas": [[i["id"], i["country"], i["name"]] for i in found if i["id"] not in hidden],
-                       "countries": sorted(places.world().keys() - never), "got": sorted({*was["pending"]} - there | hidden & came), "back": [i for i in was["handled"] if i in there],
+                       "countries": sorted(places.world().keys() - never), "feedback": archive.read_settings(root / archive.CONFIG_NAME).get("features", {}).get("feedback") is True, "got": sorted({*was["pending"]} - there | hidden & came), "back": [i for i in was["handled"] if i in there],
                        "refused": was["refused"]}, seconds)
     files, pending, refused, new, left = {}, [], [], 0, 0
     for x in said["ideas"][:MOST - done["ideas"]]:
@@ -290,7 +333,7 @@ def _round(conn, root, book, done, seconds):
         else:
             asks.append(i)
     wants = {i: n for i, n in said["wants"].items() if ID.fullmatch(i) and isinstance(n, int) and not isinstance(n, bool) and 0 < n < 10 ** 9}
-    now = {"wants": wants, "waiting": max(0, said["waiting"]), "at": int(time.time()), "team": mark(people), "came": sorted(came)[:KNOWN_IDS], "pending": pending,
+    now = {"wants": wants, "waiting": max(0, said["waiting"]), "feedback": max(0, n) if type(n := said.get("feedback", 0)) is int else 0, "at": int(time.time()), "team": mark(people), "came": sorted(came)[:KNOWN_IDS], "pending": pending,
            "handled": sorted(handled & (there | {i for i in said["gone"] if isinstance(i, str)})), "asks": asks, "refused": sorted({*refused} - {*pending})}
     edits._put({**files, root / STATE: json.dumps(now, indent=0) + "\n"})
     done.update(ideas=done["ideas"] + new, changes=done["changes"] + len(files), waiting=now["waiting"], asks=len(asks), left=max(done["left"], left))
@@ -358,6 +401,8 @@ def tell(conn, root):
         ui.warn(f"receive: {str(e).rstrip('.')}. What people sent stays on the server until the next time")
         return False
     print(f"receive: {done['ideas']} idea(s) and {done['changes']} file(s) of changes taken, {done['gone']} taken away; {done['waiting']} wait for the team")
+    if n := state(root)["feedback"]:
+        print(f"receive: {n} text(s) of feedback to read; the desk shows them on the page \"Feedback\"")
     if done["asks"]:
         print(f"receive: the team wants {done['asks']} more taken away; the desk asks you about them on the page \"Ideas\"")
     if done["left"]:

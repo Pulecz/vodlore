@@ -1,10 +1,10 @@
 // The admin's desk (D-129): what waits, what is protected, what was done today, and the way of
 // the changes to the site. The other pages are streams.js, subtitles.js, draw.js, counters.js,
-// year.js, where.js, placelist.js, wishes.js and game.js; a page that is not looked at is hidden, not thrown away, so a line half drawn is still there.
+// year.js, where.js, placelist.js, wishes.js, game.js and feedback.js; a page that is not looked at is hidden, not thrown away, so a line half drawn is still there.
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const PAGES = { waiting: openWaiting, streams: openStreams, subtitles: openSubtitles, map: openMap, counters: openCounters, year: openYear, where: openWhere, places: openPlaces, wishes: openWishes, game: openGame };
+const PAGES = { waiting: openWaiting, streams: openStreams, subtitles: openSubtitles, map: openMap, counters: openCounters, year: openYear, where: openWhere, places: openPlaces, wishes: openWishes, game: openGame, feedback: openFeedback };
 const PLAY = "M2 1l7 4-7 4z", TICK = "M2 6l3 3 6-7", DASH = "M2 6h8";
 const MOON = "M9.5 8.2A4.6 4.6 0 1 1 5.3 1.6a3.7 3.7 0 0 0 4.2 6.6z";
 
@@ -415,7 +415,7 @@ async function route() {
 // The page that is open now, drawn from what the files say.
 async function again() {
   if (document.body.dataset.page === "waiting") await openWaiting();
-  else await { map: readTrip, streams: readSorted, subtitles: readStream, counters: readCounters, year: readYear, where: readWhere, places: readPlaces, wishes: readWishes, game: readGame }[document.body.dataset.page]();
+  else await { map: readTrip, streams: readSorted, subtitles: readStream, counters: readCounters, year: readYear, where: readWhere, places: readPlaces, wishes: readWishes, game: readGame, feedback: readFeedback }[document.body.dataset.page]();
 }
 
 byId("close").addEventListener("click", async () => {
@@ -433,3 +433,4 @@ else {
   ask("state").then((s) => { desk = s; drawWaiting(); }, (e) => tell(e.message, true));     // the name and the number in the bar
   route();
 }
+if (!window.location.hash.startsWith("#feedback")) countFeedback();

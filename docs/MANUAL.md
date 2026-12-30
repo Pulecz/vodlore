@@ -1940,6 +1940,52 @@ got a yes. Ideas come into the list on the page "Ideas", each with its "Undo".
   days after the yes, and what nobody answered after 180 days.
 - `data/sending/` holds the key and the numbers of your team. Keep it out of git and off the server.
 
+### Feedback
+
+Every page can have a button **Feedback** in its header. Anybody can write there, up to 1,000
+letters and without a login. You read it on the desk. It is never on the site. It needs the
+small program on your server that ideas need, too, but nothing from Discord.
+
+**Once, to set it up.** Your site has to have an address that begins with `https://`.
+
+1. On your computer, with the address of your site:
+
+   ```
+   vodlore receive setup --site https://example.org/streams/
+   ```
+
+   It writes four files into `data/sending/for-the-server/`. Leave `client` and `server` in
+   `receive.toml` empty.
+2. On the server, as root: make the folder `/etc/vodlore-receive`, and copy `receive.pyz` and
+   `receive.toml` into it so that everybody may read them (`install -m 644`). Copy
+   `receive.service` to `/etc/systemd/system/vodlore-receive.service`, and put the lines of
+   `nginx.conf` where its comments say. Then `systemctl daemon-reload`,
+   `systemctl enable --now vodlore-receive`, `nginx -t`, and reload nginx.
+   `journalctl -u vodlore-receive` says `receive: ready on 127.0.0.1:8437` and `for feedback
+   alone`.
+3. On your computer put `feedback = true` under `[features]` in `vodlore.toml`, then run
+   `vodlore receive sync`, `vodlore export`, and upload the site.
+
+**Reading it.** `vodlore admin`, then "Feedback". The number beside the name is how many there are.
+Each text has its day and a link to the page on which it was written. **Put it away** when you are
+done with it; "Undo" brings it back, and after a day it is gone. **Look again** asks the server once
+more. `vodlore update` says how many there are, too.
+
+**Spam.** Before a text is sent, the browser of the visitor calculates for a moment, which stops
+programs that send thousands. nginx takes about six a minute from one address. An address in a
+text is no link, and such a text stands last. When a flood comes all the same: **Put all without a
+login away**. At most 300 texts without a login wait at a time.
+
+- **Your team** reads the same list on `team.html`, once you set up the login ("The team and what
+  people send"). The box then offers a login to visitors, too: such a text has a name, stands first,
+  and you can write to that person. **Ignore this person** works as with ideas.
+- **"This site takes no feedback."** The server does not know yet that you switched it on: run
+  `vodlore receive sync`.
+- **Switch it off** by taking the line out of `vodlore.toml`; then `vodlore receive sync`, export and
+  upload. What was written before stays readable for the team.
+- **What the server keeps**: the text, the page, the time, and with a login the name at Discord. No
+  address of a computer. What nobody reads is deleted after 180 days.
+
 ### Live now
 
 The pages can say that the channel is live right now: a red dot and "Live now" beside the name

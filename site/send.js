@@ -12,15 +12,16 @@ const LOGIN_WORDS = {
 };
 // What the program answers, so that the page can say it in its language.
 const ANSWERS = [word("That is enough for today. Thank you."), word("Too much waits already. Try again in a few days."), word("This idea is not there any more."), word("This country takes no ideas."),
-  word("Too many at once. Try again."), word("Log in first."), word("Only the team sees this."), word("It is in the archive already, or a day has passed."), word("Something went wrong here. Try again later.")];
+  word("Too many at once. Try again."), word("Log in first."), word("Only the team sees this."), word("It is in the archive already, or a day has passed."), word("Something went wrong here. Try again later."),
+  word("This site takes no feedback."), word("The calculation of your browser did not fit. Try again."), word("There is no more room for feedback without a login. Log in with Discord, then it goes through."), word("It is not there any more.")];
 
 class NotNow extends Error {}
 
 // The program's answer; NotNow says why there is none, in words for a reader.
-async function askTeam(what, body) {
+async function askTeam(what, body, proof) {
   let r, said;
   try {
-    r = await fetch(`send/${what}`, { signal: AbortSignal.timeout(ANSWER_IN), ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) });
+    r = await fetch(`send/${what}`, { signal: AbortSignal.timeout(ANSWER_IN), ...(body ? { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), headers: proof ? { "X-Proof": proof } : {} } : {}) });
     said = await r.json();
   } catch (_) {
     throw new NotNow(say("There is no answer now. Try again later."));

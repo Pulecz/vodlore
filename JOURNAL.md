@@ -7,6 +7,7 @@ and stays there. This one starts with the public copy.
 ## Index (newest first)
 | # | Date | Title | Commits | Decisions |
 |---|---|---|---|---|
+| 0016 | 2026-12-30 | "Feedback" on every page, without a login | this commit | D-225 |
 | 0015 | 2026-12-30 | From cold to hot, a journey, and who is live | this commit | D-218, D-219, D-220, D-222, D-223, D-224 |
 | 0014 | 2026-12-30 | Six reads without a limit, and a column that computes itself | this commit | D-221, D-216, D-149 |
 | 0013 | 2026-12-30 | One place for one path | this commit | D-221 |

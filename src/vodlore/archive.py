@@ -176,6 +176,7 @@ title = ""
 # count_failed = false  # a trip's page then shows no number of failed challenges
 # guide = false         # the page of a country shows no sights out of the travel guide
 # send = true           # visitors send ideas and changes; first see "The team and what people send" in the manual
+# feedback = true       # a button "Feedback" on every page, for everybody; first see "Feedback" in the manual
 
 [ytdlp]
 extra_args = []         # PO-token / rate workarounds, passed through verbatim

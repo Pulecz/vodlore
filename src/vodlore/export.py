@@ -291,6 +291,8 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     tries = landing.own_tries(cfg.site)
     if cfg.features.get("send") is True and not (root / team.DIR / "key.toml").exists():
         ui.warn("vodlore.toml: [features] send is on, and `vodlore receive setup` was never run: the pages offer to send something, and nothing is there that takes it")
+    if cfg.features.get("feedback") is True and not (root / team.DIR / "key.toml").exists():
+        ui.warn("vodlore.toml: [features] feedback is on, and `vodlore receive setup` was never run: the pages have the button, and nothing is there that takes what people write")
     for what, path in preview.own_files(cfg.site):
         if not (root / "site" / re.split("[?#]", path)[0]).exists():
             print(f"export: {what} is {path}, which is not in site/ yet")
