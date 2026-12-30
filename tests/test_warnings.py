@@ -91,8 +91,20 @@ def test_browsers_run_beside_checks_and_never_beside_a_measurement(tmp_path, mon
     (tmp_path / "tools").mkdir(mode=0o755)
     (tool := tmp_path / "tools/marker.py").write_text(f"raise SystemExit({code})")
     monkeypatch.setenv(test_browser.MARKER_ENV, str(tool))
+    monkeypatch.setattr(test_browser, "MARKER_WAIT", 0)
     with contextlib.nullcontext() if runs else pytest.raises(pytest.fail.Exception, match=f"exit {code}"):
         test_browser._check_bench_marker()
+
+
+def test_a_browser_waits_for_the_end_of_a_measurement(tmp_path, monkeypatch):
+    """D-226: one that begins in the middle of a run holds it up and does not end it."""
+    from tests import test_browser
+    (tmp_path / "tools").mkdir(mode=0o755)
+    (tool := tmp_path / "tools/marker.py").write_text(f"import pathlib; p = pathlib.Path({str(tmp_path / 'asked')!r}); n = len(p.read_text()) if p.exists() else 0; p.write_text('x' * (n + 1)); raise SystemExit([3, 5, 0][n])")
+    monkeypatch.setenv(test_browser.MARKER_ENV, str(tool))
+    monkeypatch.setattr(test_browser.time, "sleep", lambda s: None)
+    test_browser._check_bench_marker()
+    assert (tmp_path / "asked").read_text() == "xxx"
 
 
 def test_a_suite_runs_under_the_mark_of_the_kit_where_there_is_one(tmp_path, monkeypatch):
@@ -104,7 +116,7 @@ def test_a_suite_runs_under_the_mark_of_the_kit_where_there_is_one(tmp_path, mon
     (tool := tmp_path / "tools/busy.py").write_text("import sys; print(sys.argv[1:]); raise SystemExit(3)")
     tool.chmod(0o644)
     r = subprocess.run([sys.executable, "-I", busy.__file__, "make", "x"], capture_output=True, text=True)
-    assert (r.returncode, r.stdout.strip()) == (3, "['--project', 'vodlore', '--', 'make', 'x']"), "its refusal is ours"
+    assert (r.returncode, r.stdout.strip()) == (3, "['--project', 'vodlore', '--wait-min', '10', '--', 'make', 'x']"), "its refusal is ours"
     tool.chmod(0o666)
     with pytest.raises(SystemExit, match="it is not run"):
         busy.command(["make", "x"])

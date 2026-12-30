@@ -23,8 +23,17 @@ ASSET_RE := (LICENSE-EXCEPTION|(docs|site)/[A-Za-z0-9_./-]+)
 help: ## list targets
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  \033[1m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-test: ## run the python test suite
-	@python3 -I scripts/busy.py uv run pytest -q
+# Single tests go to so many workers at once, never more than the computer has cores (D-226). A worker that is
+# killed fails its test. All of them together stay below one limit of memory, where systemd can set one.
+WORKERS ?= 12
+SUITE_CAP ?= 12G
+CAPPED = $(shell systemd-run --user --scope --quiet true 2>/dev/null && echo systemd-run --user --scope --quiet -p MemoryMax=$(SUITE_CAP) -p MemorySwapMax=0)
+SIDE_BY_SIDE = -n auto --maxprocesses $(WORKERS) --dist worksteal
+# only some of them, while one works on something: make test T=tests/test_feedback.py
+T ?=
+
+test: ## run the python test suite, many tests at once
+	@python3 -I scripts/busy.py $(CAPPED) uv run pytest -q $(SIDE_BY_SIDE) $(T)
 
 # deno/node are dev-only parity-test runners - the site itself needs no JS runtime,
 # no build step, no npm (libs vendored).
@@ -40,11 +49,8 @@ test-js: ## run the JS wordlib tests (deno, falling back to node)
 # The system Chromium (D-053) against a served export: the GDPR (no third-party
 # request), white-label and CLI==page gates. Starts beside the checks of other projects and
 # never beside a measurement (D-054, VODLORE_BENCH_MARKER); reaches loopback only (D-055); fails, never skips.
-test-browser: ## real-browser site tests (playwright, system chromium), file beside file
-	@python3 -I scripts/busy.py $(MAKE) --no-print-directory -j4 --output-sync=target $(patsubst tests/%.py,browser-%,$(shell grep -l "mark\.browser" tests/test_*.py))
-
-browser-%:
-	@uv run pytest -q -m browser tests/$*.py
+test-browser: ## real-browser site tests (playwright, system chromium), many at once
+	@python3 -I scripts/busy.py $(CAPPED) uv run pytest -q -m browser $(SIDE_BY_SIDE) $(T)
 
 lint: ## ruff check
 	uv run ruff check .

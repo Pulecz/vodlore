@@ -4,8 +4,8 @@
     python3 -I scripts/busy.py COMMAND ...
 
 A `bench_kit` checkout beside this repo keeps the marks of what runs: a timed measurement, a plan of
-several, or checks only. Its `busy.py` holds a mark while COMMAND runs, and refuses with exit 3 or 5 while
-somebody measures. Without such a checkout nothing is timed here, and COMMAND simply runs.
+several, or checks only. Its `busy.py` holds a mark while COMMAND runs. While somebody measures it waits, and
+refuses with exit 3 or 5 after WAIT minutes. Without such a checkout nothing is timed here, and COMMAND simply runs.
 """
 import os
 import subprocess
@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 MARKER_ENV = "VODLORE_BENCH_MARKER"       # tools/marker.py of another checkout
+WAIT = "10"                               # minutes for what somebody measures
 
 
 def marker():
@@ -40,7 +41,7 @@ def command(argv):
         return argv
     if not (real := mine(tool)):
         raise SystemExit(f"{tool} belongs to somebody else, or others can write it: it is not run")
-    return [sys.executable, "-I", str(real), "--project", "vodlore", "--", *argv]
+    return [sys.executable, "-I", str(real), "--project", "vodlore", "--wait-min", WAIT, "--", *argv]
 
 
 if __name__ == "__main__":

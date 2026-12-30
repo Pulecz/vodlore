@@ -37,7 +37,7 @@ Answer from the docs, not from memory; a miss means re-read, not edit.
 
 ## Tests
 `make lint`, `make test`, `make test-js`; `make test-browser` and `make check-site` for the
-site. The browser tests need the system's Chromium. `make demo` builds an archive of a
+site, each with `T=FILE` for one file. The browser tests need the system's Chromium. `make demo` builds an archive of a
 made-up streamer.
 
 ## Layout

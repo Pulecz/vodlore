@@ -33,7 +33,7 @@ admin_page = "vodlore/admin_page"
 # playwright drives the system chromium for tests/test_browser.py (`make test-browser`,
 # D-053; no browser download). html5lib was dropped: upstream dead
 # since 2020, and `tidy` (system binary) is the strict-HTML gate instead.
-dev = ["ruff", "pytest", "playwright"]
+dev = ["ruff", "pytest", "pytest-xdist", "playwright"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

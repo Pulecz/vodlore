@@ -35,6 +35,7 @@ VENDOR = ("vodlore", "wayword")
 SYSTEM_CHROMIUM = "/usr/lib/chromium/chromium"  # Arch's binary, no launcher flags (D-053)
 busy = script("busy")
 MARKER_ENV = busy.MARKER_ENV
+MARKER_WAIT = 600    # seconds for what another project measures
 LOOPBACK_BYPASS = "localhost,127.0.0.0/8,[::1]"
 TIMEOUT_MS = 10_000  # a broken page fails in 10 s, not in 30
 
@@ -176,8 +177,10 @@ def trip_site(tmp_path_factory):
 def _check_bench_marker():
     """No browser starts while a bench run or plan holds the machine (D-054).
     The marker exits 0 when free, 4 when others only run checks, 3 for a timed run,
-    5 for a bench plan; every exit but 0 and 4, and a missing script, refuses. A refusal
-    fails the gate and names the exit code; it never skips (D-056)."""
+    5 for a bench plan. Those two are waited for, up to MARKER_WAIT seconds: a run of
+    many tests goes on after a measurement that began in its middle (D-226). Every other
+    exit, a missing script and the end of the wait fail the gate and name the exit code; it
+    never skips (D-056)."""
     path = busy.marker()
     if path is None:
         return                       # no bench_kit beside this repo: nothing is timed on this machine
@@ -185,7 +188,9 @@ def _check_bench_marker():
         pytest.fail(f"bench marker not found at {path}; set {MARKER_ENV} to the marker script")
     if not (real := busy.mine(path)):
         pytest.fail(f"bench marker {path} belongs to somebody else, or others can write it: it is not run")
-    r = subprocess.run([sys.executable, "-I", str(real)], capture_output=True, text=True, timeout=60)
+    end = time.monotonic() + MARKER_WAIT
+    while (r := subprocess.run([sys.executable, "-I", str(real)], capture_output=True, text=True, timeout=60)).returncode in (3, 5) and time.monotonic() < end:
+        time.sleep(1)                # the kit has no event for it: it is asked again
     if r.returncode not in (0, 4):
         pytest.fail(f"bench marker refused: exit {r.returncode} ({MARKER_ENV}={path}): "
                     f"{(r.stdout + r.stderr).strip()}")
@@ -206,7 +211,7 @@ def browser():
     proxy = {"server": f"http://127.0.0.1:{dead.getsockname()[1]}", "bypass": LOOPBACK_BYPASS}
     try:
         with sync_playwright() as p:
-            b = p.chromium.launch(executable_path=SYSTEM_CHROMIUM, chromium_sandbox=True, proxy=proxy)
+            b = p.chromium.launch(executable_path=SYSTEM_CHROMIUM, chromium_sandbox=True, proxy=proxy, args=["--enable-gpu"])
             yield b
             b.close()
     finally:
