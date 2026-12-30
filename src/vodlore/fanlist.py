@@ -7,7 +7,7 @@ import tempfile
 import unicodedata
 from pathlib import Path
 
-from . import edits, fanmap, geo, trips
+from . import edits, fanmap, geo, nights, trips
 from .door import Refused
 from .report import EFF_DATE, EFF_TITLE
 
@@ -52,7 +52,7 @@ class FanMaps:
         name = re.search(r"<Document>\s*<name>(?:<!\[CDATA\[)?([^<\]]{1,200})", text)
         return {"id": mid, "name": fanmap.one_line(name[1]) if name else "", "pins": pins[:PINS_SHOWN], "count": len(pins), "beds": beds, "bbox": box, "land": trips.land(box),
                 "streams": [{"video": y, "title": have[y][0], "date": have[y][1], "pins": sum(p["video"] == y for p in pins)} for y in order if y in have],
-                "strange": sum(y not in have for y in order), "more": len(trip["points"]),
+                "strange": sum(y not in have for y in order), "more": len(trip["points"]), "hidden": nights.on(self.desk.cfg()),
                 "trips": [{"slug": s, "title": names[s], "streams": len(of.get(s, set()) & set(order))} for s in dict.fromkeys([*loaded, *fits])], "again": bool(loaded)}
 
     def take(self, asked):

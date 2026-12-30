@@ -88,6 +88,12 @@ def test_what_is_no_map_for_this_page(desk, arch, link, text, why):
     assert files(arch) == before
 
 
+def test_whether_visitors_see_the_beds_follows_the_setting(desk, arch):
+    assert desk.fanlist.look({"link": LINK})["hidden"] is True
+    (arch / "vodlore.toml").write_text("[site]\nhide_nights = false\n", encoding="utf-8")
+    assert desk.fanlist.look({"link": LINK})["hidden"] is False
+
+
 def test_what_can_not_be_taken(desk, arch):
     before = files(arch)
     desk.fanlist.look({"link": LINK})
@@ -108,9 +114,15 @@ def test_a_fan_map_without_a_terminal(open_desk, page, monkeypatch):  # noqa: F8
     page.fill("#fan-link", "https://example.org")
     page.click("#fan-look")
     said(page, "Only the link of a Google map")
+    settings = (root / "vodlore.toml").read_text(encoding="utf-8")
+    assert settings.count("\n[site]") == 1
+    (root / "vodlore.toml").write_text(settings.replace("\n[site]", "\n[site]\nhide_nights = false\n#"), encoding="utf-8")
     page.fill("#fan-link", LINK)
     page.press("#fan-link", "Enter")
-    page.locator("#fan-beds li").wait_for()
+    page.locator("#fan-found p", has_text="visitors see them too").wait_for()
+    (root / "vodlore.toml").write_text(settings, encoding="utf-8")
+    page.press("#fan-link", "Enter")
+    page.locator("#fan-found p", has_text="around each of them visitors see nothing").wait_for()
     assert page.locator("#fan-beds").inner_text() == "Hotel Blue" and page.locator(".fan-map .pin").count() == 4 and page.locator(".fan-map .bed").count() == 1
     assert page.locator("#fan-found > p").first.inner_text() == "Our Way East: 4 pins in 2 streams, and 1 stream that this archive does not have; 1 pin without a time."
     page.locator("#fan-found details summary").click()

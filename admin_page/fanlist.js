@@ -34,7 +34,7 @@ function fanBox(then) {
     }, { id: "fan-take", className: "go" });
     return [el("p", {}, el("b", {}, m.name || "The map"), `: ${plural(m.count, "pin")} in ${plural(m.streams.length, "stream")}${m.strange ? `, and ${plural(m.strange, "stream")} that this archive does not have` : ""}${m.more ? `; ${plural(m.more, "pin")} without a time` : ""}.`),
       seen(m),
-      el("p", { className: "small" }, el("b", {}, m.beds.length ? `Somebody slept here, as far as the names and the ends of the streams say: ` : "No bed was found. "), m.beds.length ? "around each of them visitors see nothing." : "Look at the pins yourself before you take it."),
+      el("p", { className: "small" }, el("b", {}, m.beds.length ? `Somebody slept here, as far as the names and the ends of the streams say: ` : "No bed was found. "), m.beds.length ? (m.hidden ? "around each of them visitors see nothing." : "visitors see them too, because hide_nights is false in vodlore.toml.") : "Look at the pins yourself before you take it."),
       el("ul", { className: "list small", id: "fan-beds" }, ...m.beds.map((b) => el("li", {}, b.name))),
       el("details", {}, el("summary", {}, "All pins"), el("ul", { className: "list small", id: "fan-pins" }, ...m.streams.flatMap((s) => [el("li", {}, el("b", {}, `${s.date || "no date"} ${s.title}`)),
         ...m.pins.filter((p) => p.video === s.video).map((p) => el("li", { className: "row" }, el("span", { className: "muted" }, clock(p.t)), el("span", { className: "text" }, p.name)))]))),
