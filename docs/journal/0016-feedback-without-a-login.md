@@ -49,6 +49,11 @@ address, and a person who reads before anything is shown.
 - `admin_page/feedback.js`: the page of the desk.
 - `tests/test_feedback.py`, `tests/test_feedback_page.py`.
 
+## Pages beside the site
+A game below `extra/` has visitors with something to say, too, and lies at the same address.
+So the program takes `extra/<folder>/` as the page of a text. A login still leads back to
+pages of the site alone, which is why there are two patterns, `PAGE` and `BESIDE`.
+
 ## Assumptions + risks  (the postmortem ledger)
 - **No outside review has read this part.** It is the first door of the program that needs
   no login. The review of 2026-12-30 read the program as it was before. **Would break if**

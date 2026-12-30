@@ -29,7 +29,7 @@ from . import archive, edits, goal, ideas, places, suggestions, takeout, ui
 from .diary import Broken
 from .door import Refused
 from .feedback import PAGE as PAGE_LONG, SHOWN, TEXT, tidy_text
-from .receive import ID, NONE, PAGE, one_line
+from .receive import BESIDE, ID, NONE, one_line
 from .team import DIR, STATE, mark, state, team
 
 KEYS = DIR / "key.toml"
@@ -262,7 +262,7 @@ def _heard(x):
         who = {"person": x["person"], "name": one_line(x["name"]), "new": x["is"] == "new"} if x.get("person") else {}
         if who and not re.fullmatch(r"[0-9a-f]{32}", who["person"]):
             return None
-        return {"id": x["id"], "day": at.date().isoformat(), "text": tidy_text(text), "page": page if len(page) <= PAGE_LONG and PAGE.fullmatch(page) else ""} | who
+        return {"id": x["id"], "day": at.date().isoformat(), "text": tidy_text(text), "page": page if len(page) <= PAGE_LONG and BESIDE.fullmatch(page) else ""} | who
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return None
 

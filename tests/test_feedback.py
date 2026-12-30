@@ -112,7 +112,7 @@ def test_a_text_keeps_its_lines_and_loses_what_nobody_sees(heard):
     assert texts(heard) == ["one two\n\nthree evil \U0001f469\u200d\U0001f467", " ".join("x" * 60)]
 
 
-@pytest.mark.parametrize("page", ["https://evil.example/", "//evil.example", "javascript:alert(1)", "../x.html", "a.html?q=<b>", "a.html?" + "x" * 300, "words.html?q=a b"])
+@pytest.mark.parametrize("page", ["https://evil.example/", "//evil.example", "javascript:alert(1)", "../x.html", "a.html?q=<b>", "a.html?" + "x" * 300, "words.html?q=a b", "extra/", "extra/../in/", "extra/a/b.html", "extra//x/", "extra/ride", "extra/ride/?q=<b>"])
 def test_an_address_that_is_no_page_of_the_site(heard, page):
     assert write(heard, "Hello", page=page)[0] == 200 and desk(heard)["rows"][0]["page"] == ""
 
@@ -291,6 +291,13 @@ def test_the_desk_reads_and_the_sync_counts(home, capsys):
     toml = root / archive.CONFIG_NAME
     toml.write_text(toml.read_text().replace("feedback = true", ""))
     assert page.feedback() == {"ready": False}
+
+
+@pytest.mark.parametrize("page", ["extra/a-ride/", "extra/a-ride/?seed=4711"])
+def test_a_page_beside_the_site_can_ask_too(heard, page):
+    """A game below extra/ sends to the same program (T-186): the team reads where it was. A login never leads there."""
+    assert write(heard, "The goat is too fast.", page=page)[0] == 200 and desk(heard)["rows"][0]["page"] == page
+    assert sending._heard(GOOD | {"page": page})["page"] == page and not receive.PAGE.fullmatch(page)
 
 
 GOOD = {"id": "0" * 12, "at": 1767000000, "text": "Hello", "page": "index.html"}

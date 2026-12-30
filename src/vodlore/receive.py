@@ -61,6 +61,7 @@ SMALL, SYNC = 4096, 8 * MB        # bytes of a press; of what the owner's comput
 AT_ONCE, LOGINS, LARGE, PATIENCE = 32, 8, 4, 10      # requests worked at the same time, logins, and files that are read; seconds for a silent connection
 NONE = "none"
 PAGE = re.compile(r"[a-z-]{1,40}\.html(\?[A-Za-z0-9=&%._-]{0,200})?")
+BESIDE = re.compile(rf"{PAGE.pattern}|extra/[a-z0-9-]{{1,40}}/(\?[A-Za-z0-9=&%._-]{{0,200}})?")      # or a page the operator put beside the site
 ID, NUMBER, COUNTRY = re.compile(r"[0-9a-f]{12}"), re.compile(r"\d{15,20}"), re.compile(r"[A-Z]{2}")
 TABLES = """
 CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY, at REAL, kind TEXT, body TEXT, person TEXT, name TEXT, was TEXT, since TEXT,
@@ -110,7 +111,7 @@ class Receiver(ThreadingHTTPServer):
         home.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(home / "receive.db", check_same_thread=False, isolation_level=None)
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; " + TABLES + MORE_TABLES)
-        self.feedback = Feedback(self, No, PAGE)
+        self.feedback = Feedback(self, No, BESIDE)
         self.salt = _salt(home / "salt")
         self.public = None                   # the answer to /ideas until something changes
         super().__init__(("127.0.0.1", conf["port"]), Answer)

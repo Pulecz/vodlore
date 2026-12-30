@@ -3060,7 +3060,8 @@ box below it: up to 1,000 letters, and the address of the page goes with them. T
 stays usable beside it. The owner reads it on the desk, page "Feedback", and the team on
 `team.html`; it is on no page of the site, and the archive learns only how many there are.
 `[features] feedback = true` switches it on, and the program takes nothing before a sync has
-told it so.
+told it so. A page of its own below `extra/` may send to it, too, with the address
+`extra/<folder>/` and what stands behind its `?`; it brings its own box.
 
 It needs no application at Discord. With `client` and `server` empty the program starts for
 feedback alone and has no login. With `send = true` the box offers one, for who wants an

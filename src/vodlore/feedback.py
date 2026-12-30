@@ -51,7 +51,7 @@ def tidy_text(text):
 
 class Feedback:
     def __init__(self, server, no, page):
-        self.server, self.no, self.page = server, no, page          # receive.No and receive.PAGE
+        self.server, self.no, self.page = server, no, page          # receive.No and receive.BESIDE
 
     def open(self):
         if not self.server.read("SELECT 1 FROM taken WHERE what='feedback'"):
