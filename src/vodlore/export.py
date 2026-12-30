@@ -267,7 +267,8 @@ def _written(conn, cfg, root, full, gz, dry, today):
         w.flush()  # a crashed run still records the files it wrote
     if not dry:
         for old in shots.outdated(conn, root):
-            console.print(f"export: site/{old} still showed what was taken out since, removed (scripts/team_page.py makes a new one)", soft_wrap=True)
+            console.print(f"export: site/{old} still showed what was taken out since. It is NOT on the site any more; if it was uploaded, take {old} off the server "
+                          f"(scripts/team_page.py makes a new one)", soft_wrap=True)
         db.ran(conn, "export", began)
     for sentence in geo_mod.loud(cfg):
         warn(sentence)

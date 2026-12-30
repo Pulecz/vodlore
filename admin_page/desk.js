@@ -363,7 +363,8 @@ function far() {
 function safe() {
   return panel("Protected", [el("a", { href: "#", className: "small", role: "button", onclick: openSettings }, "Settings")],
     el("ul", { className: "list signs" }, ...desk.protected.map((p) => el("li", { className: p.on ? "" : p.none ? "none" : "off" },
-      icon(p.on ? TICK : DASH), el("div", { className: "text" }, el("span", {}, p.name), el("span", { className: "small" }, p.text))))));
+      icon(p.on ? TICK : DASH), el("div", { className: "text" }, el("span", {}, p.name), el("span", { className: "small" }, p.text))))),
+    el("p", { className: "muted small", id: "why-hotels" }, "\"Hotel\" in the search box would find tonight's bed, and the one of the next visit. So these minutes are hidden, with random ones beside them. More in the manual: \"Hotels: what is hidden, and why\"."));
 }
 
 async function openSettings(e) {

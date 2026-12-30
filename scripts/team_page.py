@@ -50,9 +50,9 @@ def texts(n, delay, hold, name, contact, stays=True):
     write_ko = contact or "\uc774 \ub9c1\ud06c\ub97c \ubcf4\ub0b8 \uc0ac\ub78c"
     return [
         ("h1", f"Every word of {whose[0]}, searchable", f"{whose[1]}\uc5d0\uc11c \ud55c \ubaa8\ub4e0 \ub9d0\uc744 \ucc3e\uc544\ubcf4\uae30"),
-        ("first", f"Nothing here is public. Only people with the link and its password see this site. It was made without being asked, "
+        ("first", f"Everybody who has the link can read this site; when it asks for a password, only who knows that, too. It was made without being asked, "
                   f"so the decision is yours: if you do not want it, write to {write} and it goes away.",
-         f"\uc774 \uc0ac\uc774\ud2b8\ub294 \uacf5\uac1c\ub418\uc5b4 \uc788\uc9c0 \uc54a\uc544\uc694. \ub9c1\ud06c\uc640 \ube44\ubc00\ubc88\ud638\ub97c \uac00\uc9c4 \uc0ac\ub78c\ub9cc \ubcfc \uc218 \uc788\uc5b4\uc694. \ubd80\ud0c1\ubc1b\uc9c0 \uc54a\uace0 \ub9cc\ub4e0 \uac83\uc774\ub77c \uacb0\uc815\uc740 \uc5ec\ub7ec\ubd84\uc758 \ubaab\uc774\uc5d0\uc694. \uc6d0\ud558\uc9c0 \uc54a\uc73c\uc2dc\uba74 \uc5f0\ub77d \uc8fc\uc138\uc694 ({write_ko}). \ubc14\ub85c \ub0b4\ub9b4\uac8c\uc694."),
+         f"\ub9c1\ud06c\uac00 \uc788\uc73c\uba74 \ub204\uad6c\ub098 \uc774 \uc0ac\uc774\ud2b8\ub97c \ubcfc \uc218 \uc788\uc5b4\uc694. \ube44\ubc00\ubc88\ud638\ub97c \ubb3b\ub294\ub2e4\uba74 \ube44\ubc00\ubc88\ud638\ub3c4 \uc544\ub294 \uc0ac\ub78c\ub9cc \ubcfc \uc218 \uc788\uc5b4\uc694. \ubd80\ud0c1\ubc1b\uc9c0 \uc54a\uace0 \ub9cc\ub4e0 \uac83\uc774\ub77c \uacb0\uc815\uc740 \uc5ec\ub7ec\ubd84\uc758 \ubaab\uc774\uc5d0\uc694. \uc6d0\ud558\uc9c0 \uc54a\uc73c\uc2dc\uba74 \uc5f0\ub77d \uc8fc\uc138\uc694 ({write_ko}). \ubc14\ub85c \ub0b4\ub9b4\uac8c\uc694."),
         ("p", "The Korean on this site and on this page was written by a program. Nobody who speaks Korean has read it yet.",
          "\uc774 \uc0ac\uc774\ud2b8\uc640 \uc774 \ud398\uc774\uc9c0\uc758 \ud55c\uad6d\uc5b4\ub294 \ud504\ub85c\uadf8\ub7a8\uc774 \uc37c\uc5b4\uc694. \uc544\uc9c1 \ud55c\uad6d\uc5b4\ub97c \ud558\ub294 \uc0ac\ub78c\uc774 \uc77d\uc5b4 \ubcf4\uc9c0 \uc54a\uc558\uc5b4\uc694."),
         ("h2", "What it does", "\ud560 \uc218 \uc788\ub294 \uac83"),

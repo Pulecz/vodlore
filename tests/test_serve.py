@@ -68,6 +68,33 @@ def served(tmp_path):
         s.server_close()
 
 
+def test_without_a_yes_no_link_leads_out_of_the_site(served, tmp_path_factory):
+    site, start = served
+    out = tmp_path_factory.mktemp("out")
+    for name in ("secret.json", "index.html"):
+        (out / name).write_text("mine " * 100)
+    (site / "a").mkdir()
+    (site / "a/index.html").symlink_to(out / "index.html")
+    (site / "b").symlink_to(out)
+    (site / "c.json").symlink_to(out / "secret.json")
+    (site / "inside.html").symlink_to(site / "index.html")
+    (site.parent / (site.name + "-beside")).mkdir()
+    (site.parent / (site.name + "-beside/x.txt")).write_text("mine")
+    (site / "d.txt").symlink_to(site.parent / (site.name + "-beside/x.txt"))
+    paths = ("/a/", "/b/", "/b/secret.json", "/c.json", "/d.txt")
+    for strict, status in ((False, 200), (True, 404)):
+        port = start(functools.partial(serve.RangeHandler, within=str(site.resolve()) if strict else None))
+        for path in paths:
+            assert ask(port, "localhost", path)[0] == status, path
+            assert ask(port, "localhost", path, **{"Accept-Encoding": "gzip"})[0] == status, path
+        for path in paths[2:]:
+            assert ask(port, "localhost", path, Range="bytes=0-3")[0] == (206 if status == 200 else 404), path
+        for path in ("/", "/index.html", "/inside.html"):
+            assert ask(port, "localhost", path)[0] == 200, path
+        assert ask(port, "localhost", "/nothing.json")[0] == 404
+    assert ask(port, "localhost", "/x%00y")[0] == 404, "no name of a file"
+
+
 def test_a_page_that_points_its_own_name_here_reads_nothing(served):
     _, start = served
     port = start(serve.RangeHandler)

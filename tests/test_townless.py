@@ -6,7 +6,7 @@ from tests.test_admin import files
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
 from tests.test_stays import arch, chapter  # noqa: F401  (fixture: ten days in Japan, Taiwan, and at home)
 from tests.test_where import days, desk, heard, open_desk, readable, right, visits, yid  # noqa: F401  (fixtures)
-from vodlore import geo, towns
+from vodlore import geo, townless, towns
 from vodlore.door import Refused
 
 JP, TW = days(11, 14), days(15, 20)
@@ -110,13 +110,49 @@ def test_the_page_and_the_program_agree_on_what_a_second_visit_is(page, open_des
     import datetime
     import random
     rng, start = random.Random(4), datetime.date(2024, 1, 1)
-    day = [start + datetime.timedelta(days=n) for n in range(400)]
-    for _ in range(300):
+    day, seen = [start + datetime.timedelta(days=n) for n in range(400)], set()
+    for turn in range(600):
         first = rng.randrange(300)
         known = [first]
         while rng.random() < 0.7:
             known.append(min(399, known[-1] + rng.randrange(1, 31)))
-        new = [rng.randrange(400) for _ in range(rng.randrange(1, 4))]
-        said = page.evaluate("([t, days]) => comesBack(t, days.map((date) => ({ date, on: true })))",
-                             [{"back": False, "days": [day[known[0]].isoformat(), day[known[-1]].isoformat()]}, [day[n].isoformat() for n in new]])
-        assert said == geo.came_back(day[n] for n in [*known, *new]), (known, new)
+        row = [rng.randrange(max(0, first - 40), min(400, known[-1] + 40)) for _ in range(rng.randrange(1, 6))]
+        away = sorted({day[n] for n in rng.sample(range(400), rng.choice((0, 2, 8, 30)))} | {day[n] for n in row if rng.random() < 0.2})
+        if geo.came_back([day[n] for n in sorted(set(known))], away):
+            continue                             # the program says that itself
+        new = rng.sample(row, rng.randrange(1, len(row) + 1))
+        town = {"back": False, "days": [day[known[0]].isoformat(), day[known[-1]].isoformat()], "away": [d.isoformat() for d in townless._between([day[n] for n in (*known, *row)], away)]}
+        said = page.evaluate("([t, days]) => comesBack(t, days.map((date) => ({ date, on: true })))", [town, [day[n].isoformat() for n in new]])
+        assert said == geo.came_back(sorted({day[n] for n in (*known, *new)}), away), (known, row, new, away)
+        seen.add((said, bool(town["away"])))
+    assert len(seen) == 4
+
+
+@pytest.mark.browser
+def test_a_town_that_is_said_can_shut_another_one(page, arch, open_desk):  # noqa: F811
+    """D-217: a day in Kobe makes Osaka, before and after it, a town that somebody came back to."""
+    page.evaluate("() => { window.location.hash = '#where'; }")
+    page.evaluate("([videos, codes]) => ask('right', { videos, codes, who: 'Ana' })", [JP, [["JP", False]]])
+    page.evaluate("(asked) => ask('town', asked)", {"videos": JP[:1], "town": town("JP", "Osaka"), "who": "Ana"})
+    page.evaluate("() => { window.location.hash = '#where/towns'; }")
+    page.locator("#bare-rows > li").first.wait_for()
+    page.fill("#bare-who", "Ana")
+    row = page.locator(f"#bare-{JP[1]}")
+    row.get_by_role("button", name="Osaka: hotel talk shows again").wait_for()
+    row.get_by_text("Only some of them").click()
+    for n in (1, 2):
+        row.locator("details input").nth(n).uncheck()
+    row.get_by_label("Another town").fill("kobe")
+    row.get_by_label("Another town").press("Enter")
+    row.get_by_role("button", name="Kobe: hotel talk shows again").click()
+    heard(page, "Kobe: 1 stream.")
+    rest = page.locator(f"#bare-{JP[2]}")
+    rest.get_by_role("button", name="Osaka: came back here, stays hidden").wait_for()
+    assert_clean(page)
+
+
+def test_the_days_elsewhere_are_few():
+    import datetime
+    day = [datetime.date(2024, 1, 1) + datetime.timedelta(days=n) for n in range(40)]
+    assert townless._between([day[1], day[5], day[5], day[9]], day) == [day[1], day[2], day[5], day[6], day[9]], "one for each gap, and those that are a day here"
+    assert townless._between([], day) == townless._between([day[3]], day[4:]) == []

@@ -223,8 +223,11 @@ class Desk:
         with self.db() as conn:
             row = conn.execute(f"SELECT id, {EFF_TITLE}, {EFF_DATE}, duration, subs_path, yt_removed_at FROM videos "
                                "WHERE youtube_id=? AND subs_status='fetched' AND subs_path IS NOT NULL", (yid,)).fetchone()
-        path = self.root / row[4] if row else None
-        if not row or not path.is_file():
+        try:
+            path = archive.own_file(self.root, row[4]) if row else None
+        except OSError:
+            path = None
+        if not path or not path.is_file():
             raise Refused(404, "This stream has no captions.")
         cfg = self.cfg()
         try:

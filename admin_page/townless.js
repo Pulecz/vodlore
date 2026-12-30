@@ -21,12 +21,12 @@ async function openTownless() {
 // Whether the streams that are picked make `t` a town with two visits. One visit has no gap inside, so its first and last day speak for all of it.
 function comesBack(t, streams) {
   if (t.back) return true;
-  const day = (d) => Date.parse(d) / 86400000, stays = streams.filter((s) => s.on).map((s) => [day(s.date), day(s.date)]);
+  const day = (d) => Date.parse(d) / 86400000, away = t.away.map(day), stays = streams.filter((s) => s.on).map((s) => [day(s.date), day(s.date)]);
   if (t.days) stays.push(t.days.map(day));
   stays.sort((a, b) => a[0] - b[0]);
   let last = Infinity;
   for (const [from, to] of stays) {
-    if (from - last > AWAY) return true;
+    if (from - last > AWAY || away.some((d) => last < d && d < from)) return true;
     last = last === Infinity ? to : Math.max(last, to);
   }
   return false;
@@ -45,7 +45,7 @@ function drawTownless() {
   const who = el("input", { type: "text", id: "bare-who", maxLength: 40, value: kept(NAME, bare.who), autocomplete: "off", oninput: () => keepIt(NAME, who.value) });
   byId("page-where").replaceChildren(panel("No town yet", [el("a", { href: "#where", className: "small" }, "One stay after the other")],
     rows.length ? el("p", { className: "small" }, el("b", {}, `${plural(streams, "stream")} in ${plural(rows.length, "stay")}. `),
-      "What they say about hotels stays hidden until somebody writes down where it was. The town with the bed is the one that counts. In a town the streamer came back to it stays hidden, too. A country seen once comes first: there every town opens its streams.")
+      "What they say about hotels stays hidden until somebody writes down where it was. The town with the bed is the one that counts. In a town the streamer came back to it stays hidden, too. A country seen once comes first: there most towns open their streams.")
       : el("p", {}, "Every stream with a country has a town."),
     rows.length ? el("div", { className: "row end" }, el("label", { className: "row small" }, "Show", pick), el("label", { className: "row small" }, "Your name", who)) : null,
     rows.length ? el("ul", { className: "list", id: "bare-rows" }, ...mine.slice(0, shown).map(bareRow)) : null,
@@ -95,12 +95,16 @@ function bareRow(r) {
 async function putTown(r, t) {
   const picked = r.streams.filter((s) => s.on), back = comesBack(t, r.streams), next = byId("bare-rows").querySelector(`#bare-${CSS.escape(r.streams[0].video)}`)?.nextElementSibling?.id;
   const said = await ask("town", { videos: picked.map((s) => s.video), town: { code: r.code, name: t.name, at: t.at }, who: byId("bare-who").value });
-  const days = [...picked.map((s) => s.date), ...(t.days || [])].sort();
-  for (const other of bare.rows) for (const x of other.towns) if (other.code === r.code && x.name === t.name && x.at.join() === t.at.join()) [x.back, x.days] = [back, [days[0], days.at(-1)]];
   r.streams = r.streams.filter((s) => !s.on);
   for (const s of r.streams) s.on = true;
   if (!r.streams.length) bare.rows = bare.rows.filter((x) => x !== r);
   whereNow = null;                       // its counts are from before
+  // One stream in a town can make another town one that somebody came back to, so every town is asked for again. The rows stay where they are.
+  const was = new Map(bare.rows.flatMap((x, i) => x.streams.map((s) => [s.video, [i, s.on]]))), now = await ask("townless");
+  if (!onTownless()) return;
+  for (const x of now.rows) for (const s of x.streams) s.on = was.get(s.video)?.[1] ?? true;
+  const at = (x) => was.get(x.streams[0].video)?.[0] ?? bare.rows.length;
+  bare = { ...bare, ...now, rows: now.rows.sort((a, b) => at(a) - at(b)) };
   drawTownless();
   byId(r.streams.length ? `bare-${r.streams[0].video}` : next)?.querySelector(".town")?.focus();
   tell(said.note || `${t.name}: ${plural(picked.length, "stream")}. ${t.shut || back ? "What they say about hotels stays hidden." : "What they say about hotels shows after \"Put them on the site\"."}`, Boolean(said.note), said.saved ? async () => {

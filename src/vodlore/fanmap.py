@@ -25,6 +25,7 @@ CLOCK_RE = re.compile(r"(?<![\w:.-])(?:(\d{1,3}):)?(\d{1,3}):(\d\d)(?![\w:])")
 LINK_TIME_RE = re.compile(r"[?&;](?:t|start)=(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?(?![\w])")
 ONE_SPOT_M = 50                    # two pins of one name nearer than this are one place
 MOST = 2000                        # points of a trip with such a map: each one is held against every other one
+POSITIONS = 20_000                 # of the lines of such a trip: each one is looked up in the outlines of the countries
 NAME_LONG = 200
 LATE = "a pin names a second that is later than any stream is long"
 

@@ -386,7 +386,7 @@ def cmd_admin(args):
 def cmd_serve(args):
     from . import serve as serve_mod
     root = archive.find_root(args.chdir)
-    serve_mod.run(root / "site", port=args.port, lan=args.lan)
+    serve_mod.run(root / "site", port=args.port, lan=args.lan, strict=not trust.known(root))
 
 
 def cmd_trust(args):

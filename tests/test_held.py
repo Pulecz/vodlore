@@ -169,6 +169,19 @@ def test_random_minutes_are_everywhere_and_never_on_a_real_one():
     assert short == [[0, 71]]
 
 
+@pytest.mark.parametrize("length", [0, 20])
+def test_a_random_minute_comes_as_close_to_a_moment_as_a_real_one(length):
+    """A gap that is nearer to a moment than random ones ever are would be known for a real one."""
+    said = [(t, "hotel" if t in (100, 700) else "word") for t in range(0, 1200, 10)]
+    hold = takeout.Held(archive.Config(), {1}, picked={1: [(400, 400 + length)]}, rng=random.Random(7))
+    before, after = set(), set()
+    for _ in range(3000):
+        for a, b in json.loads(hold.make(1, said, 1200))["spans"]:
+            assert not takeout.in_cut(400, [[a, b]]) and (b <= 400 or a >= 400 + length), "and never on it"
+            (before if b <= 400 else after).add(400 - b if b <= 400 else a - 400 - length)
+    assert min(before) == 0 and min(after) == (0 if length else 1) and {*range(2, 60)} <= before & after
+
+
 def test_an_export_before_the_index_refuses(arch):
     root, cfg, conn = arch
     run(arch, DAY + datetime.timedelta(days=20))
@@ -271,12 +284,28 @@ def dated(arch, days, *rows):
     ((0, 20, 40), [("Oslo", 59.9, 10.7, A, B, C)], False),                                  # one long stay
     ((0, 31, 60), [("Oslo", 59.9, 10.7, B, C), ("Alta", 70.0, 23.3, A)], False),
     ((0, 31, 90), [("Oslo", 59.9, 10.7, B, C), ("Alta", 70.0, 23.3, A), ("Moss", 59.9, 10.7, A)], True),    # one of its two towns
-    ((0, 31, 60), [("Oslo", 59.9, 10.7, B), ("Alta", 70.0, 23.3, C)], True)])               # nobody wrote down where A was
+    ((0, 31, 60), [("Oslo", 59.9, 10.7, B), ("Alta", 70.0, 23.3, C)], True),                # nobody wrote down where A was
+    ((0, 2, 1), [("Oslo", 59.9, 10.7, A, B), ("Alta", 70.0, 23.3, C)], True),               # D-217: elsewhere for one day, and back
+    ((2, 0, 1), [("Oslo", 59.9, 10.7, A, B), ("Alta", 70.0, 23.3, C)], True),
+    ((0, 2, 2), [("Oslo", 59.9, 10.7, A, B), ("Alta", 70.0, 23.3, C)], False),              # on a day in Oslo is not between
+    ((0, 2, 1), [("Oslo", 59.9, 10.7, A, B), ("Ski", 59.82, 10.7, C)], False),              # 9 km is the same town
+    ((0, 2, 1), [("Oslo", 59.9, 10.7, A, B, C), ("Alta", 70.0, 23.3, C)], False),           # from Oslo to Alta and back, in one stream
+    ((0, 2, 1), [("Oslo", 59.9, 10.7, A, B)], False)])                                      # nobody knows where C was
 def test_a_hotel_stays_hidden_where_somebody_comes_back(arch, days, rows, hidden):
     dated(arch, days, *rows)
     files = run(arch, LATER)
     assert ("hotel" not in words(files)) == hidden and (held(arch[2]) is not None) == hidden
-    assert ("Long lobby talk" not in files["data/titles.json"]) == hidden and "Late walk" in files["data/titles.json"] or hidden
+    assert ("Long lobby talk" not in files["data/titles.json"]) == hidden and ("Late walk" in files["data/titles.json"] or hidden)
+
+
+def test_a_day_in_another_country_is_elsewhere_without_a_town(arch):
+    root, _, conn = arch
+    places.add(conn, root, "NO", [A, B])
+    places.add(conn, root, "SE", [C])
+    dated(arch, (0, 2, 1), ("Oslo", 59.9, 10.7, A, B))
+    assert geo.returns(conn) == {1, 2, 3}
+    places.add(conn, root, "NO", [C])
+    assert geo.returns(conn) == {3}, "it was in both, so nobody can say that it was elsewhere"
 
 
 def test_a_town_written_down_later_opens_a_stream_or_shuts_it(arch, capsys):

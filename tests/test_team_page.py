@@ -104,7 +104,8 @@ def test_an_export_takes_the_pictures_of_an_older_site_away(tmp_path, capsys):
     capsys.readouterr()
     export.export(conn, archive.load_config(conf), root)
     assert names() == ["mine.png"], "a picture of the operator is not the script's"
-    assert "site/extra/team/words-en.png still showed what was taken out since" in " ".join(capsys.readouterr().out.split())
+    said = " ".join(capsys.readouterr().out.split())
+    assert "site/extra/team/words-en.png still showed what was taken out since. It is NOT on the site any more; if it was uploaded, take extra/team/words-en.png off the server" in said
     page = lambda: re.findall(r"<img src=\"([^\"]+)\"", (team / "index.html").read_text(encoding="utf-8"))  # noqa: E731
     assert page() == [], "and the page has no frame for a picture that is gone"
     (team / "trip-en.png").write_bytes(b"png")

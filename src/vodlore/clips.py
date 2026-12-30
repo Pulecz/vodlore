@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 
 from . import fetch, geo, takeout
-from .supercut import clip_drift, has_video
+from .supercut import as_input, clip_drift, has_video
 
 DIR = Path("data") / "own"
 HEIGHT = 720
@@ -100,7 +100,7 @@ def _cut(src, start, length, out):
     at the front. Each file gets its name only when it is whole."""
     out.parent.mkdir(parents=True, exist_ok=True)
     still, clip = Path(f"{out}.part.jpg"), Path(f"{out}.part.mp4")
-    cut = ["ffmpeg", "-v", "error", "-y", "-ss", str(start), "-i", str(src)]
+    cut = ["ffmpeg", "-v", "error", "-y", "-ss", str(start), *as_input(src)]
     subprocess.run([*cut, "-t", str(length), "-map", "0:v:0", "-map", "0:a:0?", "-vf", SCALE,
                     "-c:v", "libx264", "-preset", "medium", "-crf", "24", "-maxrate", "2300k", "-bufsize", "4600k",
                     "-pix_fmt", "yuv420p",

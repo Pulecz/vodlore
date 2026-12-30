@@ -120,8 +120,33 @@ def test_the_last_option_is_not_cut_off(copied):
     (root / "vodlore.toml").write_text("[ytdlp]\nextra_args = [" + ", ".join(f'"--option-{n:02}-{"x" * 60}"' for n in range(9)) + ", \"--exec\"]\n")
     said = trust.stands_out(root)
     assert len(said) == 10 and said[-1].endswith(": --exec")
-    (root / "vodlore.toml").write_text("[ytdlp]\nextra_args = [" + "\"-v\", " * 14 + "]\n")
-    assert len(trust.stands_out(root)) == 11 and trust.stands_out(root)[-1].endswith(": 4 more")
+    (root / "vodlore.toml").write_text("[ytdlp]\nextra_args = [" + "\"-v\", " * 14 + "\"--exec\"]\n")
+    assert len(trust.stands_out(root)) == 15 and trust.stands_out(root)[-1].endswith(": --exec"), "however many stand before it"
+
+
+def test_who_gets_the_list_of_the_team_is_named(copied):
+    root, _ = copied
+    (root / "vodlore.toml").write_text("")
+    (root / "data/sending").mkdir()
+    (root / "data/sending/key.toml").write_text('site = "https://example.org/ideas/"\nkey = "made-up"\n')
+    assert trust.stands_out(root) == ["the list of the team and the ideas go to this address: https://example.org/ideas/"]
+    (root / "data/sending/key.toml").write_text("site = [")
+    assert trust.stands_out(root) == []
+
+
+def test_a_video_outside_of_the_folder_is_named(copied, tmp_path):
+    root, _ = copied
+    (root / "vodlore.toml").write_text("")
+    with sqlite3.connect(root / "archive.db") as conn:
+        conn.execute("INSERT INTO videos (youtube_id, local_path) VALUES (?, ?)", (A, str(tmp_path / "private/holiday.mp4")))
+        conn.execute("PRAGMA user_version = 3")
+    conn.close()
+    said = "clips are cut out of videos in a folder outside of this one: "
+    assert trust.stands_out(root) == [f"{said}{tmp_path / 'private'}"], "a database of an older version is read as well"
+    (root / "data/overrides.toml").write_text(f'[videos."{A}"]\nlocal_path = "{tmp_path}/arch/../other/x.mp4"\n')
+    assert trust.stands_out(root) == [f"{said}{tmp_path / 'other'}", f"{said}{tmp_path / 'private'}"]
+    (root / "archive.db-wal").write_bytes(b"x")
+    assert trust.stands_out(root)[-1] == "nobody could look where its videos lie: archive.db was not closed the last time"
 
 
 @pytest.mark.parametrize("url", ["https://www.youtube.com.example.org/@s", "https://www.youtube.com@example.org/", "https://example.org\\\\@www.youtube.com/", "https://example.org/?https://www.youtube.com/",
@@ -248,6 +273,31 @@ def test_a_site_with_a_link_that_leads_out_is_asked_about(copied, tmp_path, monk
     assert "every program on this computer could read what a link in the site leads to: site" in said and len(served) == 1
     trust.remember(root)
     assert run(root, "serve") is None and len(served) == 2, "one's own may have links"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists every folder")
+@pytest.mark.parametrize("where", ["site/data/closed", "site"])
+def test_a_folder_that_can_not_be_listed_is_said(copied, tmp_path, monkeypatch, where):
+    """It still opens what is in it to whoever knows the name."""
+    root, _ = copied
+    served = []
+    monkeypatch.setattr(serve, "run", lambda *a, **k: served.append(k["strict"]))
+    monkeypatch.setattr(trust, "_terminal", lambda: False)
+    assert trust.out_of_site(root) == [], "no site yet"
+    (root / where).mkdir(parents=True)
+    assert run(root, "serve") is None and served == [True]
+    (tmp_path / "secret.txt").write_text("mine")
+    (root / where / "x").symlink_to(tmp_path / "secret.txt")
+    (root / where).chmod(0o311)
+    try:
+        assert (root / where / "x").read_text() == "mine" and [x.rsplit(": ", 1)[1] for x in trust.out_of_site(root)] == [where]
+        assert f"a folder that can not be listed, so nobody knows whether a link in it leads out: {where}" in trust.stands_out(root)
+        said = run(root, "serve")
+        assert "a folder of the site that can not be listed" in said and served == [True]
+        trust.remember(root)
+        assert run(root, "serve") is None and served == [True, False], "one's own may have links"
+    finally:
+        (root / where).chmod(0o755)
 
 
 def test_the_yes_lies_outside_and_is_of_one_place(copied, tmp_path, monkeypatch):

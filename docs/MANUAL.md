@@ -78,13 +78,15 @@ urls = ["https://www.youtube.com/@YourStreamerVods/streams"]
 An archive is more than data: its settings can make yt-dlp start programs, and a link in it
 can lead a write out of the folder. So the first command that fetches, writes or deletes in an
 archive that this computer does not know asks once whether it is yours, or from somebody you
-trust. It shows what is unusual in it: extra options for yt-dlp, a cookies line, addresses that
-are not YouTube's, a translator on another computer, a list of words outside of the folder, and
-links that lead out. `vodlore search`, `status`, `videos`, `todo`, `check` and `serve` ask
+trust. It shows what is unusual in it: every extra option for yt-dlp, a cookies line, addresses
+that are not YouTube's, a translator on another computer, the address that gets the list of the
+team, a list of words or videos outside of the folder, links that lead out, and folders that can
+not be listed. Captions outside of the folder are never read. `vodlore search`, `status`, `videos`, `todo`, `check` and `serve` ask
 nothing, and they change nothing in such an archive.
 
 - **They ask after all** when the database is a link, comes from an older version or was not
   closed, since opening it alone would change it; `serve`, when a link in `site/` leads out of it.
+  Until you said yes, `serve` hands out nothing that lies outside of `site/`.
 - An archive that you make with `vodlore init` in an empty folder is yours, without a question.
   After `init --force` in a folder with files the question comes.
 - After you moved one, or copied it to another computer, the question comes once more.
@@ -201,10 +203,11 @@ machine translation — not what was said, and throttled so hard that `fetch`
 halts (`vodlore check` warns about this setting).
 
 **Rate limits.** vodlore sleeps a random interval between calls
-(`[ytdlp] sleep_min/max`) and HALTS the run after a few consecutive refusals —
+(`[ytdlp] sleep_min` and `sleep_max`) and HALTS the run after a few consecutive refusals —
 retrying harder makes it worse. A halted run exits nonzero; just run again
 later (a cron job does this naturally). A video that fails is parked and
-retried *after* the untried ones, so a few bad videos never block the queue.
+retried *after* the untried ones, so a few bad videos never block the queue; after five
+failures in a row (`error_attempts`) it counts as `unavailable`.
 Three different halts, told apart by the message:
 
 - **"subtitle downloads refused (HTTP 429) while the player API still
@@ -331,7 +334,8 @@ video id to build a YouTube link (`youtube.com/watch?v=<id>&t=<seconds>s`).
 Longest alternative wins at a position (`shut up` beats `shut`). How many seconds
 of words are printed around a hit is `[export] ctx_pad`; the site does not use it.
 A word that follows itself within half a second counts once, because captions stutter
-(`[parse] collapse_gap`); with another word between, both count.
+(`[parse] collapse_gap`); with another word between, both count. A word that YouTube bleeped
+out becomes `[censored]`, so that it can be searched; `[parse] censor_token` writes another one.
 
 ### `vodlore translate`
 
@@ -358,6 +362,8 @@ collections = ["summer-trip"]   # English streams of this trip only
   original" by `vodlore status`. `vodlore translate --redo` makes those again.
 - A stream where the model lost more than 2 of 100 lines gets no file and a red line.
 - It never blocks `vodlore update`: both may run at the same time.
+- `[translate] url` says where ollama answers, `http://localhost:11434` without the line. With an
+  address on another computer everything that was said goes there.
 
 A translation is a program's guess. It never mixes with the words really said: word counts
 and the plain search do not see it.
@@ -596,8 +602,8 @@ was open once may have been copied. Before you open it:
   "Private place". The site protects no place that nobody named, apart from nights and hotels.
 - **"Don't clip this".** The desk lists the minutes in which somebody asks to keep something out,
   page "Waiting". `vodlore takeout suggest | tail -1` says how many are still on the site.
-- **The page for the team** says that nothing is public. Move `site/extra/team` out of the archive
-  and delete it on the server.
+- **The page for the team** was written for them, not for everybody. Move `site/extra/team` out of
+  the archive and delete it on the server.
 - **How soon a route shows:** `place_delay_days = 14` under `[site]` lets two weeks pass.
 
 A login also held back the crowd. Its place takes a limit on the data files that are under way at
@@ -1369,28 +1375,12 @@ Rules, all deliberate:
   streams on the site with a dead link: `keep_removed = true` under `[site]`.
 - **Where somebody is now:** routes, days and places appear 14 days after their stream.
   `place_delay_days = 30` under `[site]` waits longer, `0` shows them at once; hotels wait
-  all the same (see below). A day waits
+  all the same. A day waits
   until 14 days after the **last** night at the place where it ended: five days in one hotel
   appear together, after the streamer has left.
 - **Where somebody slept, and home:** see "Nights and private places".
-- **What a new stream says about hotels:** for 14 days after the last night the minute
-  before and after "hotel", "check in", "Airbnb", "lobby", "my room" and the like waits, and
-  twice as many random minutes, because a hole would point at itself. That is about a sixth
-  of a new stream. A moment or a challenge inside such a minute waits, too. Neither the site
-  nor `vodlore search` finds those words before that; then `vodlore update` brings them back
-  by itself. `hold_days = 30` waits longer; it is never shorter than `place_delay_days`, and
-  it also holds when places show at once. More words, for another
-  language: `hold_words = ["gasthof", "zimmer"]` under `[site]`. `hold_minutes = false`
-  turns it off, and "hotel" in the search box then finds tonight's hotel: **leave it on.**
-- **Hotels of towns the streamer comes back to:** there these minutes stay hidden for good,
-  because the same bed may be booked again. A town counts when more than 30 days lie between
-  two streams in it, or within 10 km of it. The first visit is hidden with the later ones. A
-  stream without a town stays hidden as well, until you write one down: `vodlore admin`,
-  "Where", "No town yet". `vodlore index` says how many streams it is, and how many moments
-  that you chose lie beside such talk. The tick stands on the page of `vodlore setup`, step
-  "Private"; in the file it is `hold_returns = false` under `[site]`. After a change:
-  `vodlore index`, then `vodlore export`. The first index with this rule reads every such
-  stream again, 12 minutes for 1,600 streams.
+- **What is said about a hotel** waits 14 days, and stays hidden for good in towns the streamer
+  comes back to. It is on by itself; the next chapter says why, and what the team has to do.
 
 `vodlore status` says how much is kept back now. It and every export also say, in yellow,
 which of these protections is switched off and what a visitor sees then.
@@ -1399,6 +1389,120 @@ which of these protections is switched off and what a visitor sees then.
 says "don't clip that" or "delete the vod", with a link and the finished `cut` line. Listen
 before you paste. For a channel in another language give it your own phrases: `vodlore
 takeout suggest "nicht clippen|vod loeschen"`.
+
+## Hotels: what is hidden, and why
+
+A streamer says in passing where they sleep: "back to the hotel", "the lobby is nice", "my room
+is on the fourth floor". Nobody finds that in a stream of nine hours. A search box finds it in a
+second: type "hotel", and the newest result is tonight's bed. So the site leaves these minutes
+out by itself. There are three parts to it, and each answers one question of somebody who wants
+to stand at that door:
+
+- **Where are they tonight?** As long as the stay may go on, what was said about it waits: 14
+  days, and on a trip with a route 14 days after the last night in that place.
+- **Where will they be next time?** People book the same place again. In a town that the
+  streamer came back to, a sentence of two years ago can be true next month. There it stays
+  hidden for good.
+- **Where is the hole?** Two minutes without a word would say "look here". So for each real gap
+  two random ones are hidden, just as long. Which is which is written down nowhere.
+
+### What a visitor sees, and what the team sees
+
+**A visitor sees nothing of it.** The words of these minutes are not in the search, not in the
+counts, on no page and in no supercut. No page says that something is missing. The video on
+YouTube plays as ever.
+
+**The team sees everything.** The desk (`vodlore admin`) reads the captions on your disk, so the
+hidden minutes are all there. It also says what is hidden:
+
+- The first page, "Protected": which parts are switched on, and how many streams stay hidden.
+- The first page, "What waits for you": "Minutes of 3 new streams wait", with the first day on
+  which each may show.
+- "Where", "No town yet": the streams that stay hidden only because nobody wrote down a town.
+
+**"My moment is not on the site."** The page of the stream says why. It is one of these:
+
+- It lies in the minute before or after such a word, or its name has such a word in it.
+- The stream is new. Then the moment comes by itself when the stay is over.
+- It lay in a random minute. That one moves away at the next `vodlore index`, and the moment is
+  there after the export.
+
+The same holds for challenges, confirmed counts, clips and chapters. If somebody asks in public
+why a minute is missing, do not explain it: the answer is what the site hides.
+
+### What the team does
+
+**Write down the town with the bed.** Everything else follows from it. `vodlore admin`, then
+"Where", then "No town yet". Each town says before you press what happens: "hotel talk shows
+again" or "came back here, stays hidden".
+
+- **Not only the town of the day trip.** Somebody sleeps in Oldport and streams all day from
+  Millbrook. With only Millbrook written down, "our hotel in Oldport" shows. Write both.
+- **Nothing has to be done.** A stream without a town stays hidden, and that is the safe side.
+- **A wrong town** is corrected on the same page.
+
+**When did the streamer come back?** When a stream somewhere else lies between two in the town,
+or more than 30 days. Then every stream in that town stays hidden, the first visit too:
+
+| Streams | What they say about hotels |
+|---|---|
+| 3, 4 and 5 May in Oldport | shows after 14 days |
+| 3 May in Oldport, 4 May in Millbrook, 5 May in Oldport | Oldport stays hidden, Millbrook shows |
+| 3 May in Oldport, 4 May in another country, 5 May in Oldport | Oldport stays hidden |
+| 3 May in Oldport, 20 June in Oldport | Oldport stays hidden |
+| 3 May in Oldport, 4 May without a town, 5 May in Oldport | 4 May stays hidden, Oldport shows |
+
+- Places within 10 km are one town, so a suburb is not "somewhere else".
+- A stream that was in both towns is a day in each of them, and nobody left.
+- **One town can shut another.** In the last row Oldport shows only until somebody writes
+  "Millbrook" for 4 May. The page reads its list again after each press and says so.
+
+### The settings of it
+
+The tick boxes stand in `vodlore setup`, step "Private"; "Settings" on the first page of the desk
+opens it. In `vodlore.toml` the same stands under `[site]`:
+
+| Setting | Without a line | What it does | What the other choice gives away |
+|---|---|---|---|
+| `hold_minutes` | `true` | The main switch of all of this | `false`: "hotel" in the search box finds tonight's hotel |
+| `hold_days` | `14` | So many days the minutes of a new stream wait | under 7: the stay may still go on |
+| `hold_returns` | `true` | They stay hidden in towns the streamer came back to, and without a town | `false`: after two weeks everybody can look up where they slept, in towns they will be in again |
+| `hold_words` | none | More words, for another language: `["gasthof", "zimmer"]` | a word that is missing here is found |
+
+- `hold_days` is 1 or more, and never shorter than `place_delay_days`. It also holds when places
+  show at once.
+- **The words that are built in:** hotel, hotels, motel, motels, hostel, hostels, airbnb, airbnbs,
+  air bnb, check in, checking in, checked in, checkin, reception, lobby, front desk, my room, our
+  room, room number, guest house, guesthouse, ryokan, apartment, landlord. `hold_words` adds to
+  them; none can be taken away.
+- **What no setting changes:**
+
+| Fixed | |
+|---|---|
+| Hidden before and after such a word | 60 seconds |
+| Random gaps for each real one | 2 |
+| One town | 10 km |
+| So long away, and the next stream is another visit | 30 days |
+
+After a change: `vodlore index`, then `vodlore export`. The first index with `hold_returns` reads
+every such stream again, 12 minutes for 1,600 streams.
+
+**Leave `hold_minutes` on.** On a site that people can read, off and on again does not take it
+back: they have the words by then, and the new random gaps show which ones are real. While one of
+these is off, `vodlore status` and every export say so in yellow, with what a visitor sees then.
+
+### What it does not do
+
+- **It does not change the video.** Who watches it hears the name of the hotel. For that, cut the
+  minute out on YouTube.
+- **It knows only its words.** "The place with the blue door" is found, and so is the name of a
+  hotel without the word "hotel" near it. Take such a minute out with `cut`, or the name with
+  `blocked_words` (see "What should not be on the site").
+- **It protects no home that nobody entered.** That is `data/private.toml`, see "Nights and
+  private places". The same section says what the map leaves out.
+- **It can not call back a copy.** What was on the site once may have been saved.
+- **It costs words.** About a sixth of a new stream waits, and in an archive of 2,800 streams a
+  tenth of all words stayed hidden. Most of that comes back when the towns are written down.
 
 ## Countries visited
 
@@ -1479,12 +1583,12 @@ that has a tick. Below the list, "Take it back" undoes a single one. What is not
 at the end of the page and is answered one by one:
 
 **No town yet.** `vodlore admin`, then "Where", then "No town yet": every stay whose country is
-known and whose town is not. What such a stream says about hotels stays hidden (see "What
-should not be on the site"). Press a town, or write another one and press **Look it up**; each
+known and whose town is not. What such a stream says about hotels stays hidden (see "Hotels:
+what is hidden, and why"). Press a town, or write another one and press **Look it up**; each
 says before the press whether hotel talk shows again or stays hidden. **Only some of them** picks
 single streams. The town with the bed is the one that counts: with only the town of a day
-trip written down, the hotel shows. Countries seen once stand first, there every town opens
-its streams. Nothing has to be done here; without a town a stream is on the safe side.
+trip written down, the hotel shows. Countries seen once stand first, there most towns open
+their streams. Nothing has to be done here; without a town a stream is on the safe side.
 
 `vodlore admin`, then "Where". It opens with the oldest stay that nobody checked: its days,
 pictures, and what was said about it. Write your name once; every answer carries it.

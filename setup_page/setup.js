@@ -166,7 +166,7 @@ const STEPS = [{
       "The minute around \"hotel\", \"check in\" and the like can not be searched before that, and some random minutes with it.",
       "The word \"hotel\" in the search box then finds tonight's hotel. Please leave this on.");
     const again = guard("hold_returns", a.hold_returns, "Hotel talk stays hidden in towns you come back to, and where no town is known",
-      "Next time it may be the same hotel. A town counts as visited once when no two of your streams there are more than 30 days apart. You write the towns down in vodlore admin, under \"Where\".",
+      "Next time it may be the same hotel. You came back when a stream somewhere else lies between two in the town, or more than 30 days. You write the towns down in vodlore admin, under \"Where\".",
       "Two weeks after a stay everybody can then look up where you slept, also in a town you will be in again. Please leave this on.");
     const removed = eitherOr("keep_removed", "When you delete a stream on YouTube", false, a.keep_removed,
       ["it leaves this site too", "Title, words, places and moments go at the next update. The captions stay on this computer."],

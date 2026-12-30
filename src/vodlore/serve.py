@@ -46,6 +46,20 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
     anybody = False            # --lan: other computers call this one by names nobody knows here
     timeout = 30               # a connection that says or takes nothing is let go
 
+    def __init__(self, *args, within=None, **kwargs):
+        """`within`: the real place of the site. Nothing that lies elsewhere is handed out then, whatever link leads to it."""
+        self.within = within                   # first: the request is answered before the next line is done
+        super().__init__(*args, **kwargs)
+
+    def _elsewhere(self, path):
+        """Whether `path`, or the page that is sent for it when it is a folder, really lies outside of `within`."""
+        if self.within is None:
+            return False
+        try:
+            return any(os.path.commonpath([self.within, os.path.realpath(p)]) != self.within for p in (path, *(os.path.join(path, name) for name in self.index_pages)))
+        except ValueError:                     # no name of a file
+            return True
+
     def send_head(self):
         # A page elsewhere can point its own name at 127.0.0.1 and would then read a site that is not out yet.
         if not self.anybody and self._host() not in LOCAL:
@@ -53,6 +67,9 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
             return None
         rng = self.headers.get("Range")
         path = self.translate_path(self.path)
+        if self._elsewhere(path):
+            self.send_error(404)
+            return None
         if rng is None or not os.path.isfile(path):
             if rng is None and os.path.isfile(path):
                 gz = self._maybe_gzip(path)
@@ -152,12 +169,12 @@ class LanHandler(RangeHandler):
     anybody = True
 
 
-def run(directory, port=8000, lan=False):
+def run(directory, port=8000, lan=False, strict=False):
     """Serve a site dir (used by `vodlore serve` and the __main__ entry): to this computer,
-    or with `lan` to everybody who can reach it."""
+    or with `lan` to everybody who can reach it. `strict`: a link that leads out of it leads nowhere."""
     if not os.path.isdir(directory):
         sys.exit(f"no such directory: {directory} (run `vodlore export` first?)")
-    handler = partial(LanHandler if lan else RangeHandler, directory=str(directory))
+    handler = partial(LanHandler if lan else RangeHandler, directory=str(directory), within=os.path.realpath(directory) if strict else None)
     from .door import _held
     try:                                 # "localhost" is ::1 first, and somebody else on this computer could answer there
         twin = None if lan else _held(port)

@@ -204,6 +204,20 @@ def test_a_trip_with_a_map_has_a_limit_of_pins(tmp_path, monkeypatch):
     assert len(geo.read_trip(tmp_path)["points"]) == 11, "places alone are not compared, so they have no limit"
 
 
+def test_a_trip_that_is_too_much_is_said_before_the_slow_part(tmp_path, monkeypatch):
+    """Each position is looked up in the outlines of all countries, so a file of 8 MB would take minutes."""
+    monkeypatch.setattr(fanmap, "true_place", lambda *at: pytest.fail("looked up"))
+    monkeypatch.setattr(fanmap, "MOST", 3)
+    (tmp_path / "a.kml").write_text(kml([pin(f"Mill {n}", 48.1, 16.1 + n, A, f"{n}:00") for n in range(4)]), encoding="utf-8")
+    with pytest.raises(geo.GeoError, match="4 pins and places are too many for one trip with a fan's map: 3 at most"):
+        geo.read_trip(tmp_path)
+    monkeypatch.setattr(fanmap, "POSITIONS", 5)
+    line = "<Placemark><name>Road</name><LineString><coordinates>" + " ".join(f"16.{n},48.1" for n in range(1, 8)) + "</coordinates></LineString></Placemark>"
+    (tmp_path / "a.kml").write_text(kml([pin("Mill", 48.1, 16.1, A, "1:00"), line]), encoding="utf-8")
+    with pytest.raises(geo.GeoError, match="a.kml: lines with 7 positions are too many to move to where they are in China: 5 at most"):
+        geo.read_trip(tmp_path)
+
+
 def test_a_doctype_is_refused(tmp_path):
     path = tmp_path / "m.kml"
     for head in ('<!DOCTYPE kml [<!ENTITY a "aaaa">]>', '<!-- <a --><!DOCTYPE kml>', '<!-- x - >\n--><!DOCTYPE\n kml SYSTEM "file:///etc/passwd">'):

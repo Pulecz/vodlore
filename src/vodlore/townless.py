@@ -6,7 +6,10 @@ press what follows from it. A press writes into towns.toml and data/checks/towns
 Undo; the country of a stream is not touched.
 """
 
+import bisect
 import datetime
+import functools
+import itertools
 from collections import Counter, defaultdict
 
 from . import checks, edits, geo, takeout, towns, where
@@ -32,7 +35,11 @@ class Townless:
                 often[code][tuple(town)] += 1
             found, says = self.desk.where._stays(conn), _Follows(conn)
             finder = towns.Finder(conn, {vid: sorted(codes) for vid, codes in noted.items()})
-            once = {code for code in {c for cs in noted.values() for c in cs} if not geo.came_back(says.day[v] for v, cs in noted.items() if code in cs and v in says.day)}
+            in_land = defaultdict(set)
+            for vid, codes in noted.items():
+                for code in codes if vid in says.stays.day else ():
+                    in_land[code].add(says.stays.day[vid])
+            once = {code for code, when in in_land.items() if not geo.came_back(sorted(when))}
             rows = []
             for s in found:
                 vids = [v for v in s["videos"] if v in about and v not in have and s["code"] in noted[v]]
@@ -42,7 +49,7 @@ class Townless:
                 names = [*maybe, *(t for t, _ in often[s["code"]].most_common(OFTEN) if t not in maybe)]
                 rows.append({"code": s["code"], "name": where._name(s["code"]), "from": about[vids[0]][2], "to": about[vids[-1]][2], "of": len(s["videos"]), "once": s["code"] in once,
                              "pic": next((about[v][0] for v in vids if (self.desk.root / f"data/pictures/{about[v][0]}.jpg").is_file()), None),
-                             "towns": [says.town(t) | ({"why": _why(maybe[t])} if t in maybe else {}) for t in names],
+                             "towns": [says.town(t, s["code"], vids) | ({"why": _why(maybe[t])} if t in maybe else {}) for t in names],
                              "streams": [{"video": about[v][0], "title": about[v][1], "date": about[v][2]} for v in vids]})
             who = self.desk.checklist.last(conn)
         rows.sort(key=lambda r: (not r["once"], -len(r["streams"]), r["from"]))
@@ -53,7 +60,8 @@ class Townless:
         meant = self.desk.where.towns(asked)["meant"]
         with self.desk.db() as conn:
             says = _Follows(conn)
-            return {"meant": [t | says.town((t["name"], *t["at"])) for t in meant]}
+            ids = dict(conn.execute("SELECT youtube_id, id FROM videos"))
+            return {"meant": [t | says.town((t["name"], *t["at"]), t["code"], [ids[y] for y in asked["videos"] if y in ids]) for t in meant]}
 
     def put(self, asked):
         """These streams were in this town, too: `videos`, `town` {code, name, at}, `who`."""
@@ -89,14 +97,25 @@ class _Follows:
     """What the page needs to say what follows from a town, for any choice of streams."""
 
     def __init__(self, conn):
-        self.day, self.spots, self.shut = geo.days_of(conn), geo.spots(conn), takeout.shut_towns(conn)
+        self.stays, self.shut = geo.Stays(conn), takeout.shut_towns(conn)
+        self.of = functools.cache(self.stays.of)
 
-    def town(self, town):
+    def town(self, town, code, vids):
         """`back`: somebody came back to it already. `days`: the first and the last day there, None for a town
-        that is new; when it was one visit, these two are enough to see whether another day makes it two."""
+        that is new; when it was one visit, these two are enough to see whether another day makes it two. `away`:
+        days with a stream elsewhere, those that can lie between two visits when any of the streams `vids` get this town."""
         name, lat, lon = town
-        days = [self.day[v] for v in geo.near(self.spots, lat, lon) if v in self.day]
-        return {"name": name, "at": [lat, lon], "back": geo.came_back(days), "days": [min(days).isoformat(), max(days).isoformat()] if days else None} | ({"shut": why} if (why := self.shut(name, lat, lon)) else {})
+        days, away = self.of(lat, lon, code)
+        between = _between([*days, *(self.stays.day[v] for v in vids if v in self.stays.day)], away)
+        return {"name": name, "at": [lat, lon], "back": geo.came_back(days, away), "days": [days[0].isoformat(), days[-1].isoformat()] if days else None,
+                "away": [d.isoformat() for d in between]} | ({"shut": why} if (why := self.shut(name, lat, lon)) else {})
+
+
+def _between(days, away):
+    """Those of `away`, sorted, that say all of it for any choice out of `days`: one for each gap, and every one that is one of `days`."""
+    days = sorted(set(days))
+    first = (away[i] for a, b in itertools.pairwise(days) if (i := bisect.bisect_right(away, a)) < bisect.bisect_left(away, b))
+    return sorted({*first, *set(days).intersection(away)})
 
 
 def _why(source):

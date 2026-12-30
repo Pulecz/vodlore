@@ -371,6 +371,11 @@ def _still(path):
         raise SystemExit(f"{path}: {e}")
 
 
+def unfinished(path):
+    """The program that wrote this database last did not close it, so a part of it still lies in a file beside it."""
+    return any(p.is_symlink() or p.exists() and p.stat().st_size for p in (path.with_name(path.name + end) for end in ("-wal", "-journal")))
+
+
 def touched(path):
     """Why connect() would change something at `path`, as a sentence; None where look() can read it as it is."""
     path = Path(path)
@@ -378,7 +383,7 @@ def touched(path):
         return f"{path.name} is a link to {os.path.realpath(path)}, and to open it changes that file"
     if not path.is_file():
         return None
-    if any(p.is_symlink() or p.exists() and p.stat().st_size for p in (path.with_name(path.name + end) for end in ("-wal", "-journal"))):
+    if unfinished(path):
         return f"{path.name} was not closed the last time, and to open it finishes that"
     conn, version = _still(path)
     conn.close()

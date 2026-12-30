@@ -19,7 +19,7 @@ stored route blob, which is GeoJSON by definition.
 Parsers ported from wayword (kml2geo.py, wayword read_anchors/track), copied.
 """
 
-import csv, datetime, hashlib, io, itertools, json, math, re, shutil, tempfile, tomllib, zlib
+import bisect, csv, datetime, hashlib, io, itertools, json, math, re, shutil, tempfile, tomllib, zlib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.parsers import expat
@@ -362,9 +362,14 @@ def read_trip(tdir, extra=()):
     for p in extra:
         files[Path(p).name] = Path(p)
     trip = {"routes": {}, "points": [], "anchors": [], "track": [], "lost": [], "pins": set(), "twice": 0, "told": {}}
-    drawn, pinned = {}, []
+    drawn, pinned, spots_of, long = {}, [], 0, 0
     for fname in sorted(files):
         parsed = read_file(files[fname])
+        spots_of, long = spots_of + len(parsed.pins) + len(parsed.points), long + sum(len(pts) for _, pts in parsed.lines)
+        if (pinned or parsed.pins) and spots_of > fanmap.MOST:                   # asked before anything is done with them
+            raise GeoError(f"{spots_of:,} pins and places are too many for one trip with a fan's map: {fanmap.MOST:,} at most")
+        if parsed.pins and shift and long > fanmap.POSITIONS:
+            raise GeoError(f"{fname}: lines with {long:,} positions are too many to move to where they are in China: {fanmap.POSITIONS:,} at most")
         if parsed.pins and shift:
             parsed.lines = [(n, [fanmap.true_place(*p) for p in pts]) for n, pts in parsed.lines]
             parsed.points = [(n, *fanmap.true_place(*p)) for n, *p in parsed.points]
@@ -401,8 +406,6 @@ def read_trip(tdir, extra=()):
         if (yid, t) in keys:
             raise GeoError(f"two anchors at {yid} {t:g} s: {keys[(yid, t)]!r} and {label!r}")
         keys[(yid, t)] = label
-    if pinned and len(pinned) + len(trip["points"]) > fanmap.MOST:
-        raise GeoError(f"{len(pinned) + len(trip['points']):,} pins and places are too many for one trip with a fan's map: {fanmap.MOST:,} at most")
     for pin in fanmap.together(pinned):              # a second has one place; the first one counts
         if pin[:2] in keys:
             trip["twice"] += 1
@@ -964,23 +967,44 @@ def spots(conn):
 
 
 def near(spots, lat, lon):
-    """The videos of every town that is the same one for a hotel: at most TOWN_KM away."""
-    return {vid for (y, x), vids in spots.items() if abs(y - lat) <= TOWN_KM / 111 and _haversine_km((lon, lat), (x, y)) <= TOWN_KM for vid in vids}
+    """Those of `spots` that are the same town for a hotel: at most TOWN_KM away."""
+    return [(y, x) for y, x in spots if abs(y - lat) <= TOWN_KM / 111 and _haversine_km((lon, lat), (x, y)) <= TOWN_KM]
 
 
-def came_back(days):
-    """Whether these days are more than one visit."""
-    return any((b - a).days > AWAY_DAYS for a, b in itertools.pairwise(sorted(set(days))))
+class Stays:
+    """Who was where on which day, for the question whether somebody came back to a town (D-196, D-217)."""
+
+    def __init__(self, conn):
+        self.day, self.spots, self.lands, self.land = days_of(conn), spots(conn), {}, {}
+        for vid, code in conn.execute("SELECT video_id, country FROM visits WHERE kind='stream'"):
+            self.lands.setdefault(vid, set()).add(code)
+        for code, *spot in conn.execute("SELECT DISTINCT country, lat, lon FROM towns"):
+            self.land.setdefault(tuple(spot), set()).add(code)
+        self.told = {vid for vids in self.spots.values() for vid in vids}
+
+    def of(self, lat, lon, code=None):
+        """(the days with a stream in this town, sorted; those with one elsewhere). Elsewhere is a stream in no
+        town but others, and one without a town in no country but others. `code`: the country of a town that is new."""
+        same = near(self.spots, lat, lon)
+        here, codes = {vid for spot in same for vid in self.spots[spot]}, {code}.union(*(self.land[spot] for spot in same))
+        away = {day for vid, day in self.day.items() if vid not in here and (vid in self.told or vid in self.lands and not self.lands[vid] & codes)}
+        return sorted({self.day[vid] for vid in here if vid in self.day}), sorted(away)
+
+
+def came_back(days, away=()):
+    """Whether these days, sorted, are more than one visit: with more than AWAY_DAYS between two of them, or
+    with one of `away`, the days with a stream elsewhere."""
+    return any((b - a).days > AWAY_DAYS or bisect.bisect_right(away, a) < bisect.bisect_left(away, b) for a, b in itertools.pairwise(days))
 
 
 def returns(conn):
     """Ids of the videos whose minutes about hotels stay hidden (D-196): those in a town that the streamer came
     back to, because the next stay may be in the same bed, and those whose town nobody wrote down, because that
     is not known of them. A stream in several towns stays hidden when one of them is such a town."""
-    day, at = days_of(conn), spots(conn)
+    stays = Stays(conn)
     out = {vid for (vid,) in conn.execute("SELECT id FROM videos WHERE id NOT IN (SELECT video_id FROM towns)")}
-    for spot, vids in at.items():
-        if came_back(day[vid] for vid in near(at, *spot) if vid in day):
+    for spot, vids in stays.spots.items():
+        if came_back(*stays.of(*spot)):
             out |= vids
     return out
 

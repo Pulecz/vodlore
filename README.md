@@ -6,7 +6,7 @@
 Makes a searchable website out of a streamer's YouTube archive: every word that was said,
 every trip on a map, every day in a calendar. It was vibecoded: pulec had it written by
 Claude Opus 5.6, Claude Fable 5, Claude Opus 5.5 and Claude Fable 5.1, following
-[llm_slop_rules](https://git.pulec.foo/llm_slop_rules). No human wrote it line by line.
+llm_slop_rules, a set of rules for such projects. No human wrote it line by line.
 Treat it as potentially dangerous: it may contain hallucinated code.
 
 ![The first page: search, visited countries, newest streams](docs/public/home.png)
@@ -16,9 +16,8 @@ drawn by Recraft, a program that makes pictures, on a paid plan that leaves the 
 with its user.
 
 Supported: Arch Linux. Licence: AGPL-3.0-or-later; a website made with it is free of any
-condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Source:
-[git.pulec.foo/vodlore](https://git.pulec.foo/vodlore), with a copy on
-[GitHub](https://github.com/Pulecz/vodlore), where the issues are.
+condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Source and
+issues: [GitHub](https://github.com/Pulecz/vodlore).
 
 ## What it does
 ![The Words page: every second at which one word was said](docs/public/words.png)

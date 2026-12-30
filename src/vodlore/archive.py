@@ -4,9 +4,9 @@ The cwd IS the archive (DESIGN.md "Archive layout"): no parent-directory walking
 `-C DIR` is the only escape hatch. Every error names the file and the fix.
 """
 
-import contextlib, difflib, fcntl, os, re, struct, tomllib
+import contextlib, difflib, errno, fcntl, os, re, struct, tomllib
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from . import ui
 
@@ -79,6 +79,8 @@ def _names(data, size):
             while byte & 128:
                 byte = data[at]
                 cut, at = (cut + 1 << 7) + (byte & 127), at + 1
+                if cut > NAME_BYTES:             # or it grows with every byte that says "more"
+                    break
             if cut > len(name):
                 raise ValueError("no index")
         end = data.index(b"\0", at)
@@ -425,6 +427,15 @@ def _pid_alive(pid):
     return True
 
 
+def own_file(root, name):
+    """The path of a file that the database names, an OSError when the name itself leads out of the archive. A link in
+    `data/` may: that is for an operator with a second disk, and the question about somebody else's archive names it (D-199)."""
+    path = PurePath(name)
+    if path.is_absolute() or ".." in path.parts or "\0" in str(path):
+        raise PermissionError(errno.EPERM, "it lies outside of the archive")
+    return Path(root) / path
+
+
 def init_archive(directory=".", force=False, fts=True):
     """Create a new archive: vodlore.toml + archive.db + data dirs + .gitignore.
 
@@ -438,7 +449,7 @@ def init_archive(directory=".", force=False, fts=True):
     with public():                       # a web server on this computer goes through it to site/
         root.mkdir(parents=True, exist_ok=True)
     for name in (CONFIG_NAME, "archive.db"):
-        if (root / name).exists():
+        if os.path.lexists(root / name):         # a link that leads to nothing is there, too: what is written would lie where it points
             raise SystemExit(f"{root} is already an archive ({name} exists) - "
                              f"init never overwrites; use a fresh directory")
     empty = not any(root.iterdir())
@@ -446,13 +457,16 @@ def init_archive(directory=".", force=False, fts=True):
         raise SystemExit(f"{root} is not empty - pick an empty directory or "
                          f"re-run with --force to init here anyway")
 
-    (root / CONFIG_NAME).write_text(CONFIG_TEMPLATE, encoding="utf-8")
+    with open(root / CONFIG_NAME, "x", encoding="utf-8") as f:         # "x": never through a link, never over a file
+        f.write(CONFIG_TEMPLATE)
     for d in DATA_DIRS:
         (root / d).mkdir(parents=True, exist_ok=True)
     gi = root / ".gitignore"
-    if not gi.exists():  # never clobber the admin's own ignore rules
-        gi.write_text(GITIGNORE, encoding="utf-8")
+    if not os.path.lexists(gi):  # never clobber the admin's own ignore rules
+        with open(gi, "x", encoding="utf-8") as f:
+            f.write(GITIGNORE)
 
+    open(root / "archive.db", "xb").close()                            # an empty file is a new database
     conn = db.connect(root / "archive.db")
     fts_on = False
     if fts:

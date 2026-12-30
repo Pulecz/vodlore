@@ -6,15 +6,17 @@ once whose archive this is.
 The yes lies outside of the archive, or whoever packed it could pack the yes, too: one file for each archive in
 ~/.local/state/vodlore/trusted/, with its path in it."""
 
+import contextlib
 import hashlib
 import os
 import re
 import shlex
+import sqlite3
 import sys
 import tomllib
 from pathlib import Path
 
-from . import archive, ui
+from . import archive, db, ui
 
 MOST = 10                        # lines of one kind in the question
 # What needs no line, from the first sign to the last. A program that reads addresses in its own way finds no other host in one of these.
@@ -59,13 +61,18 @@ def _shown(text):
 
 
 def _leads_out(root):
-    """Every link in the archive that ends outside of it."""
-    top, out = os.path.realpath(root), []
+    """(every link in this folder that ends outside of it, every folder in it that can not be listed). Such a
+    folder still opens what is in it to whoever knows the name, so a link there is there."""
+    top, out, shut = os.path.realpath(root), [], []
     left = [top]
     while left:
+        here = left.pop()
         try:
-            entries = list(os.scandir(left.pop()))
+            entries = list(os.scandir(here))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
         except OSError:
+            shut.append(os.path.relpath(here, top))
             continue
         for e in entries:
             if e.is_symlink():
@@ -74,7 +81,7 @@ def _leads_out(root):
                     out.append(f"{os.path.relpath(e.path, top)} leads to {to}")
             elif e.is_dir(follow_symlinks=False):
                 left.append(e.path)
-    return sorted(out)
+    return sorted(out), sorted(shut)
 
 
 def stands_out(root):
@@ -88,18 +95,55 @@ def stands_out(root):
         value = raw.get(section).get(key) if isinstance(raw.get(section), dict) else None
         return value if isinstance(value, list) else [value] if value else []
     top = os.path.realpath(root)
+    links, shut = _leads_out(root)
     words = [w for w in get("parse", "stopwords") if os.path.commonpath([top, os.path.realpath(os.path.join(top, str(w).replace("\0", "?")))]) != top]
-    return [*_lines("yt-dlp gets this option of its settings, and some options start programs", get("ytdlp", "extra_args")),
+    videos, unread = _videos(root)
+    # every option: whoever wrote them chose the order, too
+    return [*_lines("yt-dlp gets this option of its settings, and some options start programs", get("ytdlp", "extra_args"), None),
             *(["its settings name a file with cookies, and yt-dlp sends what stands in it"] if get("ytdlp", "cookies") else []),
             *_lines("yt-dlp opens an address that is not YouTube's", [u for u in get("channel", "urls") if not YOUTUBE.fullmatch(str(u))]),
             *_lines("what was said goes to another computer to be translated", [u for u in get("translate", "url") if not HERE.fullmatch(str(u))]),
             *_lines("a file outside of the folder is its list of words, and the site shows what stands in it", words),
-            *_lines("a link that leads out of the folder", _leads_out(root))]
+            *_lines("the list of the team and the ideas go to this address", _team(root)),
+            *_lines("clips are cut out of videos in a folder outside of this one", videos),
+            *_lines("nobody could look where its videos lie", [unread] if unread else []),
+            *_lines("a folder that can not be listed, so nobody knows whether a link in it leads out", shut),
+            *_lines("a link that leads out of the folder", links)]
 
 
-def _lines(kind, found):
-    more = [f"{kind}: {len(found) - MOST} more"] if len(found) > MOST else []
-    return [*(f"{kind}: {_shown(x)}" for x in found[:MOST]), *more]
+def _lines(kind, found, most=MOST):
+    more = [f"{kind}: {len(found) - most} more"] if most and len(found) > most else []
+    return [*(f"{kind}: {_shown(x)}" for x in found[:most]), *more]
+
+
+def _videos(root):
+    """([folder outside of this one that has a video of it], why the database could not be asked). A clip is cut out of
+    such a file, and a clip can be on the site. The database is read as it lies there, of whatever version it is."""
+    top, found, why = os.path.realpath(root), [], None
+    try:
+        of = tomllib.loads((Path(root) / "data/overrides.toml").read_text(encoding="utf-8")).get("videos", {})
+        found += [o["local_path"] for o in of.values() if isinstance(o, dict) and isinstance(o.get("local_path"), str)] if isinstance(of, dict) else []
+    except (OSError, ValueError):
+        pass                                                 # every command says what is wrong with it
+    path = Path(root) / "archive.db"
+    try:
+        if path.is_file():
+            with contextlib.closing(db._still(path)[0]) as conn:
+                found += [p for (p,) in conn.execute("SELECT DISTINCT local_path FROM videos WHERE local_path IS NOT NULL")]
+            why = "archive.db was not closed the last time" if db.unfinished(path) else None
+    except (SystemExit, sqlite3.Error) as e:
+        why = _shown(e)
+    real = (os.path.realpath(os.path.join(top, str(p).replace("\0", "?"))) for p in found)
+    return sorted({os.path.dirname(p) for p in real if os.path.commonpath([top, p]) != top}), why
+
+
+def _team(root):
+    """[the address that gets the list of the team and the ideas]"""
+    try:
+        site = tomllib.loads((Path(root) / "data/sending/key.toml").read_text(encoding="utf-8")).get("site")
+    except (OSError, ValueError):                            # sending says what is wrong with it, and goes nowhere
+        return []
+    return [site] if site else []
 
 
 def out_of_site(root):
@@ -108,7 +152,9 @@ def out_of_site(root):
         return []
     site = Path(root) / "site"
     out = [f"site leads to {os.path.realpath(site)}"] if site.is_symlink() else []
-    return _lines("every program on this computer could read what a link in the site leads to", [*out, *(f"site/{x}" for x in _leads_out(site))])
+    links, shut = _leads_out(site)
+    return [*_lines("a folder of the site that can not be listed, and every program on this computer could read what a link in it leads to", [os.path.normpath(f"site/{x}") for x in shut]),
+            *_lines("every program on this computer could read what a link in the site leads to", [*out, *(f"site/{x}" for x in links)])]
 
 
 def ask(root, why=()):

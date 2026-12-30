@@ -10,7 +10,7 @@ import bisect, hashlib, json, re, zlib
 from collections import Counter
 from pathlib import Path
 
-from . import fixes, takeout
+from . import archive, fixes, takeout
 from .search import occurrences
 from .subs import BadSubs, parse_sub, srt_cues, track_lang
 from .tokenizer import REV, tokenize
@@ -49,7 +49,7 @@ def import_all(conn, cfg, root):
         if have.get(key) == (sha, state):
             continue
         try:
-            said, cues = parse_sub(root / subs_path, cfg.collapse_gap, cfg.censor_token), srt_cues(p, cfg.censor_token)
+            said, cues = parse_sub(archive.own_file(root, subs_path), cfg.collapse_gap, cfg.censor_token), srt_cues(p, cfg.censor_token)
         except (OSError, BadSubs) as e:                # nobody knows what must go from it: not on the site until it is repaired
             found.discard(key)
             warn(f"{p.name}: it or its original {e.strerror if isinstance(e, OSError) else e} - left out for now")

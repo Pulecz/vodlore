@@ -14,7 +14,7 @@ import datetime, hashlib, json, time
 from collections import Counter
 from pathlib import Path
 
-from . import db, fixes, geo, takeout, tokens, translated, wishes
+from . import archive, db, fixes, geo, takeout, tokens, translated, wishes
 from .search import slugify
 from .subs import BadSubs, info_language, parse_sub, pick_sub
 from .tokenizer import REV, tokenize
@@ -62,9 +62,9 @@ def index(conn, cfg, root, limit=None, now=None):
         task = prog.add_task("index", total=len(rows))
         for vid, yid, subs_path, title, cuts, held, duration in rows:
             prog.update(task, description=f"{yid} {trunc(title, 45)}")
-            path = root / subs_path
             wrong = None
             try:
+                path = archive.own_file(root, subs_path)
                 words = parse_sub(path, cfg.collapse_gap, cfg.censor_token)
             except FileNotFoundError:
                 wrong = "missing"
@@ -189,10 +189,10 @@ def _rehash_pass(conn, root, fp):
                 "SELECT v.id, v.subs_path, v.subs_sha1, t.parse_fp FROM videos v "
                 "LEFT JOIN tokens t ON t.video_id = v.id "
                 "WHERE v.subs_status='fetched' AND v.subs_path IS NOT NULL").fetchall():
-            path = root / subs_path
-            if not path.is_file():
-                continue  # reported per-video in the main loop if it was dirty
             try:
+                path = archive.own_file(root, subs_path)
+                if not path.is_file():
+                    continue  # reported per-video in the main loop if it was dirty
                 cur = _sha1(path)
             except OSError:
                 cur = None  # the main loop says it

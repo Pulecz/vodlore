@@ -131,7 +131,7 @@ function howFar() {
     whereNow.sheets?.length ? el("div", { className: "row", id: "sheets" }, el("span", { className: "small" }, el("b", {}, "Quicker: "), "all clear stays of a year on one sheet"),
       ...whereNow.sheets.toReversed().map(([y, n]) => el("a", { href: `#where/${y}`, className: "kind", ariaLabel: `The sheet of ${y}: ${plural(n, "stay")}` }, `${y} (${n})`))) : null,
     bare.length ? el("p", { className: "small", id: "bare" }, `${plural(bare.length, "stay")} ${bare.length === 1 ? "has" : "have"} a checked country, and nobody checked the towns. `, button("Go to the first one", () => go(bare[0].video), { id: "bare-first" })) : null,
-    whereNow.bare ? el("p", { className: "small", id: "no-town" }, `${plural(whereNow.bare, "stream")} ${whereNow.bare === 1 ? "has" : "have"} no town, so what they say about hotels stays hidden. `, el("a", { href: "#where/towns" }, "No town yet")) : null,
+    whereNow.bare ? el("p", { className: "small", id: "no-town" }, `${plural(whereNow.bare, "stream")} ${whereNow.bare === 1 ? "has" : "have"} no town, so what they say about hotels stays hidden: the next stay may be in the same bed. `, el("a", { href: "#where/towns" }, "No town yet"), ". Why, says the manual: \"Hotels: what is hidden, and why\".") : null,
     undated ? el("p", { className: "small bad" }, `${plural(undated, "stream")} ${undated === 1 ? "has" : "have"} no date and ${undated === 1 ? "stands" : "stand"} in no stay.`) : null,
     read ? null : el("p", { className: "muted small" }, "The model on this computer has read nothing yet, so these stays are rough. In the terminal: ", el("code", {}, `${desk?.command || "vodlore"} places read`)));
 }

@@ -638,20 +638,23 @@ its index, in all of its versions.
 archive go to yt-dlp, which has options that start programs, and a link in it leads a write
 wherever it points. Both are wanted in an own archive. So the first command that fetches,
 writes or deletes, the desk and the setup page ask once: is it yours, or from somebody you
-trust? Beside it stand each option of `extra_args`, a cookies line, addresses that are not
-YouTube's, a translator on another computer, a list of words outside of the folder, and
-links that lead out. A test holds the settings against this list, so a new one that does
-something with a file, a program or an address can not be forgotten. The yes lies outside of
-the archive, by its real path, in `~/.local/state/vodlore/`. Without a terminal the command
-stops and names `vodlore trust`. Search and the other commands that read ask nothing and
-change nothing (D-215): `db.look` opens the database as it lies there. Where opening alone
-would change something, because it is a link, older, or was not closed, they ask as well,
-and so does `serve` for a site with a link that leads out of it. `cli.READS` lists them, so
-a new command asks. `init` answers for the archive it makes in an empty folder, and for no
-other. yt-dlp gets its options from here alone (D-214): `fetch.run_ytdlp` forbids it every
-settings file, for each call. Also after a yes: a name from the database that leads out of
-`site/` ends the export, a stream id that YouTube would not give ends every command, and an
-address stands behind `--`.
+trust? Beside it stand every option of `extra_args`, a cookies line, addresses that are not
+YouTube's, a translator on another computer, the address that gets the list of the team, a
+list of words or videos outside of the folder, links that lead out, and folders that can not
+be listed, since a link in one of those still works for whoever knows its name. Captions
+outside of the archive are never read (`archive.own_file`). A test holds the settings
+against this list, so a new one that does something with a file, a program or an address can
+not be forgotten. The yes lies outside of the archive, by its real path, in
+`~/.local/state/vodlore/`. Without a terminal the command stops and names `vodlore trust`.
+Search and the other commands that read ask nothing and change nothing (D-215): `db.look`
+opens the database as it lies there. Where opening alone would change something, because it
+is a link, older, or was not closed, they ask as well, and so does `serve` for a site with a
+link that leads out of it; without a yes it hands out only what really lies in `site/`.
+`cli.READS` lists them, so a new command asks. `init` answers for the archive it makes in an
+empty folder, and for no other. yt-dlp gets its options from here alone (D-214):
+`fetch.run_ytdlp` forbids it every settings file, for each call. Also after a yes: a name
+from the database that leads out of `site/` ends the export, a stream id that YouTube would
+not give ends every command, and an address stands behind `--`.
 
 **Operational reality** (pacing model proven in another tool): YouTube
 throttles yt-dlp - the subtitle endpoint hardest. Rules that keep runs healthy:
@@ -1117,18 +1120,27 @@ a challenge, a clip or a counted "yes" inside such a minute, and a title that na
 
 **For good where somebody comes back (D-196)** `[built 2026-12-29: T-146]`. Fourteen days
 protect a bed that is left. They do not protect one that is booked again next year. So the
-minutes stay hidden in every stream of a town with two visits, and two visits are streams
-with more than 30 days between them; places within 10 km are one town. The first visit is
-hidden with the second one. A stream whose town nobody wrote down stays hidden too, because
-nobody can say that it was the only visit. "Where" has a list of them, "No town yet"
-(section 28).
+minutes stay hidden in every stream of a town with two visits; places within 10 km are one
+town. Two visits are two streams there with more than 30 days between them, or with a stream
+somewhere else in between (D-217): in another town, or in another country when its town is
+not known. The first visit is hidden with the second one. A stream whose town nobody wrote
+down stays hidden too, because nobody can say that it was the only visit. "Where" has a list
+of them, "No town yet" (section 28).
 
 - `geo.returns` says which streams these are, from the days and the towns alone, and
   `geo.held` hands them to the same code that keeps the new ones. A town that is written
   down, corrected or visited again changes it with the next index.
 - A random stretch never covers what a person chose: a moment, a challenge, a confirmed
-  count. One that did moves away. A moment beside a real word about a hotel stays hidden,
-  and the index says how many there are.
+  count. One that did moves away. It may lie right beside one, as a real stretch may: with
+  a distance that only the random ones keep, the near ones would be known for real.
+- **Why the days alone were not enough (D-217)** `[built 2026-12-30: T-175]`. Who sleeps in
+  a town on Monday, elsewhere on Tuesday and there again on Wednesday has come back, and
+  most likely to the same bed. With 30 days as the only sign that counted as one visit.
+  The town of one stream can now shut another town, so the desk reads its list again after
+  each answer.
+- The manual has a chapter of its own for the team, and a test holds every setting, every
+  built-in word and every fixed number against it. A moment beside a real word about a hotel
+  stays hidden, and the index says how many there are.
 - `[site] hold_returns = false`, or the tick on the setup page, turns it off for old
   streams, and every export says so. It is on in every archive, an older one included.
 
@@ -1147,6 +1159,9 @@ of the site did that, and the first new stream left the page without pictures. N
 `shots.noted` writes down what the site shows when they are made, one number for each title,
 chapter, moment, place, day of a route and so on, and what it keeps back. An export removes
 the pictures when one of the first is gone, or when a stream of that day keeps back more.
+`tests/test_shots.py` opens the pages that are photographed, notes which data files they
+read, and holds every key of these files against two lists: counted, or nothing that
+somebody can take out. The export also says that the picture may still be on the server.
 What is new leaves them alone. The numbers stay in the database, never beside the pictures.
 
 ## 16. Client search
@@ -2172,7 +2187,8 @@ MB), and the file is kept as it came, as `map-<id>.kml`. `--new "TITLE"` writes 
 collection from the streams that the pins name, each date a day, parts by the number in
 their titles ("Part 9"), or in the order of the map when one has none. A map file with a
 DOCTYPE is refused. A trip with such a map has at most 2,000 pins and places, since each is
-held against every other one.
+held against every other one, and at most 20,000 positions of lines, since each is looked up
+in the outlines of the countries, 0.3 to 0.7 ms. Both are counted before that work begins.
 
 Maps sold in mainland China use a shifted grid (GCJ-02), and Google draws its street map
 there in it: five landmarks of a real map lay 496 to 560 m from where OpenStreetMap has
@@ -3658,9 +3674,10 @@ the dates of the revision that locked them.
 | D-210 | 2026-12-30 | `super -o x.xml` works without the whole streams: each moment is a file of its own beside the timeline, with 5 seconds more on both sides and with its sound. `.edl` stays with local streams | 18 | Owner, 2026-12-30: who can make a compilation "and later video edit them?" The archive holds no stream, so the timeline was empty, and it had no sound in any case. Ruled out: pointing to the clip cache, whose `.webm` files open in neither program and whose names say nothing; the whole streams, 10 GB each (D-008). Against it: each moment is encoded once more, and a folder has to travel with the timeline |
 | D-211 | 2026-12-30 | The first page has the small map beside the search again, and right under both the list, which begins with the newest stream; the doors stand beside the list, two by two. Changes D-206 | 17, 28 | Owner, 2026-12-30, on the page of D-206: the countries were only a bar, and the newest stream stood beside the search while the list below began with the second one. They looked at the real page with their own data before it was finished. Ruled out: the newest stream large and in the list as well, which is one stream twice; the doors between search and list, which push the list off the first screen. The first line of the list rises from 787 to 440 px at 1366 x 768, from 886 to 650 on a phone. Against it: the doors are smaller, and who came for the large picture finds a line |
 | D-212 | 2026-12-30 | The bottom of every page is a site map of what the archive has, and one page says how the site works: the idea in five steps, then a part for each page with examples to press | 17 | Owner, 2026-12-30: "we can also have manual of the page and site map on the footer". Ruled out: help in a window that opens by itself, by the owner; a page of help for each page, which nobody keeps true; the operator's manual on the site, which is for somebody else. Against it: one more page whose sentences can become untrue, and a test finds only a dead example |
-| D-213 | 2026-12-30 | The site is open to everybody who has the link: no password, `noindex` stays, and data files are counted for everybody together and for each address. Before that the page for the team and the minutes in which somebody asks to keep something out leave the site. Changes D-134 | 15, 28 | Owner, 2026-12-30: the password is a huge blocker for the people the site is made for. Ruled out: the password gone and nothing else, since the limit counted the name of the login, so there would be none; a login for each person, which is the blocker again; search engines let in, which nobody asked for. Against it: what is open once can not be taken back, no private place is entered yet (H-25), and people behind one address share a limit |
+| D-213 | 2026-12-30 | The site is open to everybody who has the link: no password, `noindex` stays, and data files are counted for everybody together and for each address. Before that the page for the team and the minutes in which somebody asks to keep something out leave the site. Changes D-134 | 15, 28 | Owner, 2026-12-30: the password is a huge blocker for the people the site is made for. Ruled out: the password gone and nothing else, since the limit counted the name of the login, so there would be none; a login for each person, which is the blocker again; search engines let in, which nobody asked for. Against it: what is open once can not be taken back, a home that nobody named has only the general rules, and people behind one address share a limit |
 | D-214 | 2026-12-30 | yt-dlp takes its options from `[ytdlp]` of the archive and from nowhere else: `--ignore-config` in the two functions that start it | 12 | Security review, 2026-12-30: it also reads a `yt-dlp.conf` in the folder it is started in, and people work inside the archive. Ruled out: the option in each call, which the next call forgets; a line about that file in the question, since a file that is not read needs none. Against it: who keeps a proxy in their own settings of yt-dlp has to write it into `extra_args`, or name that file there with `--config-locations` |
 | D-215 | 2026-12-30 | A command that only reads changes nothing in an archive without a yes, and asks where opening alone would change something. `init --force` in a folder with files is no yes. Extends D-199 | 12 | Security review, 2026-12-30: `status` in somebody else's archive brought the database up to date, also through a link to another program's. Ruled out: a question before every reading command, which is a question that people learn to press away. Against it: an older archive of one's own from another computer asks at `status` already |
+| D-217 | 2026-12-30 | A streamer came back to a town when a stream somewhere else lies between two in it, or more than 30 days. Another country counts as somewhere else also when its town is not known. Changes D-196 | 15 | Owner, 2026-12-30, after a security review: two nights in a town with one elsewhere between them are two visits, and most likely one bed. Against it: a day trip counts too, so on the practice archive 44 more streams keep their minutes for good, 2,399 of 2,831. Ruled out: only nights elsewhere, since no stream says where somebody slept; fewer days than 30, which does not see a visit of two days |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

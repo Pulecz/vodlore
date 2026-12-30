@@ -131,7 +131,6 @@ HOLD = ("hotel", "hotels", "motel", "motels", "hostel", "hostels", "airbnb", "ai
         "room number", "guest house", "guesthouse", "ryokan", "apartment", "landlord")
 HOLD_S = 60                  # the minute before and after such a word
 DECOYS = 2                   # random stretches for each real one
-CLEAR_S = 60                 # so far a random one stays from what a person chose
 NOT_LOOKED = '{"rev":"","spans":[]}'      # videos.held of a new stream before anybody read its words
 
 
@@ -171,6 +170,12 @@ def _apart(a, b, others):
     return all(b < c or d < a for c, d in others)
 
 
+def _free(a, b, picked):
+    """Whether a stretch leaves all of these on the site. It may lie right beside one, because a real one may, too:
+    a gap that is nearer than a random one ever comes would be known for a real one."""
+    return all(b <= c or a >= d and a > c for c, d in picked)
+
+
 class Held:
     """The minutes that wait. `fresh` = the ids of the videos that are new enough (geo.fresh), `stay` = those
     whose minutes stay hidden (geo.returns), new or not; `picked` = what no random stretch may cover (chosen).
@@ -195,11 +200,8 @@ class Held:
 
     def _rev(self, vid, spans):
         """What `held` of this video was made with: the words, and what was chosen in one of its stretches."""
-        near = [p for p in self._clear(vid) if not _apart(*p, spans)]
+        near = [p for p in self.picked.get(vid, ()) if not all(_free(*s, [p]) for s in spans)]
         return f"{self.rev}.{hashlib.sha1(json.dumps(near).encode()).hexdigest()[:6]}" if near else self.rev
-
-    def _clear(self, vid):
-        return [(a - CLEAR_S, b + CLEAR_S) for a, b in self.picked.get(vid, ())]
 
     def unmarked(self, conn):
         """The new streams that nothing calls new yet."""
@@ -240,8 +242,8 @@ class Held:
                 real[-1][1] = b
             else:
                 real.append([a, b])
-        picked = self._clear(vid)
-        moved = [s for s in spans if not _apart(*s, picked) and _apart(*s, real)]
+        picked = self.picked.get(vid, ())
+        moved = [s for s in spans if not _free(*s, picked) and _apart(*s, real)]
         spans, new = [s for s in spans if s not in moved], []
         for a, b in real:
             if any(c <= a and b <= d for c, d in spans):
@@ -256,7 +258,7 @@ class Held:
         for a, b in [*new * DECOYS, *moved]:
             for _ in range(200):                  # a full video has no room left: then fewer
                 x = self.rng.randint(0, max(0, end - (b - a)))
-                if _apart(x, x + b - a, [*spans, *picked]):
+                if _apart(x, x + b - a, spans) and _free(x, x + b - a, picked):
                     spans.append([x, x + b - a])
                     break
         return json.dumps({"rev": self._rev(vid, spans), "spans": sorted(spans)}, separators=(",", ":"))

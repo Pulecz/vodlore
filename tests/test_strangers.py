@@ -17,8 +17,8 @@ import tracemalloc
 
 from rich.console import Console
 
-from tests.helpers import A, FakeYtdlp, seed_archive
-from vodlore import admin, archive, chapters, collections, db, edits, export, frames, geo, ingest, serve, subs, ui
+from tests.helpers import A, FakeYtdlp, make_clip, requires_ffmpeg, seed_archive
+from vodlore import admin, archive, chapters, clips, collections, db, edits, export, frames, geo, indexer, ingest, serve, subs, supercut, ui
 from vodlore.door import Refused
 
 
@@ -284,6 +284,11 @@ def test_a_small_index_does_not_become_gigabytes(tmp_path, capsys, monkeypatch):
     index.write_bytes(an_index([(0, b"x")] * 5000))
     archive.git_tells(root)
     assert "can not be read" in capsys.readouterr().err, "no path is that long"
+    head = b"DIRC" + struct.pack(">LL", 4, 2) + b"\0" * 60 + b"\0\1" + b"\0x\0" + b"\0" * 60 + b"\0\1"
+    index.write_bytes(head + b"\xff" * 400_000 + b"\0x\0")
+    began = time.monotonic()
+    archive.git_tells(root)
+    assert "can not be read" in capsys.readouterr().err and time.monotonic() - began < 1, "a length of 400,000 bytes is not read to its end"
     index.write_bytes(an_index([(0, b"data/private.toml")]))
     assert archive.git_tells(root)[0].startswith("git holds data/private.toml: ")
     monkeypatch.setattr(archive, "INDEX_BYTES", 50)
@@ -293,3 +298,55 @@ def test_a_small_index_does_not_become_gigabytes(tmp_path, capsys, monkeypatch):
     os.mkfifo(index)
     archive.git_tells(root)                                # opening it would wait for ever
     assert "can not be read" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["vodlore.toml", "archive.db", ".gitignore"])
+def test_a_new_archive_is_not_written_through_a_link(tmp_path, name):
+    """A link that leads to nothing does not exist for `exists()`, and what is written lands where it points."""
+    root, aim = tmp_path / "arch", tmp_path / "elsewhere"
+    root.mkdir()
+    (root / name).symlink_to(aim)
+    if name == ".gitignore":
+        archive.init_archive(root, force=True)                 # one's own rules stay as they are, a link as well
+    else:
+        with pytest.raises(SystemExit, match=name):
+            archive.init_archive(root, force=True)
+    assert not aim.exists() and (root / name).is_symlink()
+
+
+@pytest.mark.parametrize("path", ["../outside.srt", "{out}", "data/subs/../../../outside.srt"])
+def test_captions_outside_of_the_archive_are_not_read(arch, tmp_path, path, capsys):
+    """Their words would be on the site: the database of somebody else can name any file here."""
+    root, cfg, conn = arch
+    out = tmp_path / "outside.srt"
+    out.write_text("1\n00:00:01,000 --> 00:00:03,000\nzanzibarword\n", encoding="utf-8")
+    for own in (root / "data/subs").glob(f"{A}.*"):            # or the next index picks this one
+        own.rename(tmp_path / own.name)
+    conn.execute("UPDATE videos SET subs_path=?, index_dirty=1 WHERE youtube_id=?", (path.format(out=out), A))
+    conn.commit()
+    capsys.readouterr()
+    indexer.index(conn, cfg, root)
+    assert "it lies outside of the archive" in " ".join("".join(capsys.readouterr()).split())
+    assert not conn.execute("SELECT 1 FROM words WHERE word='zanzibarword'").fetchone()
+    with pytest.raises(Refused):
+        admin.Desk(root).subs(A)
+
+
+@requires_ffmpeg
+def test_a_list_of_files_is_no_video(tmp_path):
+    """ffmpeg finds out by itself what a file is, and some kinds only name other files."""
+    real, folder = make_clip(tmp_path / "private.mp4", dur=2), tmp_path / "from-elsewhere"
+    folder.mkdir()
+    make_clip(folder / "private.mp4", dur=2)
+    for name, text in {"list.mp4": "ffconcat version 1.0\nfile private.mp4\n", "play.mp4": "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nprivate.mp4\n#EXT-X-ENDLIST\n"}.items():
+        (folder / name).write_text(text)
+        assert not supercut.has_video(folder / name) and supercut.probe_duration(folder / name) is None
+        for cut in (lambda p: supercut.extract(p, 0, 1, tmp_path / "out.mp4"), lambda p: clips._cut(p, 0, 1, tmp_path / "out.mp4"), supercut.probe_wh_fps, supercut.probe_media):
+            with pytest.raises(subprocess.CalledProcessError):
+                cut(folder / name)
+    assert supercut.has_video(real) and supercut.probe_duration(real) == pytest.approx(2, abs=0.2)
+    for end in sorted(ingest.VID_EXT - {".mp4"}):
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(real), *(("-c:v", "libvpx", "-an") if end == ".webm" else ("-c", "copy")), str(tmp_path / f"kind{end}")], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(real), "-c", "copy", "-f", "mpegts", str(tmp_path / "cut-off.mp4")], check=True)
+    for path in (*(tmp_path / f"kind{end}" for end in ingest.VID_EXT - {".mp4"}), tmp_path / "cut-off.mp4"):
+        assert supercut.has_video(path), path.name

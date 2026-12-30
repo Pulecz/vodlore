@@ -14,13 +14,21 @@ else the padded range is fetched into the data/clips/ cache (fetch.fetch_clip -
 import hashlib, json, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
-from . import fetch as fetch_mod, tokens as tokens_mod
+from . import archive, fetch as fetch_mod, tokens as tokens_mod
 from .search import context, occurrences
 from .subs import _srt_ts, fmt_ts
 from .ui import human_size, progress
 
 ENCV = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
 ENCA = ["-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"]
+# ffmpeg looks into a file to see what it is, and there are kinds that only name other files. So it is told what a
+# video of ours can be: mp4, mov and m4v, mkv and webm, and the stream that a cut-off download leaves in an mp4.
+KINDS = ("-format_whitelist", "mov,matroska,mpegts")
+
+
+def as_input(path):
+    """This video as an input of ffmpeg or ffprobe: a file, whatever its name begins with, and of a kind in KINDS."""
+    return [*KINDS, "-i", f"file:{path}"]
 
 
 # ---------- ffmpeg -----------------------------------------------------------
@@ -59,7 +67,7 @@ def run_progress(cmd, total, label="re-encoding"):
 def probe_wh_fps(path):
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0",
-         "-show_entries", "stream=width,height,r_frame_rate", "-of", "csv=p=0", str(path)],
+         "-show_entries", "stream=width,height,r_frame_rate", "-of", "csv=p=0", *as_input(path)],
         capture_output=True, text=True, check=True,
     ).stdout.strip()
     w, h, rate = out.split(",")
@@ -73,7 +81,7 @@ def has_video(path):
     VODs (e.g. a split-DASH `.f251.webm`) that would punch a silent hole into the concat."""
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_type",
-         "-of", "csv=p=0", str(path)],
+         "-of", "csv=p=0", *as_input(path)],
         capture_output=True, text=True,
     ).stdout.strip()
     return out.startswith("video")
@@ -82,7 +90,7 @@ def has_video(path):
 def probe_duration(path):
     """Container duration in seconds, or None."""
     out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", *as_input(path)],
         capture_output=True, text=True,
     ).stdout.strip()
     try:
@@ -124,7 +132,7 @@ def extract(src, start, end, dst):
     preroll = min(start, 12.0)  # fast input-seek to ~12s before...
     run(
         ["ffmpeg", "-y",
-         "-ss", f"{start - preroll:.3f}", "-i", str(src),
+         "-ss", f"{start - preroll:.3f}", *as_input(src),
          "-ss", f"{preroll:.3f}", "-t", f"{end - start:.3f}",  # ...then accurate trim
          *ENCV, *ENCA, "-avoid_negative_ts", "make_zero", str(dst)]
     )
@@ -214,7 +222,7 @@ def write_mpv_edl(clips, out):
 def probe_media(path):
     """(width, height, frames per second, seconds, sound channels) of a file."""
     got = json.loads(subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,r_frame_rate,channels:format=duration", "-of", "json", str(path)],
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,r_frame_rate,channels:format=duration", "-of", "json", *as_input(path)],
         capture_output=True, text=True, check=True).stdout)
     video = next(x for x in got["streams"] if x["codec_type"] == "video")
     sound = next((x for x in got["streams"] if x["codec_type"] == "audio"), {})
@@ -397,7 +405,7 @@ def _stale_blob_warn(root, yid, subs_path, subs_sha1):
     if not (subs_path and subs_sha1):
         return
     try:
-        actual = hashlib.sha1((Path(root) / subs_path).read_bytes()).hexdigest()
+        actual = hashlib.sha1(archive.own_file(root, subs_path).read_bytes()).hexdigest()
     except OSError:
         return
     if actual != subs_sha1:
