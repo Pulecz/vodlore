@@ -186,6 +186,24 @@ def test_a_map_without_streams_reads_as_before(tmp_path):
     assert got.points == [("Cafe\u00a0X", 48.1, 16.1)] and not got.pins
 
 
+def test_a_trip_with_a_map_has_a_limit_of_pins(tmp_path, monkeypatch):
+    """Asked before any pin is held against another one, for the files of a trip together."""
+    monkeypatch.setattr(fanmap, "MOST", 3)
+    files = {"a.kml": kml([pin("Mill", 48.1, 16.1, A, "10:00"), pin("Bridge", 48.2, 16.2, A, "11:00")]), "b.kml": kml([pin("Harbour", 48.3, 16.3, C, "5:00")])}
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert len(geo.read_trip(tmp_path)["pins"]) == 3
+    monkeypatch.setattr(fanmap, "together", lambda pins: pytest.fail("compared"))
+    (tmp_path / "c.kml").write_text(kml([pin("Hill", 48.4, 16.4)]), encoding="utf-8")
+    with pytest.raises(geo.GeoError, match="4 pins and places are too many for one trip with a fan's map: 3 at most"):
+        geo.read_trip(tmp_path)
+    for name in files:
+        (tmp_path / name).write_text(kml([pin(f"{name} {i}", 48.1, 16.1 + i) for i in range(5)]), encoding="utf-8")
+    monkeypatch.undo()
+    monkeypatch.setattr(fanmap, "MOST", 3)
+    assert len(geo.read_trip(tmp_path)["points"]) == 11, "places alone are not compared, so they have no limit"
+
+
 def test_a_doctype_is_refused(tmp_path):
     path = tmp_path / "m.kml"
     for head in ('<!DOCTYPE kml [<!ENTITY a "aaaa">]>', '<!-- <a --><!DOCTYPE kml>', '<!-- x - >\n--><!DOCTYPE\n kml SYSTEM "file:///etc/passwd">'):

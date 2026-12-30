@@ -401,6 +401,8 @@ def read_trip(tdir, extra=()):
         if (yid, t) in keys:
             raise GeoError(f"two anchors at {yid} {t:g} s: {keys[(yid, t)]!r} and {label!r}")
         keys[(yid, t)] = label
+    if pinned and len(pinned) + len(trip["points"]) > fanmap.MOST:
+        raise GeoError(f"{len(pinned) + len(trip['points']):,} pins and places are too many for one trip with a fan's map: {fanmap.MOST:,} at most")
     for pin in fanmap.together(pinned):              # a second has one place; the first one counts
         if pin[:2] in keys:
             trip["twice"] += 1

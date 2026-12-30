@@ -2059,7 +2059,8 @@ too: only the map's id is read out of it, `curl` asks google.com once (https onl
 MB), and the file is kept as it came, as `map-<id>.kml`. `--new "TITLE"` writes the
 collection from the streams that the pins name, each date a day, parts by the number in
 their titles ("Part 9"), or in the order of the map when one has none. A map file with a
-DOCTYPE is refused.
+DOCTYPE is refused. A trip with such a map has at most 2,000 pins and places, since each is
+held against every other one.
 
 Maps sold in mainland China use a shifted grid (GCJ-02), and Google draws its street map
 there in it: five landmarks of a real map lay 496 to 560 m from where OpenStreetMap has
