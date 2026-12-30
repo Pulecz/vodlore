@@ -13,12 +13,12 @@ import re
 import shlex
 import sqlite3
 import sys
-import tomllib
 from pathlib import Path
 
 from . import archive, db, ui
 
-MOST = 10                        # lines of one kind in the question
+MOST = 10                        # lines of one kind in the question, where every one of them is as bad as the next
+WIDE = 160                       # signs of one line
 # What needs no line, from the first sign to the last. A program that reads addresses in its own way finds no other host in one of these.
 YOUTUBE = re.compile(r"https://(((www|m|music)\.)?youtube\.com|youtu\.be)/[^\s\\]*")
 HERE = re.compile(r"https?://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?(/[^\s\\]*)?")
@@ -55,9 +55,14 @@ def _terminal():
 
 
 def _shown(text):
-    """Words of the archive in the question: without signs that do something on a screen, and short."""
-    text = "".join(c if c.isprintable() else "?" for c in str(text))
-    return text if len(text) <= 200 else text[:197] + "..."
+    """Words of the archive in the question: without signs that do something on a screen. Nothing is cut off, for the
+    part that is left out is where somebody would hide something."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def _folded(line):
+    """A long line of the question over several lines, so that no terminal leaves out its end."""
+    return "\n      ".join(line[i:i + WIDE] for i in range(0, len(line), WIDE))
 
 
 def _leads_out(root):
@@ -87,7 +92,7 @@ def _leads_out(root):
 def stands_out(root):
     """[sentence]: what an archive of somebody else would hardly need, and what does something here."""
     try:
-        raw = tomllib.loads((Path(root) / archive.CONFIG_NAME).read_text(encoding="utf-8"))
+        raw = archive.read_settings(Path(root) / archive.CONFIG_NAME)
     except (OSError, ValueError):
         raw = {}                                             # load_config says what is wrong with it
     def get(section, key):
@@ -98,14 +103,14 @@ def stands_out(root):
     links, shut = _leads_out(root)
     words = [w for w in get("parse", "stopwords") if os.path.commonpath([top, os.path.realpath(os.path.join(top, str(w).replace("\0", "?")))]) != top]
     videos, unread = _videos(root)
-    # every option: whoever wrote them chose the order, too
+    # every option and every folder: whoever wrote them chose the order, too
     return [*_lines("yt-dlp gets this option of its settings, and some options start programs", get("ytdlp", "extra_args"), None),
             *(["its settings name a file with cookies, and yt-dlp sends what stands in it"] if get("ytdlp", "cookies") else []),
             *_lines("yt-dlp opens an address that is not YouTube's", [u for u in get("channel", "urls") if not YOUTUBE.fullmatch(str(u))]),
             *_lines("what was said goes to another computer to be translated", [u for u in get("translate", "url") if not HERE.fullmatch(str(u))]),
             *_lines("a file outside of the folder is its list of words, and the site shows what stands in it", words),
             *_lines("the list of the team and the ideas go to this address", _team(root)),
-            *_lines("clips are cut out of videos in a folder outside of this one", videos),
+            *_lines("clips are cut out of videos in a folder outside of this one", videos, None),
             *_lines("nobody could look where its videos lie", [unread] if unread else []),
             *_lines("a folder that can not be listed, so nobody knows whether a link in it leads out", shut),
             *_lines("a link that leads out of the folder", links)]
@@ -121,7 +126,7 @@ def _videos(root):
     such a file, and a clip can be on the site. The database is read as it lies there, of whatever version it is."""
     top, found, why = os.path.realpath(root), [], None
     try:
-        of = tomllib.loads((Path(root) / "data/overrides.toml").read_text(encoding="utf-8")).get("videos", {})
+        of = archive.read_settings(Path(root) / "data/overrides.toml").get("videos", {})
         found += [o["local_path"] for o in of.values() if isinstance(o, dict) and isinstance(o.get("local_path"), str)] if isinstance(of, dict) else []
     except (OSError, ValueError):
         pass                                                 # every command says what is wrong with it
@@ -133,14 +138,14 @@ def _videos(root):
             why = "archive.db was not closed the last time" if db.unfinished(path) else None
     except (SystemExit, sqlite3.Error) as e:
         why = _shown(e)
-    real = (os.path.realpath(os.path.join(top, str(p).replace("\0", "?"))) for p in found)
+    real = (os.path.realpath(archive.video_file(top, str(p).replace("\0", "?"))) for p in found)
     return sorted({os.path.dirname(p) for p in real if os.path.commonpath([top, p]) != top}), why
 
 
 def _team(root):
     """[the address that gets the list of the team and the ideas]"""
     try:
-        site = tomllib.loads((Path(root) / "data/sending/key.toml").read_text(encoding="utf-8")).get("site")
+        site = archive.read_settings(Path(root) / "data/sending/key.toml").get("site")
     except (OSError, ValueError):                            # sending says what is wrong with it, and goes nowhere
         return []
     return [site] if site else []
@@ -163,7 +168,7 @@ def ask(root, why=()):
     if known(root):
         return
     where = os.path.realpath(root)
-    said = [f"This archive was not opened on this computer yet: {_shown(where)}", *(f"  - {_shown(line)}" for line in why), *(f"  - {line}" for line in stands_out(root))]
+    said = [f"This archive was not opened on this computer yet: {_shown(where)}", *(f"  - {_folded(_shown(line))}" for line in (*why, *stands_out(root)))]
     if not _terminal():
         raise SystemExit("\n".join([*said, "It can start programs and write files as you. If it is yours, or from somebody you trust, say so once:",
                                     f"  vodlore -C {_shown(shlex.quote(where))} trust"]))
@@ -192,4 +197,4 @@ def command(root, forgotten=False):
         remember(root)
         print("Trusted from now on.")
     for line in stands_out(root):
-        print(f"  - {line}")
+        print(f"  - {_folded(line)}")

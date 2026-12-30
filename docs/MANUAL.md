@@ -81,8 +81,9 @@ archive that this computer does not know asks once whether it is yours, or from 
 trust. It shows what is unusual in it: every extra option for yt-dlp, a cookies line, addresses
 that are not YouTube's, a translator on another computer, the address that gets the list of the
 team, a list of words or videos outside of the folder, links that lead out, and folders that can
-not be listed. Captions outside of the folder are never read. `vodlore search`, `status`, `videos`, `todo`, `check` and `serve` ask
-nothing, and they change nothing in such an archive.
+not be listed. Captions and info files outside of the folder are never read. `vodlore search`,
+`status`, `videos`, `todo`, `check` and `serve` ask nothing, and they change nothing in such an
+archive.
 
 - **They ask after all** when the database is a link, comes from an older version or was not
   closed, since opening it alone would change it; `serve`, when a link in `site/` leads out of it.
@@ -90,6 +91,10 @@ nothing, and they change nothing in such an archive.
 - An archive that you make with `vodlore init` in an empty folder is yours, without a question.
   After `init --force` in a folder with files the question comes.
 - After you moved one, or copied it to another computer, the question comes once more.
+- **"a trigger or a view that this program does not make"**: the database has a part that changes
+  it while it is used, so no command opens it, also not after a yes. If you made that part
+  yourself, take it out with `sqlite3 archive.db`; the message says how.
+- A file with settings is at most 1 MB.
 - **A timer can not answer.** It ends with an error until you ran `vodlore trust` once.
 - `vodlore trust --forget` takes it back. The answers lie in `~/.local/state/vodlore/`.
 
@@ -1336,7 +1341,7 @@ hidden = true            # exclude from the published site (still indexed; cheap
 reviewed = true          # "seen it, deliberately in no collection" (for the M3 todo list)
 date = 2024-03-02        # fix a wrong calendar day (timezone, re-upload)
 title = "DAY 3 — The harbour"  # display title override
-local_path = "/vods/x.mp4"
+local_path = "/vods/x.mp4"      # without the first / it counts from the folder of the archive
 note = "re-upload of the crashed stream"
 picture = false          # do not show the picture of this video
 cut = ["1:02:10-1:05:00"]  # take these minutes out of search, pages, clips and supercuts

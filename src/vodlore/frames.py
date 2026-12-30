@@ -17,7 +17,7 @@ import random, re, shutil, subprocess, time
 from collections import defaultdict
 from pathlib import Path
 
-from . import db, guess, moments, pictures, sights, takeout, ui
+from . import archive, db, guess, moments, pictures, sights, takeout, ui
 
 DIR = f"{pictures.DIR}/at"
 WIDE = 320                        # half of that is what older streams have, and too coarse to know anything on it
@@ -144,7 +144,7 @@ def wanted(conn, root, found):
         if not todo or not pictures.YID_RE.fullmatch(yid):
             continue
         try:
-            b = board(db.read_info(root / path)) if path else None
+            b = board(db.read_info(archive.own_file(root, path))) if path else None
         except (OSError, ValueError):
             b = None
         for name, at in todo.items():

@@ -351,7 +351,9 @@ and the bounded, deletable `data/clips/` supercut cache.
   search results and an empty `export --dry-run`. Moving the folder is how a practice
   archive becomes the real one; nothing is refetched.
   Exception: `local_path` may be absolute (VODs often live on another drive);
-  relative preferred when possible.
+  relative preferred when possible. A relative one counts from the archive, never from the
+  folder a command was started in: `archive.video_file` answers for the question of D-199,
+  for clips and for supercuts, so all three mean the same file.
 - **Backup matrix**: back up `archive.db`, `vodlore.toml`, `data/subs/` (hand-edited SRTs
   are irreplaceable), `data/collections/`, `data/geo/` (D-057), `data/overrides.toml`,
   `data/fixes/`, `data/private.toml`, `data/diary/`, `data/checks/`, `site/extra/`.
@@ -641,8 +643,14 @@ writes or deletes, the desk and the setup page ask once: is it yours, or from so
 trust? Beside it stand every option of `extra_args`, a cookies line, addresses that are not
 YouTube's, a translator on another computer, the address that gets the list of the team, a
 list of words or videos outside of the folder, links that lead out, and folders that can not
-be listed, since a link in one of those still works for whoever knows its name. Captions
-outside of the archive are never read (`archive.own_file`). A test holds the settings
+be listed, since a link in one of those still works for whoever knows its name. Options and
+folders are all named and nothing is cut off, for the end of a long line is where somebody
+would hide something. What stands in the settings is read before the answer, so
+`archive.read_settings` takes a plain file of at most 1 MB and no device or pipe. Captions
+and info files outside of the archive are never read (`archive.own_file`). A database with a
+trigger or a view that is not in the schema of this program is not opened at all (D-221):
+such a part runs with the first write after the yes, and what the question showed is
+something else a moment later. A test holds the settings
 against this list, so a new one that does something with a file, a program or an address can
 not be forgotten. The yes lies outside of the archive, by its real path, in
 `~/.local/state/vodlore/`. Without a terminal the command stops and names `vodlore trust`.
@@ -3678,6 +3686,7 @@ the dates of the revision that locked them.
 | D-214 | 2026-12-30 | yt-dlp takes its options from `[ytdlp]` of the archive and from nowhere else: `--ignore-config` in the two functions that start it | 12 | Security review, 2026-12-30: it also reads a `yt-dlp.conf` in the folder it is started in, and people work inside the archive. Ruled out: the option in each call, which the next call forgets; a line about that file in the question, since a file that is not read needs none. Against it: who keeps a proxy in their own settings of yt-dlp has to write it into `extra_args`, or name that file there with `--config-locations` |
 | D-215 | 2026-12-30 | A command that only reads changes nothing in an archive without a yes, and asks where opening alone would change something. `init --force` in a folder with files is no yes. Extends D-199 | 12 | Security review, 2026-12-30: `status` in somebody else's archive brought the database up to date, also through a link to another program's. Ruled out: a question before every reading command, which is a question that people learn to press away. Against it: an older archive of one's own from another computer asks at `status` already |
 | D-217 | 2026-12-30 | A streamer came back to a town when a stream somewhere else lies between two in it, or more than 30 days. Another country counts as somewhere else also when its town is not known. Changes D-196 | 15 | Owner, 2026-12-30, after a security review: two nights in a town with one elsewhere between them are two visits, and most likely one bed. Against it: a day trip counts too, so on the practice archive 44 more streams keep their minutes for good, 2,399 of 2,831. Ruled out: only nights elsewhere, since no stream says where somebody slept; fewer days than 30, which does not see a visit of two days |
+| D-221 | 2026-12-30 | A database with a trigger or a view that is not word for word in the schema of this program is not opened, whoever said yes to it. Extends D-199 | 12 | Security review, 2026-12-30: a trigger runs with the first write, so the paths and addresses that the question showed can be others a moment later. Ruled out: to name it in the question, since nobody can judge what such a text does; `PRAGMA trusted_schema`, which only forbids functions. Costs: who added a view of their own takes it out, and the message says how |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

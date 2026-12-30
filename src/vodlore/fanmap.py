@@ -9,6 +9,7 @@ A map in mainland China is about 500 m off, because the maps sold there use a sh
 ("GCJ-02") and Google shows its street map in it. `true_place` moves a position back.
 """
 
+import functools
 import html
 import math
 import re
@@ -123,8 +124,9 @@ def pins(folders):
     folders = [[(name, description, lat, lng), ...], ...]. A map of these has one folder for
     each stream, so a pin that has a time and no link takes the stream of its folder."""
     out, rest = [], []
+    told = functools.cache(lambda text: (stream_of(text), second_of(text)))          # one text can belong to many points
     for folder in folders:
-        read = [(name, stream_of(text), second_of(text), lat, lng) for name, text, lat, lng in folder]
+        read = [(name, *told(text), lat, lng) for name, text, lat, lng in folder]
         streams = {s for _, s, _, _, _ in read if s}
         only = streams.pop() if len(streams) == 1 else None
         for name, stream, second, lat, lng in read:

@@ -7,6 +7,7 @@ and stays there. This one starts with the public copy.
 ## Index (newest first)
 | # | Date | Title | Commits | Decisions |
 |---|---|---|---|---|
+| 0013 | 2026-12-30 | One place for one path | this commit | D-221 |
 | 0012 | 2026-12-30 | A day elsewhere, and a chapter about hotels | this commit | D-217 |
 | 0011 | 2026-12-30 | A file nobody named | this commit | D-214, D-215 |
 | 0010 | 2026-12-30 | The first page once more, a site map and a manual | this commit | D-211, D-212 |

@@ -18,6 +18,7 @@ LANDS = ("NO", "CH", "DE", "JP", "KR", "FR", "PE", "KE")
 def conn(tmp_path):
     conn = db.connect(tmp_path / "archive.db")
     conn.executemany("INSERT INTO videos (id, youtube_id, title) VALUES (?, ?, 'x')", [(n, f"v{n:010}") for n in range(1, 2001)])
+    conn.execute("UPDATE site_secret SET value='made up'")       # each archive draws its own days, a test the same ones each time
     conn.commit()
     yield conn
     conn.close()

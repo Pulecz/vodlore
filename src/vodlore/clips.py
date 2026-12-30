@@ -11,7 +11,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import fetch, geo, takeout
+from . import archive, fetch, geo, takeout
 from .supercut import as_input, clip_drift, has_video
 
 DIR = Path("data") / "own"
@@ -65,9 +65,10 @@ def make(conn, cfg, root, dry=False, limit=None, ytdlp="yt-dlp"):
     for n, (_, yid, t, length, dur, local, title) in enumerate(todo):
         if limit is not None and n >= limit:
             break
+        local = archive.video_file(root, local) if local else None
         if dry:
             print(f"  {yid} at {t} s, {length} s: {title}"
-                  + ("" if local and Path(local).exists() else " (from YouTube)"))
+                  + ("" if local and local.exists() else " (from YouTube)"))
             continue
         try:
             src, start = _source(cfg, root, yid, t, length, dur, local, ytdlp)
@@ -84,8 +85,8 @@ def make(conn, cfg, root, dry=False, limit=None, ytdlp="yt-dlp"):
 
 def _source(cfg, root, yid, t, length, dur, local, ytdlp):
     """(file, second in it where the clip starts)."""
-    if local and Path(local).exists() and has_video(local):
-        return Path(local), t
+    if local and local.exists() and has_video(local):
+        return local, t
     end = t + length
     path = fetch.fetch_clip(cfg, root, yid, t, end, ytdlp=ytdlp)
     wrong = clip_drift(path, t, end, dur)

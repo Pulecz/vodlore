@@ -12,7 +12,7 @@ import contextlib, hashlib, json, os, re, secrets, sqlite3, stat, sys, zlib
 from datetime import date as _date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import nights
+from . import archive, nights
 from .diary import JOINERS
 
 SCHEMA_V1 = """
@@ -344,11 +344,27 @@ def connect(path):
         os.chmod(path, 0o600)
     else:
         _alone(path)
+        _own_parts(conn, path)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
     migrate(conn)
     return _checked(conn, path)
+
+
+# What SQLite writes in front of the text of a table or an index, whoever made it.
+TABLE = re.compile(r"CREATE (TABLE|INDEX|UNIQUE INDEX|VIRTUAL TABLE) ")
+
+
+def _own_parts(conn, path):
+    """A trigger runs with the first write, so after a yes to what the question showed that can be something else a
+    moment later (D-221). Only the ones in MIGRATIONS may be there, word for word. The text of a part is
+    asked and not the kind that stands beside it, which whoever made the file can write as they like."""
+    for name, sql in conn.execute("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL").fetchall():
+        if not TABLE.match(str(sql)) and not any(str(sql) in step for step in MIGRATIONS if isinstance(step, str)):
+            conn.close()
+            raise SystemExit(f"{path}: it has a trigger or a view that this program does not make: {str(name)[:80]!r}. Such a part changes what stands in the "
+                             "database while it is used. Is this archive from somebody else? In your own one, take it out with sqlite3: DROP TRIGGER or DROP VIEW")
 
 
 def _checked(conn, path):
@@ -398,6 +414,7 @@ def look(path):
     if version > SCHEMA_VERSION:
         conn.close()
         raise SystemExit(f"archive.db is schema v{version}, this vodlore knows only v{SCHEMA_VERSION} - upgrade vodlore, never downgrade the DB")
+    _own_parts(conn, path)
     return _checked(conn, path)
 
 
@@ -480,13 +497,8 @@ MAX_INFO = 64 << 20                   # bytes of an info.json; one of a long str
 
 def read_info(path):
     """The object in an info.json. It can come from anybody: no pipe, nothing endless, and an object, or a ValueError."""
-    st = os.stat(path)
-    if not stat.S_ISREG(st.st_mode):
-        raise ValueError("it is no file")
-    if st.st_size > MAX_INFO:
-        raise ValueError(f"it is larger than {MAX_INFO >> 20} MB")
     try:
-        info = json.loads(Path(path).read_bytes())
+        info = json.loads(archive.plain_bytes(path, MAX_INFO))
     except RecursionError as e:
         raise ValueError("it is nested without an end") from e
     if not isinstance(info, dict):
@@ -588,7 +600,7 @@ def apply_title_dates(conn, cfg, root, only_id=None, today=None):
             want = (None, None)
             if info_path:
                 try:
-                    info = read_info(Path(root) / info_path)
+                    info = read_info(archive.own_file(root, info_path))
                     want = stream_date_from_info(info)[1:]
                 except (OSError, ValueError):
                     pass

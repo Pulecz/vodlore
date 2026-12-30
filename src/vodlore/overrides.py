@@ -12,7 +12,7 @@ then (`check`, D-170): the file says what the site must not show.
 import datetime, difflib, json, re, tomllib
 from pathlib import Path
 
-from . import takeout, ui
+from . import archive, takeout, ui
 
 FILE = "data/overrides.toml"
 KNOWN_KEYS = {"hidden", "reviewed", "date", "title", "local_path", "note", "cut", "picture"}
@@ -98,15 +98,15 @@ class _Broken(Exception):
 
 def _parse(path):
     try:
-        return parse_text(path.read_text(encoding="utf-8"))
-    except UnicodeDecodeError as e:
+        return parse_text(archive.plain_bytes(path, archive.MAX_SETTINGS).decode("utf-8"))        # `check` reads it without a yes
+    except ValueError as e:
         raise _Broken(f"invalid TOML - {e}")
 
 
 def parse_text(text):
     try:
         raw = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, RecursionError) as e:
         raise _Broken(f"invalid TOML - {e}")
     for section in raw:
         if section not in ("videos", "blocked_words"):

@@ -502,7 +502,7 @@ def cmd_super(conn, cfg, root, args, ytdlp="yt-dlp"):
     # resolve each video: local VOD wins; else plan a cache lookup / fetch
     plans, skipped = [], 0  # (yid, ranges, src|None, duration); src=None -> clip cache
     for yid, _date, duration, local_path, removed, ranges in matched:
-        lp = Path(local_path) if local_path else None
+        lp = archive.video_file(root, local_path) if local_path else None
         if lp and not lp.exists():
             print(f"! {yid}: local_path {lp} missing on disk - "
                   + ("skipping" if local_only else "falling back to clip fetch"),

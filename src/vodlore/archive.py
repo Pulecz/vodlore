@@ -4,7 +4,7 @@ The cwd IS the archive (DESIGN.md "Archive layout"): no parent-directory walking
 `-C DIR` is the only escape hatch. Every error names the file and the fix.
 """
 
-import contextlib, difflib, errno, fcntl, os, re, struct, tomllib
+import contextlib, difflib, errno, fcntl, os, re, stat, struct, tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 
@@ -237,17 +237,41 @@ class Config:
     error_attempts: int = 5
 
 
+MAX_SETTINGS = 1 << 20                # bytes of a file with settings
+MAX_OWN = 256 << 20                   # bytes of a file that the database names; the captions of a long stream have about 15 MB
+
+
+def plain_bytes(path, most):
+    """What stands in a file that anybody may have made: no device, no pipe, nothing endless, or a ValueError."""
+    if not stat.S_ISREG(os.stat(path).st_mode):         # before it is opened: a pipe waits for somebody who writes
+        raise ValueError("it is no file")
+    with open(path, "rb") as f:
+        raw = f.read(most + 1)                          # what /proc shows says that it has no length
+    if len(raw) > most:
+        raise ValueError(f"it is larger than {most >> 20} MB")
+    return raw
+
+
+def read_settings(path):
+    """The settings in a TOML file, or an OSError or a ValueError. Some are read before anybody said whose archive it is (D-199)."""
+    try:
+        return tomllib.loads(plain_bytes(path, MAX_SETTINGS).decode("utf-8"))
+    except RecursionError as e:
+        raise ValueError("it is nested without an end") from e
+
+
 def load_config(path):
     """Parse vodlore.toml into a Config. Unknown keys/sections warn, never fail."""
     path = Path(path)
     try:
-        with open(path, "rb") as f:
-            raw = tomllib.load(f)
+        raw = read_settings(path)
     except FileNotFoundError:
         raise SystemExit(f"{path}: not found - not an archive? run `vodlore init .` "
                          f"(or point at one with -C DIR)")
     except tomllib.TOMLDecodeError as e:
         raise SystemExit(f"{path}: invalid TOML - {e}")
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"{path}: can not be read - {e}")
 
     for section, keys in raw.items():
         if section not in KNOWN_KEYS and section != "features":
@@ -433,7 +457,18 @@ def own_file(root, name):
     path = PurePath(name)
     if path.is_absolute() or ".." in path.parts or "\0" in str(path):
         raise PermissionError(errno.EPERM, "it lies outside of the archive")
-    return Path(root) / path
+    path = Path(root) / path
+    with contextlib.suppress(FileNotFoundError):         # whoever opens it says that
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_OWN:
+            raise OSError(errno.EINVAL, "it is no file" if not stat.S_ISREG(st.st_mode) else f"it is larger than {MAX_OWN >> 20} MB")
+    return path
+
+
+def video_file(root, name):
+    """Where the file of a video lies: a `local_path` counts from the archive, unless it is absolute (D-040). The
+    question about somebody else's archive and whoever cuts a clip ask here, so they mean the same file."""
+    return Path(root) / name
 
 
 def init_archive(directory=".", force=False, fts=True):

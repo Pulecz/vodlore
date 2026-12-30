@@ -11,7 +11,7 @@ file, or with no chapter in it, YouTube's are used again: they stay in data/info
 import hashlib, json
 from pathlib import Path
 
-from . import db, diary, moments, ui
+from . import archive, db, diary, moments, ui
 from .diary import Broken
 
 DIR = "data/chapters"
@@ -56,7 +56,7 @@ def write(conn, vid, rows):
 def youtubes(root, info_path):
     """What YouTube says, from the file that `fetch` left; [] when there is none."""
     try:
-        return of_info(db.read_info(Path(root) / info_path)) if info_path else []
+        return of_info(db.read_info(archive.own_file(root, info_path))) if info_path else []
     except (OSError, ValueError):
         return []
 

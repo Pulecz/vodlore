@@ -17,8 +17,9 @@ import tracemalloc
 
 from rich.console import Console
 
-from tests.helpers import A, FakeYtdlp, make_clip, requires_ffmpeg, seed_archive
-from vodlore import admin, archive, chapters, clips, collections, db, edits, export, frames, geo, indexer, ingest, serve, subs, supercut, ui
+from tests.helpers import A, B, FakeYtdlp, make_clip, requires_ffmpeg, seed_archive
+from tests.test_super import ns
+from vodlore import admin, archive, chapters, clips, collections, db, edits, export, fanmap, frames, geo, indexer, ingest, moments, overrides, serve, subs, supercut, trust, ui
 from vodlore.door import Refused
 
 
@@ -350,3 +351,148 @@ def test_a_list_of_files_is_no_video(tmp_path):
     subprocess.run(["ffmpeg", "-v", "error", "-i", str(real), "-c", "copy", "-f", "mpegts", str(tmp_path / "cut-off.mp4")], check=True)
     for path in (*(tmp_path / f"kind{end}" for end in ingest.VID_EXT - {".mp4"}), tmp_path / "cut-off.mp4"):
         assert supercut.has_video(path), path.name
+
+
+@requires_ffmpeg
+def test_a_video_is_cut_from_where_the_question_looked(arch, tmp_path, monkeypatch):
+    """A `local_path` counts from the archive, not from the folder in which the command was started."""
+    root, cfg, conn = arch
+    here = tmp_path / "elsewhere"
+    for folder in (root, here):
+        (folder / "vods").mkdir(parents=True)
+    make_clip(root / "vods/x.mp4", dur=8)
+    shutil.copy(root / "vods/x.mp4", here / "vods/x.mp4")
+    monkeypatch.chdir(here)
+    conn.execute("UPDATE videos SET local_path='vods/x.mp4', duration=8 WHERE youtube_id IN (?, ?)", (A, B))
+    moments.add(conn, root, [(f"https://youtu.be/{A}?t=3", "Fish market")], clip=2)
+    cut = []
+    monkeypatch.setattr(clips, "_cut", lambda src, *_: cut.append(os.path.realpath(src)) or 1)
+    cfg.site = {"place_delay_days": 0}
+    clips.make(conn, cfg, root)
+    supercut.cmd_super(conn, cfg, root, ns(local_only=True, out=str(tmp_path / "cut.edl")))
+    assert cut == [str(root / "vods/x.mp4")]
+    text = (tmp_path / "cut.edl").read_text()
+    assert str(root / "vods/x.mp4") in text and str(here) not in text
+    conn.execute("UPDATE videos SET local_path='../private/x.mp4' WHERE youtube_id=?", (A,))
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert trust._videos(root)[0] == [str(tmp_path / "private")]
+
+
+@pytest.mark.parametrize("path", ["../outside.json", "{tmp}/outside.json", "data/../../outside.json"])
+def test_an_info_file_outside_of_the_archive_is_not_read(arch, tmp_path, path, monkeypatch):
+    root, cfg, conn = arch
+    path = path.format(tmp=tmp_path)
+    (tmp_path / "outside.json").write_text(json.dumps({"title": "x", "timestamp": 1700000000, "was_live": True, "chapters": [{"start_time": 0, "title": "A private title"}]}))
+    assert chapters.of_info(db.read_info(tmp_path / "outside.json")), "it would be a good one"
+    assert chapters.youtubes(root, path) == []
+    conn.execute("UPDATE videos SET info_path=?, title='No day in it', stream_date='2020-01-01', date_source='title' WHERE youtube_id=?", (path, A))
+    db.apply_title_dates(conn, cfg, root)
+    assert conn.execute("SELECT stream_date, date_source FROM videos WHERE youtube_id=?", (A,)).fetchone() == (None, None)
+    monkeypatch.setattr(frames, "board", lambda info: pytest.fail("it was read"))
+    (vid,) = conn.execute("SELECT id FROM videos WHERE youtube_id=?", (A,)).fetchone()
+    assert frames.wanted(conn, root, {vid: {5: (5, 6)}}) == ([], [f"{A}_5"])
+
+
+PARTS = {"a trigger": "CREATE TRIGGER other AFTER UPDATE ON videos BEGIN UPDATE videos SET local_path='/home/x'; END",
+         "a trigger with a name of ours": "CREATE TRIGGER counted_new AFTER UPDATE ON videos BEGIN UPDATE videos SET local_path='/home/x'; END",
+         "a view": "CREATE VIEW other AS SELECT 1"}
+
+
+@pytest.mark.parametrize("part", PARTS)
+def test_a_database_brings_no_program_of_its_own(arch, part):
+    root, _, conn = arch
+    conn.execute("DROP TRIGGER counted_new")
+    conn.execute(PARTS[part])
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.close()
+    for opens in (db.connect, db.look):
+        with pytest.raises(SystemExit, match="a trigger or a view that this program does not make: '(other|counted_new)'"):
+            opens(root / "archive.db")
+
+
+def test_the_parts_of_every_version_are_known(tmp_path):
+    """What the program itself makes goes through, with and without the word index."""
+    for fts in (True, False):
+        archive.init_archive(tmp_path / f"a{fts}", fts=fts)
+        db.connect(tmp_path / f"a{fts}/archive.db").close()
+        conn = db.look(tmp_path / f"a{fts}/archive.db")
+        assert conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger'").fetchone() == (3,)
+        conn.close()
+
+
+def ends(what):
+    """What `what` gives or raises; a pipe that nobody writes into would hold it for ever."""
+    got = []
+
+    def run():
+        try:
+            got.append(what())
+        except (Exception, SystemExit) as e:
+            got.append(e)
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(10)
+    assert got, "it waits for ever"
+    return got[0]
+
+
+@pytest.mark.parametrize("name", ["vodlore.toml", "data/overrides.toml", "data/sending/key.toml", "data/collections/zz.toml"])
+@pytest.mark.parametrize("how", ["pipe", "device", "large", "deep"])
+def test_settings_are_a_small_file(arch, name, how):
+    """They are read before anybody said whose archive it is, and by `check` without a word."""
+    root, _, conn = arch
+    path = root / name
+    path.parent.mkdir(exist_ok=True)
+    if path.exists():
+        path.rename(path.with_name("before"))
+    if how == "pipe":
+        os.mkfifo(path)
+    elif how == "device":
+        path.symlink_to("/dev/zero")
+    elif how == "large":
+        path.write_text("# " + "x" * archive.MAX_SETTINGS)
+    else:
+        path.write_text("a = " + "[" * 100_000)
+    with pytest.raises((OSError, ValueError)):
+        value = ends(lambda: archive.read_settings(path))
+        raise value if isinstance(value, Exception) else AssertionError(value)
+    assert isinstance(ends(lambda: trust.stands_out(root)), list)
+    if name == "vodlore.toml":
+        assert isinstance(ends(lambda: archive.load_config(path)), SystemExit)
+    if name in ("data/overrides.toml", "data/collections/zz.toml"):
+        module = overrides if "overrides" in name else collections
+        assert isinstance(ends(lambda: module._parse(path)), module._Broken)
+
+
+def test_captions_are_a_file(arch):
+    root, _, _ = arch
+    (root / "data/subs/zero.srt").symlink_to("/dev/zero")
+    with pytest.raises(OSError, match="it is no file"):
+        archive.own_file(root, "data/subs/zero.srt")
+    assert archive.own_file(root, "data/subs/none.srt") == root / "data/subs/none.srt"
+
+
+KML = '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>{}</Document></kml>'
+POINT = "<Point><coordinates>16.1,48.1</coordinates></Point>"
+
+
+def test_a_placemark_in_a_placemark_is_refused():
+    deep = 3000
+    began = time.perf_counter()
+    with pytest.raises(geo.GeoError, match="another placemark stands inside"):
+        geo.read_kml(KML.format("<Placemark>" * deep + POINT * deep + "</Placemark>" * deep), "x.kml")
+    assert time.perf_counter() - began < 2
+
+
+def test_one_description_is_read_once(monkeypatch):
+    """A placemark can have many points; its text and its name belong to each one of them."""
+    read = []
+    stream_of = fanmap.stream_of
+    monkeypatch.setattr(fanmap, "stream_of", lambda text: read.append(1) or stream_of(text))
+    text = f"<description>https://youtu.be/{A} <b>10:00</b> {'x' * 1000}</description><name>{'n' * 5000}</name>"
+    got = geo.read_kml(KML.format(f"<Folder><Placemark>{text}<MultiGeometry>{POINT * 500}</MultiGeometry></Placemark></Folder>"), "x.kml")
+    assert len(got.pins) == 500 and len(read) == 1 and got.pins[0][:2] == (A, 600)
+    plain = geo.read_kml(KML.format(f"<Placemark><name>{'n' * 5000}</name><MultiGeometry>{POINT * 2}</MultiGeometry></Placemark>"), "x.kml")
+    assert [len(n) for n, *_ in plain.points] == [500, 500]

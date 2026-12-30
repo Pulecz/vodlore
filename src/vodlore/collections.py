@@ -10,7 +10,7 @@ sync appends commented lines and never touches curated entries.
 import datetime, difflib, json, re, time, tomllib
 from pathlib import Path
 
-from . import db, diary, ui
+from . import archive, db, diary, ui
 from .fetch import RateLimitHalt, is_bot_challenge, run_ytdlp
 from .tokenizer import fold
 
@@ -130,15 +130,15 @@ def absent_of(conn, data):
 
 def _parse(path):
     try:
-        return parse_text(path.read_text(encoding="utf-8"))
-    except UnicodeDecodeError as e:
+        return parse_text(archive.plain_bytes(path, archive.MAX_SETTINGS).decode("utf-8"))        # `check` reads it without a yes
+    except ValueError as e:
         raise _Broken(f"invalid TOML - {e}")
 
 
 def parse_text(text):
     try:
         raw = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as e:
+    except (tomllib.TOMLDecodeError, RecursionError) as e:
         raise _Broken(f"invalid TOML - {e}")
     for k in raw:
         if k not in KNOWN_KEYS:

@@ -124,6 +124,26 @@ def test_the_last_option_is_not_cut_off(copied):
     assert len(trust.stands_out(root)) == 15 and trust.stands_out(root)[-1].endswith(": --exec"), "however many stand before it"
 
 
+def test_a_long_option_is_shown_to_its_end(copied, monkeypatch, capsys):
+    root, _ = copied
+    option = "--print " + "x" * 700 + " --exec the-end"
+    (root / "vodlore.toml").write_text(f"[ytdlp]\nextra_args = [\"{option}\"]\n")
+    assert trust.stands_out(root)[0].endswith(option)
+    says(monkeypatch, "no")
+    with pytest.raises(SystemExit):
+        trust.ask(root)
+    said = capsys.readouterr().out
+    assert option in said.replace("\n      ", "") and max(map(len, said.splitlines())) <= trust.WIDE + 10
+
+
+def test_every_folder_with_videos_is_named(copied, tmp_path):
+    root, _ = copied
+    (root / "vodlore.toml").write_text("")
+    (root / "data/overrides.toml").write_text("".join(f'[videos.v{n:010}]\nlocal_path = "{tmp_path}/f{n:02}/x.mp4"\n' for n in range(15)))
+    said = trust.stands_out(root)
+    assert len(said) == 15 and said[-1].endswith("/f14") and not any("more" in x.rsplit(":", 1)[1] for x in said)
+
+
 def test_who_gets_the_list_of_the_team_is_named(copied):
     root, _ = copied
     (root / "vodlore.toml").write_text("")

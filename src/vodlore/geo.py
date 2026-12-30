@@ -128,6 +128,11 @@ def _xml_root(raw, name):
         raise GeoError(f"{name}: not valid XML ({e})")
 
 
+def _short(text):
+    """A name in a map file. It is said again for each line and point it belongs to, so a book is no name."""
+    return str(text or "").strip()[:500]
+
+
 def read_gpx(raw, name):
     out, root = Parsed(), _xml_root(raw, name)
     if _local(root.tag) != "gpx":
@@ -136,7 +141,7 @@ def read_gpx(raw, name):
     def text_of(el, child):
         for c in el:
             if _local(c.tag) == child:
-                return (c.text or "").strip()
+                return _short(c.text)
         return ""
 
     def pt(el, where):
@@ -175,8 +180,11 @@ def read_kml(raw, name):
     folder_of = {pm: f for f in root.iter() for pm in f if _local(pm.tag) == "Placemark"}
     folders = {}         # a folder -> its points with what is written on them
     for pm in (e for e in root.iter() if _local(e.tag) == "Placemark"):
-        pm_name = next(((c.text or "").strip() for c in pm if _local(c.tag) == "name"), "")
+        pm_name = next((_short(c.text) for c in pm if _local(c.tag) == "name"), "")
         where = f"{name}: placemark {pm_name!r}"
+        if any(_local(e.tag) == "Placemark" for e in pm.iter() if e is not pm):       # its points would count once for each one around it
+            raise GeoError(f"{where}: another placemark stands inside of it, and KML has no such thing")
+        text = next(("".join(c.itertext()) for c in pm if _local(c.tag) == "description"), "")       # once, however many points it has
         found = False
         for geom in pm.iter():
             kind = _local(geom.tag)
@@ -190,7 +198,6 @@ def read_kml(raw, name):
                 raise GeoError(f"{where}: a Point with {len(pts)} coordinates")
             else:
                 out.points.append((pm_name, *pts[0]))
-                text = next(("".join(c.itertext()) for c in pm if _local(c.tag) == "description"), "")
                 folders.setdefault(folder_of.get(pm), []).append((pm_name, text, *pts[0]))
             found = True
         if not found:
@@ -223,7 +230,7 @@ def read_geojson(data, name):
         props = f.get("properties") or {}
         if not isinstance(geom, dict) or not isinstance(props, dict) or not isinstance(geom.get("coordinates") or [], list):
             raise GeoError(f"{name}: feature {i} is not built as GeoJSON")
-        fname = str(props.get("name") or "").strip()
+        fname = _short(props.get("name"))
         where = f"{name}: feature {i} {fname!r}"
         kind, coords = geom.get("type"), geom.get("coordinates")
 
