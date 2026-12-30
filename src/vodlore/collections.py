@@ -239,7 +239,7 @@ def seed(conn, cfg, root, slug, playlist=None, date_range=None, title_match=None
 
 def _playlist_candidates(conn, url, adopt, ytdlp, cfg, now):
     code, out, err = run_ytdlp(["--flat-playlist", "--dump-json",
-                                *cfg.extra_args, url], ytdlp)
+                                *cfg.extra_args, "--", url], ytdlp)
     if code != 0:
         if is_bot_challenge(err):
             raise RateLimitHalt(1)

@@ -4,7 +4,11 @@ The package installs from src/ (uv editable); tests import `vodlore.*` directly.
 Pure-logic tests use tiny committed fixtures (tests/fixtures/); the few media tests
 generate synthetic clips with ffmpeg (see tests/helpers.py)."""
 
+import atexit
+import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -14,6 +18,8 @@ from vodlore import pictures
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path.insert(0, str(ROOT))  # so `from tests.helpers import ...` works everywhere
+os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="vodlore-state-")      # which archives were opened before, never the operator's own list
+atexit.register(shutil.rmtree, os.environ["XDG_STATE_HOME"], ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

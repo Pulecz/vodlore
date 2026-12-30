@@ -633,6 +633,18 @@ run. Both servers for this computer hold their port of `::1`, since a browser th
 `localhost` asks there first. Whether git holds a private file is read from the entries of
 its index, in all of its versions.
 
+**One question for each archive (D-199)** `[built 2026-12-30: T-151]`. The settings of an
+archive go to yt-dlp, which has options that start programs, and a link in it leads a write
+wherever it points. Both are wanted in an own archive. So the first command that fetches,
+writes or deletes, the desk and the setup page ask once: is it yours, or from somebody you
+trust? Beside it stand `extra_args`, a cookies line, addresses that are not `https://`, and
+links that lead out. The yes lies outside of the archive, by its real path, in
+`~/.local/state/vodlore/`. Without a terminal the command stops and names `vodlore trust`.
+Search and the other commands that read ask nothing; `cli.READS` lists them, so a new
+command asks. `init` answers for the archive it makes. Also after a yes: a name from the
+database that leads out of `site/` ends the export, a stream id that YouTube would not give
+ends every command, and an address stands behind `--`.
+
 **Operational reality** (pacing model proven in another tool): YouTube
 throttles yt-dlp - the subtitle endpoint hardest. Rules that keep runs healthy:
 
@@ -3506,6 +3518,7 @@ the dates of the revision that locked them.
 | D-196 | 2026-12-29 | What is said about hotels stays hidden for good in towns that the streamer came back to (more than 30 days between two streams within 10 km), and in streams whose town nobody wrote down. `[site] hold_returns`, on from the start | 15 | Owner, 2026-12-29 (Q-9): the same bed may be booked again, and a town that nobody knows can not be called safe. Against it: a tenth of the words leave the search, and the video on YouTube still has them. Ruled out: hiding only the later visits, since the first one names the same place; a list of towns kept by hand |
 | D-197 | 2026-12-29 | The game draws its ten in the export, for 30 days ahead, and a day once drawn never changes; one answers by a tap on a map, with points by distance, once a day | 17 | Owner, 2026-12-29: one set for everybody, people compare results, no endless game, and the tap. Ruled out: drawing in the page, because every export changed the ten; a table of the best, which needs a server; four names to choose from, which leaves nothing to compare but right and wrong. Against it: the answers of 30 days lie in a file that anybody can open |
 | D-198 | 2026-12-29 | An export removes the pictures on the page for the team only when something was taken out since they were made; the record of what they show is numbers in the database | 15 | With one sum over the whole site the first new stream removed them. Ruled out: a list beside the pictures, where a guess could be proved; keeping them for a number of days, which shows what was taken out |
+| D-199 | 2026-12-30 | Before the first command that fetches, writes or deletes, and before the desk opens, one question for each archive on each computer: is it yours, or from somebody you trust? | 9 | Owner, 2026-12-30, after the security review of 2026-12-29. Ruled out: a list of the options of yt-dlp that may pass and a look for links at every write, because the list ages and one place is forgotten; to forbid both, since an owner needs them. Against it: one yes for every archive, and a timer that runs before it ends with an error; another archive put in the same place is not asked about |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

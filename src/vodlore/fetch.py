@@ -226,7 +226,7 @@ def discover(conn, cfg, ytdlp="yt-dlp", now=None, many=False):
         before = len(seen)
         with console.status(f"discover: scanning {escape(url)} ..."):
             code, out, err = run_ytdlp(
-                ["--flat-playlist", "--dump-json", *cfg.extra_args, *cookie_args, url],
+                ["--flat-playlist", "--dump-json", *cfg.extra_args, *cookie_args, "--", url],
                 ytdlp)
         if code != 0:
             if is_bot_challenge(err):
@@ -365,7 +365,7 @@ def fetch(conn, cfg, root, limit=None, retry_none=False, retry_unavailable=False
                          "--ignore-no-formats-error", "--no-progress",
                          "-P", f"infojson:{root / 'data' / 'info'}",
                          "-P", f"subtitle:{root / 'data' / 'subs'}",
-                         "-o", "%(id)s.%(ext)s", *cfg.extra_args, *cookie_args,
+                         "-o", "%(id)s.%(ext)s", *cfg.extra_args, *cookie_args, "--",
                          f"https://www.youtube.com/watch?v={yid}"]
             code, out, err = run_ytdlp(
                 ["--write-auto-subs", "--sub-langs", cfg.sub_lang,
@@ -608,7 +608,7 @@ def fetch_clip(cfg, root, yid, a, b, ytdlp="yt-dlp", on_progress=None):
         ["--download-sections", f"*{a}-{b}", "--force-keyframes-at-cuts",
          "-f", clip_format(cfg.max_height), "--no-progress",
          "-P", str(root / "data" / "clips"), "-o", f"{yid}_{a}-{b}.%(ext)s",
-         *cfg.extra_args, *_cookie_args(cfg),
+         *cfg.extra_args, *_cookie_args(cfg), "--",
          f"https://www.youtube.com/watch?v={yid}"], on_line, ytdlp)
     blob = err + "\n" + out
     if code != 0:

@@ -9,7 +9,7 @@ stream_date) - overrides win everywhere, including here.
 import collections, concurrent.futures, contextlib, gc, json, os, shutil, subprocess, sys, zlib
 from pathlib import Path
 
-from . import fixes, geo, nights, translate
+from . import fixes, geo, nights, translate, trust
 from .ui import warn
 
 EFF_DATE = "COALESCE(date_override, stream_date)"
@@ -353,6 +353,8 @@ def check(root, cfg=None):
 
     for sentence in archive.git_tells(root):
         warn("git", sentence)
+    if not trust.known(root):
+        warn("trust", "not opened on this computer yet: the first command that writes asks whether it is yours, and a timer stops there. `vodlore trust` says it before")
 
     for tool, needed_for in (("yt-dlp", "discover/fetch + clip fetch"),
                              ("ffmpeg", "supercut")):

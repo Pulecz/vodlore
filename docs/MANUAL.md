@@ -73,6 +73,20 @@ After init, run `vodlore setup`, or open `vodlore.toml` and set the channel by h
 urls = ["https://www.youtube.com/@YourStreamerVods/streams"]
 ```
 
+### `vodlore trust`
+
+An archive is more than data: its settings can make yt-dlp start programs, and a link in it
+can lead a write out of the folder. So the first command that fetches, writes or deletes in an
+archive that this computer does not know asks once whether it is yours, or from somebody you
+trust. It shows what is unusual in it: extra options for yt-dlp, a cookies line, addresses that
+do not begin with `https://`, and links that lead out. `vodlore search`, `status`, `todo`,
+`check` and `serve` ask nothing.
+
+- An archive that you make with `vodlore init` is yours, without a question.
+- After you moved one, or copied it to another computer, the question comes once more.
+- **A timer can not answer.** It ends with an error until you ran `vodlore trust` once.
+- `vodlore trust --forget` takes it back. The answers lie in `~/.local/state/vodlore/`.
+
 ### `vodlore setup`
 
 Opens a page in your browser that asks, in six short steps, for the settings worth a
@@ -1804,7 +1818,7 @@ machine, move the folder:
 
 ```
 mv practice ~/archives/streamer
-cd ~/archives/streamer && vodlore check
+cd ~/archives/streamer && vodlore trust && vodlore check
 ```
 
 Video ids, subtitles, the word index and the exported site all come along;

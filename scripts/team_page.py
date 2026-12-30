@@ -22,7 +22,7 @@ import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from vodlore import cli, db, nights, serve, shots, takeout  # noqa: E402
+from vodlore import cli, db, nights, serve, shots, takeout, trust  # noqa: E402
 from vodlore.archive import load_config  # noqa: E402
 from vodlore.fetch import DAYS_GONE  # noqa: E402
 from vodlore.geo import PLACE_DELAY_DAYS, hold_days  # noqa: E402
@@ -256,6 +256,7 @@ def main(argv=None):
     ap.add_argument("--word", default="soup", help="the word of the search picture")
     ap.add_argument("--no-pictures", action="store_true", help="only the text, the pictures stay as they are")
     args = ap.parse_args(argv)
+    trust.ask(args.archive)
     cfg = load_config(args.archive / "vodlore.toml")
     if not nights.on(cfg) or not cfg.site.get("hold_minutes", True) or cfg.site.get("keep_removed"):
         raise SystemExit("team_page: this archive has a protection switched off that the page promises")

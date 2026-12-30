@@ -107,6 +107,11 @@ def _holds(path, data):
         return False
 
 
+def is_name(rel):
+    """Whether this is a name of a file below site/. Names are made of words, languages and numbers of the database."""
+    return isinstance(rel, str) and bool(rel) and not {"", ".", ".."} & set(rel.split("/")) and "\0" not in rel
+
+
 class Writer:
     """sha-gated emit + export_state bookkeeping + optional .gz siblings + dry-run.
 
@@ -121,7 +126,7 @@ class Writer:
         self.verify = verify
         self.state, strange = {}, []
         for path, sha in conn.execute("SELECT path, sha1 FROM export_state").fetchall():
-            if isinstance(path, str) and path and not {"", ".", ".."} & set(path.split("/")) and "\0" not in path:
+            if is_name(path):
                 self.state[path] = sha
             else:                          # an archive from somebody else: its rows say which files may be deleted
                 strange.append(path)
@@ -130,10 +135,15 @@ class Writer:
         self.generated, self.wrote, self.would = set(), 0, []
         self.pending = []
 
+    def _named(self, rel):
+        if not is_name(rel):
+            raise SystemExit(f"archive.db: {str(rel)[:80]!r} would lead out of site/. This program writes no such name. Is this archive from somebody else?")
+        self.generated.add(rel)
+
     def emit(self, rel, data):
         if isinstance(data, str):
             data = data.encode("utf-8")
-        self.generated.add(rel)
+        self._named(rel)
         sha = hashlib.sha1(data).hexdigest()
         if self.gz:
             self.generated.add(rel + ".gz")
@@ -172,7 +182,7 @@ class Writer:
         is the cost the sha gate exists to avoid (D-047). No .gz sibling."""
         st = Path(src).stat()
         ident = f"file:{st.st_ino}:{st.st_size}:{st.st_mtime_ns}"
-        self.generated.add(rel)
+        self._named(rel)
         if self.dry:
             if self.state.get(rel) != ident:
                 self.would.append(("write", rel))

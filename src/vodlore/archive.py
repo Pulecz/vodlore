@@ -416,7 +416,7 @@ def init_archive(directory=".", force=False, fts=True):
     archive (vodlore.toml / archive.db present = hard stop even with force).
     Never runs git - the .gitignore is a convenience for the admin's own repo.
     """
-    from . import db  # local import: db pulls sqlite3, keep archive.py light
+    from . import db, trust  # local import: db pulls sqlite3, keep archive.py light
 
     root = Path(directory).resolve()
     with public():                       # a web server on this computer goes through it to site/
@@ -447,6 +447,8 @@ def init_archive(directory=".", force=False, fts=True):
                     "created without the FTS accelerator (search stays identical, "
                     "just a bit slower at scale)")
     conn.close()
+    if not trust.stands_out(root):       # with --force there may be files of somebody else in it
+        trust.remember(root)
 
     print(f"initialized archive in {root}")
     print("  vodlore.toml   your settings. `vodlore setup` asks for them on a page in the browser;")

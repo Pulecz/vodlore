@@ -11,7 +11,7 @@ from pathlib import Path
 from . import __version__, archive, collections as collections_mod, db
 from . import export as export_mod, fetch as fetch_mod, geo, indexer, ingest as ingest_mod
 from . import clips, frames, listen, moments, nights, pictures, places, reading, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, translate, twitch
-from . import happened, recap, sending, settle, ui
+from . import happened, recap, sending, settle, trust, ui
 
 
 def cmd_super(args):
@@ -378,6 +378,14 @@ def cmd_serve(args):
     serve_mod.run(root / "site", port=args.port, lan=args.lan)
 
 
+def cmd_trust(args):
+    trust.command(archive.find_root(args.chdir), args.forget)
+
+
+# These read, or have no archive yet. Every other one, a new one too, first asks whose archive this is (D-199).
+READS = {cmd_init, cmd_subs, cmd_search, cmd_status, cmd_videos, cmd_todo, cmd_check, cmd_serve, cmd_takeout_suggest, cmd_trust}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="vodlore")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -701,8 +709,14 @@ def main(argv=None):
                     help="list would-write/would-delete, write nothing")
     ex.set_defaults(func=cmd_export)
 
+    tt = sub.add_parser("trust", help="say that this archive is yours, or from somebody you trust; asked once on each computer")
+    tt.add_argument("--forget", action="store_true", help="take that back")
+    tt.set_defaults(func=cmd_trust)
+
     args = ap.parse_args(argv)
     with archive.private(), ui.plain_output():
+        if args.func not in READS or getattr(args, "lan", False):       # to everybody in the house goes what a link in it leads to
+            trust.ask(archive.find_root(args.chdir))
         args.func(args)
 
 

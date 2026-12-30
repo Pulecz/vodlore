@@ -25,7 +25,7 @@ def test_migrate_v1_to_current_preserves_data(tmp_path):
     conn = sqlite3.connect(p)
     conn.executescript(db.MIGRATIONS[0])
     conn.execute("PRAGMA user_version = 1")
-    conn.execute("INSERT INTO videos (youtube_id, title) VALUES ('A', 'keep me')")
+    conn.execute("INSERT INTO videos (youtube_id, title) VALUES ('AAAAAAAAAAA', 'keep me')")
     conn.commit()
     conn.close()
     conn = db.connect(p)  # auto-migrates v1 -> current

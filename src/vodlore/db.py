@@ -348,6 +348,11 @@ def connect(path):
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
     migrate(conn)
+    # An id becomes the name of files. SQLite's length() of a text ends at a zero byte, so the bytes are counted.
+    (strange,) = conn.execute("SELECT COUNT(*) FROM videos WHERE LENGTH(CAST(youtube_id AS BLOB)) IS NOT 11 OR youtube_id GLOB '*[^-A-Za-z0-9_]*'").fetchone()
+    if strange:
+        conn.close()
+        raise SystemExit(f"{path}: {strange} stream(s) with an id that YouTube does not give. This program writes none. Is this archive from somebody else?")
     return conn
 
 

@@ -3,7 +3,7 @@
 - **Date:** 2026-12-30
 - **Commits:** this commit, and those after it that name this entry
 - **Tier:** 2
-- **Decisions:** none
+- **Decisions:** D-199
 
 ## What + why
 **A row of the Words page** is one line on a computer again. The button of a helper took a
@@ -12,7 +12,13 @@ points at it or reaches it with the keyboard. What was said keeps its room, and 
 cut.
 The name of the site leads to the first page, on every page.
 
+**An archive that this computer does not know** is asked about once, before anything is
+fetched, written or deleted: is it yours, or from somebody you trust? Its settings go to a
+downloader that can start programs, and a link in it leads a write wherever it points. The
+answer lies outside of the archive. `vodlore trust` gives it before a timer runs.
+
 ## Key files walked
+- `src/vodlore/trust.py` - `stands_out` looks, `ask` asks.
 - `site/app.css` - the grid of `.rows`.
 
 ## Assumptions + risks  (the postmortem ledger)
