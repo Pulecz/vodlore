@@ -84,6 +84,11 @@ def test_from_a_visitor_to_the_desk_and_away(page, people, front, arch):  # noqa
         page.click("#feedback-sweep")
         page.locator("#feedback-none").wait_for()
         assert page.locator("#feedback-count").inner_text() == "" and page.log["errors"] == page.log["failed"] == []
+        ben.route("**/send/feedback", lambda r: r.fulfill(status=429, content_type="text/html", body="<h1>429 Too Many Requests</h1>"))
+        ben.locator(f"{BOX} textarea").fill("The seventh in a minute")
+        ben.locator(f"{BOX} button.go").click()
+        ben.get_by_text("Too many at once. Try again.").wait_for()
+        ben.unroute("**/send/feedback")
         front.down()
         page.get_by_role("button", name="Look again").click()
         page.locator("#said", has_text="the program does not run").wait_for()

@@ -3081,6 +3081,10 @@ after a day; "Put all without a login away" takes what was there when the list w
 nothing that came later. What nobody reads goes after 180 days. The desk asks with its key,
 through the door of the sync, and reads the answer like a stranger's file.
 
+It runs on the owner's server since 2026-12-30. There the limits count a home and not an
+address, since with IPv6 one person has a whole network of them; and a refusal by the limit
+is a page of the web server, so the box says "Too many at once" by the status alone.
+
 ## 28. Countries, towns and ideas (D-164 to D-188) `[built 2026-12-29, without what
 members send]`
 

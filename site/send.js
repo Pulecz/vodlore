@@ -22,7 +22,7 @@ async function askTeam(what, body, proof) {
   let r, said;
   try {
     r = await fetch(`send/${what}`, { signal: AbortSignal.timeout(ANSWER_IN), ...(body ? { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), headers: proof ? { "X-Proof": proof } : {} } : {}) });
-    said = await r.json();
+    said = r.status === 429 ? { error: "Too many at once. Try again." } : await r.json();          // that one comes from the web server, as a page
   } catch (_) {
     throw new NotNow(say("There is no answer now. Try again later."));
   }
