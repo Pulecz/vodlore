@@ -259,14 +259,15 @@ function mountPage(meta, page, collections) {
   tab.hidden = !meta.recap;                        // "Series" for a channel that does not travel
   tab.textContent = say(Object.values(collections).some((c) => c.kind === "trip") ? "Trips" : "Series");
   document.getElementById("nav-years").hidden = !meta.years;
+  document.getElementById("nav-stats").hidden = Boolean(meta.years);       // the page of the years has its numbers
   document.getElementById("nav-map").hidden =
     !meta.countries && !Object.values(collections).some((c) => c.has_geo);
   const title = meta.site.title || say("Archive");
   document.title = page ? `${say(page)} — ${title}` : title;
   document.getElementById("site-title").textContent = title;
-  const footer = document.getElementById("site-footer"), who = meta.site.made_by;
+  const footer = document.getElementById("site-footer"), who = meta.site.made_by, own = document.getElementById("elsewhere");
   footer.replaceChildren(...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go? Tell {name}.", { name: who })]
-    .filter(Boolean).map((line) => elem("p", "", line)));
+    .filter(Boolean).map((line) => elem("p", "", line)), ...(own ? [own] : []));
   footer.hidden = !footer.childElementCount;
   mountThemeToggle(document.getElementById("theme-toggle"));
   if (features.random !== false && (meta.moments || meta.chapters)) mountRandom(meta);
@@ -357,6 +358,35 @@ function pageLink(href, text) {
   return a;
 }
 
+// The links with `data-here` inside `host` stay on the page: `turn` draws what the address says now, and the
+// browser's own arrows work. Keyboard and screen reader go on at the new heading.
+function staysHere(host, turn) {
+  let at = location.search;
+  const go = () => {
+    at = location.search;
+    turn();
+  };
+  host.addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-here]");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;        // a tab of its own
+    e.preventDefault();
+    history.pushState(null, "", a.href);
+    go();
+    scrollTo(0, 0);
+    const head = [...host.querySelectorAll("h2")].find((h) => h.checkVisibility());
+    if (head) head.tabIndex = -1, head.focus({ preventScroll: true });
+  });
+  addEventListener("popstate", () => { if (location.search !== at) go(); });      // a link inside the page says so, too
+}
+
+// "<" or ">" as a drawing.
+function arrowSign(forward) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, x] of Object.entries({ width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": "true" })) s.setAttribute(k, x);
+  s.innerHTML = `<path d="${forward ? "M5.5 2.5 11 8l-5.5 5.5" : "M10.5 2.5 5 8l5.5 5.5"}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>`;
+  return s;
+}
+
 // A link into a video at a second. It opens its own tab, so the page keeps its place.
 function videoLink(v, t, className, text) {
   const a = elem("a", v.rm ? `${className} dead` : className, text);
@@ -402,6 +432,15 @@ function sizedPicture(id, v, sizes) {
   return img;
 }
 
+// The picture of one second, 320 x 180: there is no larger one.
+function pictureAt(id, t) {
+  const img = elem("img");
+  img.alt = "";
+  img.loading = "lazy";
+  img.src = `data/pictures/at/${id}_${Math.floor(t)}.jpg`;
+  return img;
+}
+
 // A chosen moment as a picture with its name on it. A press plays it here, or opens YouTube where
 // "Play here" is off. `own`: the picture of that second, small as it is, in the place of the stream's.
 function momentTile({ v: id, t, title, clip }, v, sizes, more, own = false) {
@@ -415,22 +454,39 @@ function momentTile({ v: id, t, title, clip }, v, sizes, more, own = false) {
   }
   what.append(elem("span", "", title));
   words.append(what, elem("span", "", more));
-  if (own) {
-    const img = elem("img");
-    img.alt = "";
-    img.loading = "lazy";
-    img.src = `data/pictures/at/${id}_${t}.jpg`;
-    tile.append(img);
-  } else if (v.pic) tile.append(sizedPicture(id, v, sizes));
+  if (own) tile.append(pictureAt(id, t));
+  else if (v.pic) tile.append(sizedPicture(id, v, sizes));
   tile.append(words);
   return tile;
 }
 
+function magnifier() {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, x] of Object.entries({ width: 16, height: 16, viewBox: "0 0 16 16", "aria-hidden": "true" })) s.setAttribute(k, x);
+  s.innerHTML = '<circle cx="6.8" cy="6.8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"></circle><path d="M10.6 10.6l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path>';
+  return s;
+}
+
+// A picture that plays its moment in this page, with a round sign on it; a link to YouTube where nothing can play
+// here. `own`: the site has a picture of that second; `sizes`: how wide it is drawn; the rest is for openPlayer.
+function playPicture(id, v, t, title, { own = false, sizes = "128px", ...more } = {}) {
+  const plays = playButton(v, t, title, false, more), b = plays || videoLink(v, t, "", ""), sign = playSign(elem("span", "play-round"));
+  b.className = "play-pic";
+  if (!plays) b.setAttribute("aria-label", say("Open at {time}", { time: fmtTs(t) }));
+  b.replaceChildren(sign);
+  if (own) b.prepend(pictureAt(id, t));
+  else if (v.pic) b.prepend(sizedPicture(id, v, sizes));
+  return b;
+}
+
 // What the index knows of a word: [count, slug, number of videos] | [video ids] | null. At most ONE
-// of the candidate files exists (split xor unsplit); the last one stays for the next letter typed.
+// of the candidate files exists (split xor unsplit), and meta.json says which; the last one stays for the
+// next letter typed.
 const shardFiles = new Map();
 async function shardEntry(word, base = "words/") {
+  const there = known.meta.index?.[base];        // the letters that have a file; a meta.json from before 0.6.0 does not say
   for (const name of shardNames(word)) {
+    if (there && !there.includes(name.slice("index-".length))) continue;
     const url = `${base}${name}.json`;
     if (!shardFiles.has(url)) {
       if (shardFiles.size > 7) shardFiles.delete(shardFiles.keys().next().value);
@@ -584,9 +640,12 @@ function mountRandom(meta) {
     const again = elem("button", "", say("Another one"));
     again.type = "button";
     again.addEventListener("click", () => b.click());
-    foot.append(videoLink(v, m.t, "", say("Open at {time}", { time: fmtTs(m.t) })), playButton(v, m.t, m.title, true), keepButton(v, m.t, m.title), copyButton(v, m.t, m.title), again,
+    const shown = v.pic || m.at, more = [v.date && longDay(v.date), streamName(v).name].filter(Boolean).join(" - ");
+    foot.append(videoLink(v, m.t, "", say("Open at {time}", { time: fmtTs(m.t) })), shown ? "" : playButton(v, m.t, m.title, true), keepButton(v, m.t, m.title), copyButton(v, m.t, m.title), again,
       suggestButton(v, m.t, m.title));
-    text.append(elem("h3", "", m.title), elem("div", "side-meta", [v.date, streamName(v).name].filter(Boolean).join(" - ")), foot);
+    if (shown) box.append(momentTile({ v: m.id, t: m.t, title: m.title }, v, "360px", more, Boolean(m.at)));
+    else text.append(elem("h3", "", m.title), elem("div", "side-meta", more));
+    text.append(foot);
     box.appendChild(text);
     again.focus({ preventScroll: true });
   });
@@ -657,7 +716,9 @@ function keepsNothing() {
 function keptList() {
   const list = kept("list", {});
   const good = (i) => i && /^[\w-]{11}$/.test(i.y) && Number.isInteger(i.t) && Number.isInteger(i.s);
-  return { name: String(list.name || ""), items: Array.isArray(list.items) ? list.items.filter(good) : [] };
+  // `n`: what was said there, for a line that was kept from Words; it stays in this browser
+  const plain = ({ y, t, s, n }) => ({ y, t, s, ...(typeof n === "string" && n && { n: oneLine(n, LIST_NAME) }) });
+  return { name: String(list.name || ""), items: Array.isArray(list.items) ? list.items.filter(good).map(plain) : [] };
 }
 
 const listed = (list, v, t) => list.items.findIndex((i) => i.y === v.yt && i.t === Math.floor(t));
@@ -673,7 +734,8 @@ function keepButton(v, t, title, seconds) {
     b.setAttribute("aria-label", say(on ? "Kept in my list: {title}, {time}" : "Keep in my list: {title}, {time}", { title, time: fmtTs(t) }));
     b.innerHTML = `<svg width="10" height="12" viewBox="0 0 10 12" aria-hidden="true"><path d="M1.5 1h7v10L5 8 1.5 11z" ` +
       `fill="${on ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.4"></path></svg>`;
-    b.append(say(on ? "Kept" : "Keep"));
+    b.append(elem("span", "", say(on ? "Kept" : "Keep")));
+    b.title = say(on ? "in my list" : "keep it in my list");
   };
   b.addEventListener("click", () => {
     const list = keptList(), at = listed(list, v, t);
@@ -688,6 +750,13 @@ function keepButton(v, t, title, seconds) {
   return b;
 }
 document.addEventListener("kept-list", () => { for (const b of document.querySelectorAll("button.keep")) b.show(); });
+
+// Puts moments into a list, each once and no more than it holds; says how many of them are in it now.
+function addMoments(list, items) {
+  const there = (i) => list.items.some((o) => o.y === i.y && o.t === i.t);
+  for (const i of items) if (list.items.length < LIST_MOST && !there(i)) list.items.push(i);
+  return items.filter(there).length;
+}
 
 // Hands the reader a file that this page made; nothing leaves the browser.
 function saveFile(name, what, kind = "json") {
@@ -715,7 +784,8 @@ function closePlayer() {
   if (opener.isConnected) opener.focus();
 }
 
-function openPlayer(v, t, title, opener) {
+// `change`: what "Suggest a change" gets for a chosen moment (changeButton); `seconds`: how long that one is.
+function openPlayer(v, t, title, opener, more = {}) {
   // pressed inside the box itself: give the keyboard back to what opened that
   const box = openBox("Player", say("{title}, from {time}", { title, time: fmtTs(t) }),
     player && player.box.contains(opener) ? player.opener : opener);
@@ -728,18 +798,23 @@ function openPlayer(v, t, title, opener) {
     `?autoplay=1&start=${Math.floor(t || 0)}`;
   const foot = elem("div", "player-foot");
   foot.append(elem("span", "", say("Plays from YouTube, which sees your visit.")),
-    videoLink(v, t, "", say("Open in a new tab")), keepButton(v, t, title), copyButton(v, t, title, true), suggestButton(v, t, title));
+    videoLink(v, t, "", say("Open in a new tab")), ...playerButtons(v, t, title, more));
   box.append(frame, foot);
 }
 
 // An own clip (`src`) in the place of YouTube, with sound.
-function openClip(v, t, title, src, opener) {
+function playerButtons(v, t, title, { change = null, seconds = 0 } = {}) {
+  return [keepButton(v, t, title, seconds), copyButton(v, t, title, true),
+    change ? changeButton(say("Suggest a change"), change, (b) => b.closest(".player")) : suggestButton(v, t, title)];
+}
+
+function openClip(v, t, title, src, opener, more = {}) {
   const box = openBox("Player", title, opener);
   const clip = elem("video");
   clip.controls = clip.autoplay = clip.playsInline = true;
   clip.src = src;
   const foot = elem("div", "player-foot");
-  foot.append(videoLink(v, t, "", say("Open the stream here")), keepButton(v, t, title), copyButton(v, t, title, true), suggestButton(v, t, title));
+  foot.append(videoLink(v, t, "", say("Open the stream here")), ...playerButtons(v, t, title, more));
   box.append(clip, foot);
 }
 
@@ -753,7 +828,7 @@ function playSign(b) {
   return b;
 }
 
-function playButton(v, t, title, label = false) {
+function playButton(v, t, title, label = false, more = {}) {
   if (!v || !v.yt || v.rm || features.play_here === false) return "";
   const b = elem("button", "play");
   b.type = "button";
@@ -761,7 +836,7 @@ function playButton(v, t, title, label = false) {
   b.setAttribute("aria-label", say("Play here: {title}, {time}", { title, time: fmtTs(t) }));
   playSign(b);
   if (label) b.append(say("Play here"));
-  b.addEventListener("click", () => openPlayer(v, t, title, b));
+  b.addEventListener("click", () => openPlayer(v, t, title, b, more));
   return b;
 }
 

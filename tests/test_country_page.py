@@ -173,10 +173,87 @@ def test_two_fingers_zoom(browser, lands):  # noqa: F811
 
 def test_a_country_that_nobody_saw(page, lands):  # noqa: F811
     go(page, lands, "country.html?c=gl")
-    assert "still to go" in page.locator(".country-top").inner_text() and page.locator(".minimap .here").count() == 1
+    assert "still to go" in page.locator(".country-ahead").inner_text() and page.locator(".minimap .here").count() == 1
+    page.get_by_text("Not said yet, as far as the captions know.").wait_for()
     assert page.locator(".country-cols h2").all_inner_texts() == ["One day in Greenland"] and "See a bear" in page.locator(".wishes").inner_text()
     go(page, lands, "country.html?c=BR")
     assert page.locator(".country-cols").count() == 0
+    assert_clean(page)
+
+
+def called(pg, site, name, code="BR", **more):
+    """The country `code` under another name, one that the seed's streams say."""
+    def change(route):
+        data = json.loads((site["root"] / "site/data/places.json").read_text(encoding="utf-8"))
+        data["countries"] = [[code, name, *c[2:]] if c[0] == "BR" else c for c in data["countries"]]
+        route.fulfill(json=data | more)
+    pg.unroute("**/data/places.json")
+    pg.route("**/data/places.json", change)
+    pg.route(f"**/data/country/{code}.json", lambda r: r.fulfill(path=site["root"] / "site/data/country/BR.json"))
+
+
+@pytest.mark.parametrize("name", ["Hello", "Hello world", "Hello - world (Test)"])
+def test_a_country_ahead_says_how_often_it_was_said(page, lands, name):  # noqa: F811
+    """D-209. QQ: a code that no browser has a name for, so its search is the name of the site alone."""
+    called(page, lands, name, "QQ", goal=9)
+    go(page, lands, "country.html?c=QQ")
+    box = page.get_by_role("region", name="How often it was said")
+    box.locator("h2").wait_for()
+    assert page.locator(".country-ahead .hint").inner_text() == "Not yet. 7 countries to go until 9."
+    told = f"{box.locator('h2').inner_text().removeprefix('Said ')} {box.locator('.side-head .side-meta').inner_text().removesuffix(', and never there')}"
+    rows = box.locator("li")
+    assert 0 < rows.count() <= 3 and len(set(rows.locator(".at").evaluate_all("(all) => all.map((a) => a.pathname)"))) == rows.count(), "each of another stream"
+    assert rows.first.locator("mark").first.inner_text().lower().startswith("hello") and "whatever it meant" in box.inner_text()
+    days = rows.locator(".when").all_inner_texts()
+    assert days == sorted(days, reverse=True)
+    box.get_by_role("link", name="Read all").click()
+    page.wait_for_url("**/words.html?q=*")
+    page.wait_for_function("/^[0-9]/.test(document.getElementById('summary').textContent)")
+    assert page.inner_text("#summary") == told, "the page it leads to counts the same"
+    assert_clean(page)
+
+
+def test_a_common_word_of_a_country_reads_no_more_than_the_newest_years(page, lands):  # noqa: F811
+    """Above 2,000 times a word has a file for each year (D-117): three lines are there after the first."""
+    called(page, lands, "Zzyzx", "QQ")
+    page.route("**/data/meta.json", lambda r: r.fulfill(json=json.loads((lands["root"] / "site/data/meta.json").read_text(encoding="utf-8")) | {"index": None}))
+    page.route("**/data/words/index-*.json", lambda r: r.fulfill(json={"zzyzx": [2400, "zzyzx-1"]}) if r.request.url.endswith("/index-zz.json") else r.fulfill(status=404))
+    streams = sorted(((v["date"], int(k)) for k, v in json.loads((lands["root"] / "site/data/videos.json").read_text(encoding="utf-8")).items() if v.get("date")), reverse=True)
+    years, asked = sorted({d[:4] for d, _ in streams}, reverse=True), []
+    page.route("**/data/words/zzyzx-1/v.json", lambda r: r.fulfill(json=[[vid, 1200] for _, vid in streams]))
+
+    def year(route):
+        asked.append(route.request.url.rsplit("/", 1)[1])
+        route.fulfill(json=[[vid, 50, "to zzyzx we go"] for d, vid in streams if d[:4] == asked[-1][:4]])
+    page.route("**/data/words/zzyzx-1/*-0.json", year)
+    go(page, lands, "country.html?c=QQ")
+    box = page.get_by_role("region", name="How often it was said")
+    box.locator("li").first.wait_for()
+    assert box.locator("h2").inner_text() == f"Said {1200 * len(streams):,} times"
+    need, some = 0, 0
+    while some < 3 and need < len(years):
+        some += sum(d[:4] == years[need] for d, _ in streams)
+        need += 1
+    assert asked == [f"{y}-0.json" for y in years[:need]] and box.locator("li").count() == min(3, len(streams))
+
+
+def test_the_nearest_countries_with_a_stream(page, lands):  # noqa: F811
+    go(page, lands, "country.html?c=GL")
+    box = page.locator("section", has=page.get_by_role("heading", name="The nearest countries with a stream"))
+    near = json.loads((lands["root"] / "site/data/country/GL.json").read_text(encoding="utf-8"))["near"]
+    assert near and box.locator("li").count() == len(near)
+    first = box.locator("li").first
+    assert first.locator("a").get_attribute("href") == f"country.html?c={near[0][0]}" and first.inner_text().endswith(f"{near[0][1]:,} km away")
+    page.route("**/data/country/GL.json", lambda r: r.fulfill(json=json.loads((lands["root"] / "site/data/country/GL.json").read_text(encoding="utf-8")) | {"near": [[near[0][0], 0]]}))
+    go(page, lands, "country.html?c=GL")
+    page.get_by_text("next door").wait_for()
+    first.click()                                         # the whole box is the link
+    page.wait_for_url(f"**/country.html?c={near[0][0]}")
+    assert box.count() == 0, "somebody was there"
+    page.set_viewport_size({"width": 390, "height": 800})
+    go(page, lands, "country.html?c=GL")
+    tops = [page.locator(w).bounding_box()["y"] for w in (".country-ahead", ".country-map", ".country-said", ".country-near")]
+    assert tops == sorted(tops) and page.evaluate("document.documentElement.scrollWidth") == 390
     assert_clean(page)
 
 
@@ -193,7 +270,9 @@ def test_all_countries_and_the_ways_to_one(page, lands):  # noqa: F811
     page.locator(".way-here a").click()
     page.wait_for_url("**/country.html")
     page.goto(lands["url"] + "/map.html?v=countries")
-    page.locator(".first-visits a", has_text="Norway").click()
+    page.get_by_placeholder("a country").fill("norw")
+    assert page.locator(".lands a").all_inner_texts()[0].split("\n")[0] == "Norway"
+    page.get_by_placeholder("a country").press("Enter")
     page.wait_for_url("**/country.html?c=NO")
     assert_clean(page)
 

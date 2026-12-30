@@ -27,7 +27,7 @@ from . import archive, db, geo as geo_mod, theme, tiles as tiles_mod, tokens as 
 from . import achievements as achievements_mod, clips as clips_mod, counters as counters_mod, landing, listen
 from . import country as country_mod, feed, frames, goal as goal_mod, guess, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
 from . import overrides, shots, sights, stats as stats_mod, takeout, team, ui
-from . import translated, trips as trips_mod, world, year as year_mod
+from . import translated, trips as trips_mod, year as year_mod
 from .search import Around, read_stopwords, slugify
 from .subs import track_lang
 from .tokenizer import REV, keys
@@ -285,12 +285,13 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     colours = site_colours(cfg)  # so does a bad [site.colors]
     preview.picture(cfg.site)
     feed.address(cfg.site)
-    preview.made_by(cfg.site)
+    preview.names(cfg.site)
+    tries = landing.own_tries(cfg.site)
     if cfg.features.get("send") is True and not (root / team.DIR / "key.toml").exists():
         ui.warn("vodlore.toml: [features] send is on, and `vodlore receive setup` was never run: the pages offer to send something, and nothing is there that takes it")
-    for title, href in preview.links(cfg.site):
-        if not href.startswith("https://") and not (root / "site" / re.split("[?#]", href)[0]).exists():
-            print(f"export: the menu leads to {href} ({title}), which is not in site/ yet")
+    for what, path in preview.own_files(cfg.site):
+        if not (root / "site" / re.split("[?#]", path)[0]).exists():
+            print(f"export: {what} is {path}, which is not in site/ yet")
     _copy_shell(w, conn, cfg.site, places_mod.build(conn, geo_mod.fresh(conn, limit)) is not None)
     w.emit("theme.css", colours)
     stopset = stopwords(cfg, root)
@@ -302,7 +303,7 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     for vid, path in large.items():
         w.link(f"data/pictures/large/{vid}.jpg", path)
 
-    own = _own_pictures(conn, limit, cfg, root)
+    own = own_pictures(conn, limit, cfg, root)
     for (vid, t), path in own.items():
         w.link(f"data/pictures/at/{vid}_{t}.jpg", path)
     diary = _diary(conn, limit, cfg, root, own)
@@ -315,11 +316,10 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
         w.emit(name, dumps(obj))
     if "data/places.json" in diary:
         w.emit("data/countries.geojson", dumps(places_mod.outlines({r[0] for r in diary["data/places.json"]["countries"]})))
-        w.emit(world.NAME, dumps(world.small()))
         for code, page in country_mod.build(conn, root, diary["data/places.json"], trips, never, geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), own).items():
             w.emit(f"{country_mod.FOLDER}/{code}.json", dumps(page))
 
-    game = guess.build(conn, diary["data/places.json"]["countries"], set(shown), set(large), today, dry) if "data/places.json" in diary and cfg.features.get("guess") is not False else None
+    game = guess.build(conn, diary["data/places.json"]["countries"], set(shown), set(large), today, dry, guess.shots(own, guess.taken_out(root))) if "data/places.json" in diary and cfg.features.get("guess") is not False else None
     if game:
         w.emit(guess.NAME, dumps(game))
 
@@ -333,13 +333,19 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     stats = stats_mod.build(conn, len(totals))
     w.emit(stats_mod.NAME, dumps(stats))
     _sweep(conn, cfg, w, root, dirty_words, dirty_vids, years, stopset)
-    _emit_word_index(conn, w, stopset, totals, spread, stats, [*never, *unasked])
-    into = translated.emit(conn, w, stopset, _emit_shards)
+    index = {}                                   # {folder: the letters that have a file}: a page asks for no other
+    def shards(w, base, entries, slugs=None):
+        index[base.removeprefix("data/")] = _emit_shards(w, base, entries, slugs)
+    # a word that waits or is hidden near a bed is no example to try; whoever types it finds the rest (D-196)
+    _emit_word_index(conn, w, stopset, totals, spread, stats, [*never, *unasked, *takeout.hotel_words(cfg)], shards, tries, set(shown))
+    into = translated.emit(conn, w, stopset, shards)
     # meta.json carries the stopword list and goes LAST: a crash before this line
     # leaves the old list on disk, so the next run still sees which words flipped
     site = {k: v for k, v in cfg.site.items() if k in archive.SITE_SHOWN}
     meta = {"site": site, "features": cfg.features, "stopwords": sorted(stopset),
-            "ctx_pad": cfg.ctx_pad, "tokenizer_rev": REV, "page_occ": PAGE_OCC}
+            "ctx_pad": cfg.ctx_pad, "tokenizer_rev": REV, "page_occ": PAGE_OCC, "index": index}
+    if doors := preview.doors(cfg.site):
+        meta["doors"] = doors
     if tiles["world"]:
         meta["world_tiles"] = tiles["world"]  # the globe base under data/tiles/ (D-068)
     if tiles["satellite"]:
@@ -426,7 +432,7 @@ def _copy_shell(w, conn, site, seen):
         if f.suffix == ".html":
             page = preview.head(f.name, f.read_text(encoding="utf-8"), site, n, since)
             w.emit(f.name, preview.first(f.name, preview.menu(f.name, page, preview.links(site)), site, seen))
-        elif f.suffix in (".js", ".css"):
+        elif f.suffix in (".js", ".css", ".jpg"):
             w.emit(f.name, f.read_bytes())
     for f in sorted((shell / "lang").glob("*.json")):          # the words of the other languages (D-140)
         w.emit(f"lang/{f.name}", f.read_bytes())
@@ -437,7 +443,7 @@ def _copy_shell(w, conn, site, seen):
             w.emit(f.relative_to(shell).as_posix(), f.read_bytes())
 
 
-def _own_pictures(conn, limit, cfg, root):
+def own_pictures(conn, limit, cfg, root):
     """{(video, second): file} of the places, towns and chosen moments with a picture of that second."""
     return frames.ready(conn, root, frames.spots(conn, takeout.never_random(cfg), geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), sights.moved(root))) if cfg else {}
 
@@ -448,7 +454,7 @@ def _diary(conn, limit, cfg, root, own=None):
     out = {}
     waiting, quiet = geo_mod.fresh(conn, limit), takeout.hotel_words(cfg)
     clips = clips_mod.ready(conn, cfg, root, waiting) if cfg else {}
-    own = _own_pictures(conn, limit, cfg, root) if own is None else own
+    own = own_pictures(conn, limit, cfg, root) if own is None else own
     if visited := places_mod.build(conn, waiting):
         visited |= goal_mod.build(conn, root, waiting, visited["countries"]) | {"pages": country_mod.rev(conn, root, waiting, quiet, own)}
         if wanted := country_mod.wanted(conn, root, visited["countries"], waiting, quiet):
@@ -685,21 +691,21 @@ def _sweep(conn, cfg, w, root, dirty_words, dirty_vids, years, stopset):
     # pending) generates nothing - deletion scope handles a formerly-exported one.
 
 
-def _emit_word_index(conn, w, stopset, totals, spread, stats, quiet):
+def _emit_word_index(conn, w, stopset, totals, spread, stats, quiet, shards, tries=None, pictured=()):
     rows = conn.execute("SELECT w.id, w.word, w.slug FROM words w").fetchall()
     entries = [(word, totals.get(wid, 0), slug, wid) for wid, word, slug in rows
                if totals.get(wid, 0) > 0 and word not in stopset]
     w.emit("data/words/top.json", dumps(
-        landing.build(conn, [(word, n, wid) for word, n, _, wid in entries], stats, stopset, quiet)))
-    _emit_shards(w, "data/words/", {word: [n, slug, spread[wid]] for word, n, slug, wid in entries},
-                 {word: slug for word, _, slug, _ in entries})
+        landing.build(conn, [(word, n, wid) for word, n, _, wid in entries], stats, stopset, quiet, tries, pictured)))
+    shards(w, "data/words/", {word: [n, slug, spread[wid]] for word, n, slug, wid in entries},
+           {word: slug for word, _, slug, _ in entries})
 
 
 def _emit_shards(w, base, entries, slugs=None):
     """`{word: value}` as index files, by the rule of shard_names; the page's `shardEntry`
-    finds a word in them."""
+    finds a word in them. Returns what stands in their names after `index-`."""
     slugs = slugs or {word: slugify(word) for word in entries}
-    shards = defaultdict(dict)
+    shards, names = defaultdict(dict), []
     for word, val in entries.items():
         shards[slugs[word][0]][word] = val
     for c, words in sorted(shards.items()):
@@ -710,8 +716,11 @@ def _emit_shards(w, base, entries, slugs=None):
                 two[shard_names(word, slugs[word])[0]][word] = val
             for c2, sub in sorted(two.items()):
                 w.emit(f"{base}index-{c2}.json", dumps(sub))
+                names.append(c2)
         else:
             w.emit(f"{base}index-{c}.json", dumps(words))
+            names.append(c)
+    return names
 
 
 def shard_names(word, slug):
@@ -751,7 +760,7 @@ def _scope_matcher(conn, dirty_words, dirty_vids):
             return slug in dirty_slugs or slug not in all_slugs
         return base in ("data/meta.json", "data/videos.json", "data/timeline.json",
                         "data/titles.json", "data/collections.json", "data/trips.json",
-                        "data/places.json", "data/countries.geojson", world.NAME, "data/stats.json",
+                        "data/places.json", "data/countries.geojson", "data/stats.json",
                         "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME, guess.NAME,
-                        "data/ngrams.json")  # no longer written (D-085): goes away
+                        "data/ngrams.json", "data/world.json")  # no longer written (D-085, D-206): go away
     return in_scope

@@ -7,14 +7,16 @@ const FLAT = WORLD.w / 2 / equalEarth([180, 0])[0], FLAT_TOP = equalEarth([0, 84
 const onFlat = (point) => { const [x, y] = equalEarth(point); return [WORLD.w / 2 + x * FLAT, (FLAT_TOP - y) * FLAT]; };
 const offFlat = ([x, y]) => fromEqualEarth([(x - WORLD.w / 2) / FLAT, FLAT_TOP - y / FLAT]);      // null beside the globe
 
-// {code: {d, box of its largest part, size, name, rings}}, read once. Points closer than a pixel are left out of
-// `d`. A country may have several shapes in the file: far islands have one of their own.
+// {code: {d, box of its largest part, that part as a ring, size, name, rings, shapes as GeoJSON has them, middle}}, read
+// once. Points closer than a pixel are left out of `d`. A country may have several shapes in the file: far islands
+// have one of their own.
 let landRead = null;
 function landShapes() {
   landRead = landRead || loadData("countries.geojson").then((geo) => {
     const out = new Map();
     for (const f of geo.features) {
-      let { d, box, size, rings } = out.get(f.properties.c) || { d: "", box: null, size: -1, rings: [] };
+      let { d, box, ring: largest, size, rings, shapes } = out.get(f.properties.c) || { d: "", box: null, ring: null, size: -1, rings: [], shapes: [] };
+      shapes.push(...f.geometry.coordinates);
       for (const ring of f.geometry.coordinates.flat()) {
         let [px, py] = [Infinity, Infinity], line = "";
         const own = [Infinity, Infinity, -Infinity, -Infinity];
@@ -28,9 +30,10 @@ function landShapes() {
         d += `${line}Z`;
         rings.push(ring);
         const area = (own[2] - own[0]) * (own[3] - own[1]);
-        if (area > size) [box, size] = [own, area];
+        if (area > size) [box, largest, size] = [own, ring, area];
       }
-      out.set(f.properties.c, { d, box, size, name: f.properties.n, rings });
+      let middle = null;
+      out.set(f.properties.c, { d, box, ring: largest, size, name: f.properties.n, rings, shapes, get middle() { return middle = middle || insideOf(largest); } });
     }
     return out;
   }).catch((e) => {
@@ -39,3 +42,5 @@ function landShapes() {
   });
   return landRead;
 }
+
+const landBorders = (land) => sharedEdges([...land.values()].flatMap(({ rings }) => rings));

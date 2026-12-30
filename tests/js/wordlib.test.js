@@ -86,6 +86,12 @@ test("videoMatches: year (incl. undated) and collection facets", () => {
   assert.ok(!L.videoMatches(v, "2024-03-0", null) && !L.videoMatches(v, "2024-03-02", null));
 });
 
+test("weekHours: as the export counts them (stats.weeks_of)", () => {
+  assert.deepEqual(L.weekHours([["2024-02-26", 30], ["2024-01-06", 217], ["2024-01-20", 5]]), { "2024-0": 48, "2024-2": 6, "2024-8": 30 });
+  assert.deepEqual(L.weekHours([]), {});
+  assert.equal(Math.max(...Object.values(L.weekHours([1, 2, 3, 4, 5, 6, 7].map((d) => [`2024-01-0${d}`, 90])))), 168);
+});
+
 test("weekOf / weekStart: seven-day weeks from January 1st, 53 columns in every year", () => {
   assert.equal(L.weekOf("2024-01-01"), 0);
   assert.equal(L.weekOf("2024-01-07"), 0);
@@ -202,8 +208,8 @@ test("fitBox: the box fills the picture inside its border, north is up", () => {
 
 test("streamsNote: since when, but only when the days are known", () => {
   const years = [["2025", 9.5, 9, 100, 10], ["undated", 1, 1, 0, 0]];
-  assert.equal(L.streamsNote({ videos: 10, streams: 10, first: "2025-03-01", years }), "since 2025-03-01");
-  assert.equal(L.streamsNote({ videos: 10, streams: 8, first: "2025-03-01", years }), "in 10 videos since 2025-03-01");
+  assert.equal(L.streamsNote({ videos: 10, streams: 10, first: "2025-03-01", years }), "since 1 March 2025");
+  assert.equal(L.streamsNote({ videos: 10, streams: 8, first: "2025-03-01", years }), "in 10 videos since 1 March 2025");
   assert.equal(L.streamsNote({ videos: 9, streams: 9, first: "2025-03-01", years }), "1 without a day yet");
   assert.equal(L.streamsNote({ videos: 9, streams: 8, first: "2025-03-01", years }), "in 9 videos, 1 without a day yet");
   assert.equal(L.streamsNote({ videos: 1, streams: 1, first: null, years: [] }), "");
@@ -334,8 +340,8 @@ test("a span of time is said as people say it", () => {
 // --- the game (T-108, T-148) ---
 
 test("guessToday: the ten of the day, one of UTC, and the days again after the last", () => {
-  const drawn = { from: "2026-02-01", days: [[[7, "NO"], [8, "CH"]], [[9, "JP"]], [[10, "KR"]]] }, at = (t) => L.guessToday(drawn, Date.parse(t));
-  assert.deepEqual(at("2026-02-01T00:00:00Z"), { day: "2026-02-01", next: Date.parse("2026-02-02T00:00:00Z"), ten: [{ id: "7", code: "NO" }, { id: "8", code: "CH" }] });
+  const drawn = { from: "2026-02-01", days: [[[7, "NO"], [8, "CH", [300, 1800]]], [[9, "JP"]], [[10, "KR"]]] }, at = (t) => L.guessToday(drawn, Date.parse(t));
+  assert.deepEqual(at("2026-02-01T00:00:00Z"), { day: "2026-02-01", next: Date.parse("2026-02-02T00:00:00Z"), ten: [{ id: "7", code: "NO", at: [] }, { id: "8", code: "CH", at: [300, 1800] }] });
   assert.equal(at("2026-02-01T23:59:59Z").ten[0].id, "7");
   assert.equal(at("2026-02-02T08:59:59+09:00").ten[0].id, "7", "in Seoul it is the next day already");
   assert.equal(at("2026-02-03T12:00:00Z").ten[0].id, "10");
@@ -366,6 +372,40 @@ test("landGap: how far a point is from a country", () => {
   near(L.landGap([95, 5], square).km, L.hav([95, 5], [10, 5]), 0.02);
 });
 
+test("greatCircle and halfWay: the shortest way over the globe", () => {
+  const way = L.greatCircle([10, 50], [140, 36], 60), parts = way.slice(1).map((p, i) => L.hav(way[i], p));
+  assert.equal(way.length, 61);
+  assert.ok(Math.abs(parts.reduce((a, b) => a + b) - L.hav([10, 50], [140, 36])) < 1, "as long as the shortest way is");
+  assert.ok(Math.max(...parts) - Math.min(...parts) < 0.01, "in even steps");
+  assert.ok(Math.max(...way.map((p) => p[1])) > 60, "over the north, not along a line of the flat map");
+  const over = L.greatCircle([150, 40], [-120, 40]).map((p) => p[0]);
+  assert.ok(over.every((x, i) => !i || Math.abs(x - over[i - 1]) < 10) && Math.abs(over.at(-1) - 240) < 1e-9, "over the edge of the map in one line");
+  const [x, y] = L.halfWay([170, 0], [-170, 0]);
+  assert.ok(Math.abs(Math.abs(x) - 180) < 1e-9 && Math.abs(y) < 1e-9, `${x}`);
+  assert.deepEqual(L.halfWay([7, 8], [7, 8]), [7, 8], "a pin on the place");
+});
+
+test("sharedEdges: a border is where two countries have the same corners, a coast is none", () => {
+  const west = [[0, 0], [5, 0], [5, 5], [5, 10], [0, 10], [0, 0]], east = [[5, 0], [9, 0], [9, 10], [5, 10], [5, 5], [5, 0]], island = [[20, 0], [21, 0], [21, 1], [20, 0]];
+  assert.deepEqual(L.sharedEdges([west, east, island]), [[[5, 10], [5, 5], [5, 0]]]);
+  assert.deepEqual(L.sharedEdges([west, island]), []);
+});
+
+test("insideOf: a point well inside, also of a country that is bent", () => {
+  const near = (p, q, by) => assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1]) < by, `${p}`);
+  near(L.insideOf([[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]), [5, 5], 0.7);
+  const [x, y] = L.insideOf([[0, 0], [12, 0], [12, 12], [10, 12], [10, 2], [0, 2], [0, 0]]);
+  assert.ok((y > 0 && y < 2 && x < 12) || (x > 10 && x < 12 && y < 12), "in one of the arms and not in the middle of the box");
+});
+
 test("guessPoints: all of them in the country, fewer with the distance", () => {
   assert.deepEqual([0, 1, 100, 1000, 5000, 20000].map(L.guessPoints), [100, 99, 95, 61, 8, 0]);
+});
+
+test("guessSign: each border has the sign of the better side", () => {
+  const signs = [100, 99, 90, 89, 70, 69, 50, 49, 25, 24, 0].map(L.guessSign);
+  const [best, fire, stars, smile, rain, ice] = ["\u{1F3AF}", "\u{1F525}", "\u{2728}", "\u{1F642}", "\u{1F327}\u{FE0F}", "\u{1F9CA}"];
+  assert.deepEqual(signs, [best, fire, fire, stars, stars, smile, smile, rain, rain, ice, ice]);
+  assert.deepEqual(L.guessLines([100, 7, 70, 25, 50, 91]), [`100${best} 7${ice} 70${stars} 25${rain} 50${smile}`, `91${fire}`]);
+  assert.deepEqual(L.guessLines([]), []);
 });

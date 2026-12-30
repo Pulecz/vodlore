@@ -228,6 +228,14 @@ def test_a_name_of_two_words_goes_only_as_a_pair_and_is_not_asked_twice(arch):
     assert takeout.pending(conn) == set()
 
 
+def test_between_two_seconds_is_the_same_as_each_of_them():
+    cuts, held = "[[10,20],[30.5,31.2],[40,40]]", '{"rev":"x","spans":[[60,61]]}'
+    for first in range(5, 65):
+        for last in range(first, 66):
+            for c, h in ((cuts, held), (cuts, None), (None, held), (None, None)):
+                assert takeout.shut_between(first, last, c, h) == any(takeout.shut(x, c, h) for x in range(first, last + 1)), (first, last, c, h)
+
+
 def test_a_line_that_reaches_into_a_cut_goes_as_a_whole():
     words = [(0, "one two"), (10, "three four"), (20, "five"), (21, "six"), (30, "seven eight")]
     left, _ = takeout.apply(words, [[12, 21]], [])

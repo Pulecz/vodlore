@@ -30,17 +30,17 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     home.classList.toggle("typing", Boolean(state.title));
   }
   document.getElementById("feed").hidden = !meta.feed;
-  const [stats, top, moments, yearsTold, noted, world, game] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
-    meta.moments ? loadData("moments.json") : [], meta.years ? loadData("years.json") : {},
-    meta.countries ? loadData("places.json") : null, meta.countries ? loadData("world.json", null) : null,
-    meta.guess ? loadData("guess.json", null) : null]);
+  const [stats, top, moments, yearsTold, noted] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
+    meta.moments ? loadData("moments.json") : [], meta.years ? loadData("years.json") : {}, meta.countries ? loadData("places.json") : null]);
   setMode();
   if (noted) theWay(document.getElementById("the-way"));
+  const newest = newestStream(), seen = new Set([newest]);       // one picture stands once on top
+  const newestLine = newest && tellNewest(document.getElementById("newest"));
   hello();
   const { trips, land } = await loadTrips(collections, videos);
+  if (newest) newestLine.prepend(...onTrip(newest));
 
   const places = noted ? noted.countries : [];
-  if (features.guess !== false && game) gameCard(guessToday(game, Date.now()).ten[0].id);
 
   const phone = window.matchMedia("(max-width: 640px)");
   const oneColumn = window.matchMedia("(max-width: 1073px)");       // as in app.css
@@ -68,8 +68,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
   const fp = document.getElementById("f-place");
   const inPlace = new Map();       // country code -> ids of its streams, layovers included
   const countryName = countryNamer();
-  worthALook();
-  inNumbers();
+  openDoors();
   for (const [code, name, , , on, way] of places) {
     if (on.length + way.length) inPlace.set(code, { name: countryName(code, name), ids: new Set([...on, ...way]) });
   }
@@ -158,7 +157,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     box.appendChild(head);
     if (routed.length) {
       const open = elem("a", "", say("Open the map"));
-      open.href = chosen && chosen.days ? `map.html?c=${encodeURIComponent(chosen.slug)}` : "map.html";
+      open.href = chosen && chosen.days ? `map.html?c=${encodeURIComponent(chosen.slug)}` : meta.countries ? "map.html?v=trips" : "map.html";
       head.appendChild(open);
       const near = chosen && chosen.days;
       box.appendChild(miniMap({ width: 420, height: 240, chosen: near ? chosen : null, trips: routed,
@@ -199,12 +198,12 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       const key = `${day.slice(0, 4)}-${weekOf(day)}`;
       const w = weeks.get(key) || { n: 0, hours: 0 };
       w.n += d.n;
-      w.hours += d.hours;
       weeks.set(key, w);
     }
+    for (const [key, hours] of Object.entries(weekHours(Object.entries(timeline).filter(([day]) => day !== "undated").map(([day, d]) => [day, d.hours])))) weeks.get(key).hours = hours;
     const shade = weekShader([...weeks.values()].map((w) => w.hours));
-    const onTrip = tripWeeks();
-    document.getElementById("trip-hint").hidden = !onTrip.size;
+    const tripNames = tripWeeks();
+    document.getElementById("trip-hint").hidden = !tripNames.size;
     const el = document.getElementById("heatmap");
     const dated = years.filter((y) => y !== "undated").map(Number);
     for (let y = Math.min(...dated); y <= Math.max(...dated); y++) {
@@ -229,8 +228,8 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
           cell.type = "button";
           cell.dataset.level = String(shade(w.hours));
           cell.dataset.week = `${year}-${i}`;
-          cell.title = say("week from {day}: {streams}, {hours} h", { day: weekStart(year, i), streams: plural(w.n, "stream"), hours: w.hours.toFixed(1) });
-          const names = onTrip.get(cell.dataset.week);
+          cell.title = say("week from {day}: {streams}, {hours} h", { day: longDay(weekStart(year, i)), streams: plural(w.n, "stream"), hours: w.hours.toFixed(1) });
+          const names = tripNames.get(cell.dataset.week);
           if (names) {
             cell.classList.add("trip-week");
             cell.title += ` - ${[...names].join(", ")}`;
@@ -301,7 +300,9 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     countSaid();
     const cid = state.c ? bySlug[state.c] : null;
     const pat = fold(state.title);
+    const above = !filtered() && newest;                  // the newest one stands large on top
     const entries = Object.entries(videos)
+      .filter(([id]) => id !== above)
       .filter(([, v]) => videoMatches(v, state.y || null, cid, state.l || null))
       .filter(([id]) => !state.p || (inPlace.has(state.p) && inPlace.get(state.p).ids.has(Number(id))))
       .filter(([, v]) => !state.week ||
@@ -323,7 +324,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     document.getElementById("f-count").textContent =
       [pat && !entries.length ? say("No title and no chapter has it.") : pat ? plural(entries.length, "video has it in the title or a chapter", "videos have it in the title or a chapter")
         : filtered() ? say("{n} of {all}", { n: entries.length, all: plural(all, "video") }) : plural(all, "video, the newest first", "videos, the newest first"),
-        state.week ? say("week from {day}", { day: weekStart(...state.week.split("-").map(Number)) }) : ""].filter(Boolean).join(", ");
+        state.week ? say("week from {day}", { day: longDay(weekStart(...state.week.split("-").map(Number))) }) : ""].filter(Boolean).join(", ");
     const land = document.getElementById("to-country");
     land.hidden = !state.p;
     if (state.p) {
@@ -342,70 +343,44 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     list.textContent = "";
     for (const [id, v] of entries.slice(0, state.shown)) list.appendChild(videoRow(id, v, pat));
     const none = document.getElementById("none");
-    none.hidden = entries.length > 0 || Boolean(pat);        // the line above the list says it
+    none.hidden = entries.length > 0 || Boolean(pat || above);        // the line above the list says it
     none.textContent = say(all ? "No stream fits these filters." : "No streams here yet.");
     const step = oneColumn.matches ? PHONE_STEP : ROWS;
     showMore(document.getElementById("more"), entries.length - state.shown, step,
       () => { state.shown += step; render(); });
   }
 
-  // --- above it all: how far the way to the goal is, with a small map that opens the globe (T-126) --------
-
+  // --- above it all: how far the way to the goal is, one line that opens the globe (T-126, D-206) ---------
   function theWay(box) {
-    const nameOf = countryNamer(), globe = "map.html?v=countries", rows = countryRows(noted.countries, videos), seen = rows.filter((r) => r.is === "visited");
-    if (!seen.length) return;
-    const own = ownCount(noted.own), n = own && own.n > seen.length ? own.n : seen.length, { goal, sure } = noted;
-    const head = elem("div", "way-head"), big = elem("p", "big-count"), text = elem("div", "way-text"), told = elem("p", "way-told");
-    big.append(elem("b", "", fmtN(n)), goal ? say("of {n} countries", { n: fmtN(goal) }) : say(n === 1 ? "country" : "countries"));
-    head.append(big, pageLink(globe, say("Open the globe")));
-    text.append(head);
-    if (goal) text.append(goalBar(n, goal));
-    const line = (what, code, name, rest) => {
-      const s = elem("span");
-      s.append(`${what} `, pageLink(`country.html?c=${encodeURIComponent(code)}`, nameOf(code, name)), rest);
-      told.append(s);
-    };
-    // "New" is a word about every stream before it, so it waits until they are checked (D-159).
-    const fresh = seen.filter((r) => r.first).sort((a, b) => b.first.localeCompare(a.first))[0];
-    if (fresh && (sure === null || sure && fresh.first < sure)) line(say("The last new one:"), fresh.code, fresh.name, `, ${dayWords(fresh.first, { day: "numeric", month: "long", year: "numeric" })}`);
-    const want = (noted.next || [])[0], land = want && rows.find((r) => r.code === want.c);
-    if (land) line(say("Most wanted:"), land.code, land.name, `, ${wantedWords(want)}`);
-    if (told.childElementCount) text.append(told);
-    if (world) {
-      const map = pageLink(globe, ""), svg = svgElem("svg", { viewBox: `0 0 ${world.w} ${world.h}`, "aria-hidden": "true" }), been = new Set(seen.map((r) => r.code)), last = [];
-      for (const [code, d] of Object.entries(world.land)) {
-        const p = svgElem("path", { d, class: been.has(code) ? "been" : "" });
-        if (been.has(code)) last.push(p); else svg.append(p);
-      }
-      for (const [code, [cx, cy]] of Object.entries(world.dots)) if (been.has(code)) last.push(svgElem("circle", { cx, cy, r: 5, class: "been" }));
-      svg.append(...last);                               // their edge lies over the neighbours
-      map.className = "way-map";
-      map.setAttribute("aria-label", say("Open the globe"));
-      map.tabIndex = -1;                                 // the words beside it have the same link
-      map.append(svg);
-      box.append(map);
-    }
-    box.append(text);
+    const been = countryRows(noted.countries, videos).filter((r) => r.is === "visited").length, own = ownCount(noted.own), n = Math.max(been, own ? own.n : 0), { goal } = noted;
+    if (!been) return;
+    box.append(elem("b", "", fmtN(n)), elem("span", "", goal ? say("of {n} countries visited", { n: fmtN(goal) }) : say(n === 1 ? "country visited" : "countries visited")));
+    if (goal) box.append(goalBar(n, goal));
+    box.append(elem("span", "go", say("Open the globe")));
     box.hidden = false;
   }
 
-  // --- above the list: what this is, one field, the year, three moments (D-153) ---------------------
+  // --- above the list: what this is, one field, the newest stream, four doors, three moments (D-153, D-206) ---
 
   function hello() {
     const byId = (id) => document.getElementById(id), said = top && top.words, field = byId("f-title");
-    byId("what").textContent = say(said ? "Every stream of {who}, and every word said in them" : "Every stream of {who}", { who: meta.site.title || say("Archive") });
+    // the site's own name is the name of the page and of nobody (D-202)
+    const { streamer, streamer_page: own } = meta.site, who = elem(own ? "a" : "span", "", streamer);
+    if (own) Object.assign(who, { href: own, target: "_blank", rel: "noopener noreferrer" });
+    byId("what").replaceChildren(...sayParts(streamer ? (said ? "Every stream of {who}, and what was said in them" : "Every stream of {who}")
+      : said ? "Every stream, and what was said in them" : "Every stream", { who }));
     byId("what").hidden = false;
     if (stats && stats.streams) {
       const undated = (stats.years.find(([y]) => y === "undated") || [])[2] || 0, n = plural(stats.streams, "stream");
       byId("how-much").textContent = [stats.first && undated * 10 <= stats.videos ? say("{streams} since {year}.", { streams: n, year: yearName(stats.first.slice(0, 4)) }) : `${n}.`,
-        said ? say("{many} words, and each opens the video at its second.", { many: inWords(top.words) }) : ""].filter(Boolean).join(" ");
+        said ? say("Type a word and see every place where it was said.") : ""].filter(Boolean).join(" ");
       byId("how-much").hidden = false;
     }
     byId("look").hidden = !said;
     if (said) {
       field.placeholder = say("a title, or anything that was ever said");
       field.setAttribute("aria-label", field.placeholder);
-      const some = [top.word && top.word[0], top.sentence, (top.most.find(([w]) => !top.word || w !== top.word[0]) || [])[0]].filter(Boolean);
+      const some = (top.try || []).map((e) => e.q);
       byId("try").append(...some.map((text) => {
         const a = pageLink(saidAt(text), text);
         a.className = "pill";
@@ -413,7 +388,6 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       }));
       byId("try").hidden = !some.length;
     }
-    tellYear(byId("this-year"));
     const good = moments.filter((m) => videos[m.v] && !videos[m.v].rm), of = new Map();
     const newestFirst = [...good].sort((a, b) => (videos[b.v].date || "").localeCompare(videos[a.v].date || ""));
     for (const m of [...good.filter((x) => x.start), ...newestFirst]) if (of.size < STARTS && !of.has(m.v)) of.set(m.v, m);
@@ -421,7 +395,8 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     const box = byId("newcomer");
     box.querySelector("h2").textContent = say(good.some((m) => m.start) ? "New here? Start with one of these" : "Moments worth a look");
     box.lastElementChild.className = `best best-${of.size}`;
-    box.lastElementChild.append(...[...of.values()].map((m) => momentTile(m, videos[m.v], "(max-width: 1073px) 100vw, 35vw", videos[m.v].date || "")));
+    box.lastElementChild.append(...[...of.values()].map((m) => momentTile(m, videos[m.v], "(max-width: 1073px) 100vw, 35vw", videos[m.v].date ? longDay(videos[m.v].date) : "")));
+    byId("it-plays").hidden = features.play_here === false;
     box.hidden = byId("to-start").hidden = false;
   }
 
@@ -431,82 +406,110 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
   }
 
-  // The way to the game, with its first picture of today.
-  function gameCard(id) {
-    if (videos[id]?.pic) fillCard("guess-card", null, sizedPicture(id, videos[id], "(max-width: 640px) 120px, 20vw"));
-  }
-
-  function fillCard(id, href, picture, strong, meta) {
-    const card = document.getElementById(id);
-    if (href) {
-      const words = elem("span");
-      words.append(elem("strong", "", strong), elem("span", "side-meta", meta));
-      card.append(words);
-      card.href = href;
-    }
-    if (picture) card.prepend(picture);
-    card.hidden = document.getElementById("shown").hidden = false;
-  }
-
-  // Beside the game: the newest trip that somebody drew the way of, and the country of the newest stream.
-  // A trip of which only the places are marked has no way to show.
-  function worthALook() {
-    const trip = trips.find((t) => t.days && Object.keys(t.days).some((d) => !guessed(t, d)));
-    if (trip) {
-      fillCard("trip-card", `map.html?c=${encodeURIComponent(trip.slug)}`, miniMap({ width: 420, height: 240, bbox: trip.bbox, land: trip.land, trips: [trip],
-        label: say("the route of {trip}", { trip: trip.title }) }).svg, trip.title, trip.facts.meta);
-      document.getElementById("trip-card").lastElementChild.append(elem("span", "go", say("Follow it on the map")));
-    }
-    const day = (id) => (videos[id] && videos[id].date) || "";
+  // The last stream of the newest day, as the export asks YouTube for its large picture; none where no stream has one.
+  function newestStream() {
     let last = null;
-    for (const [code, name, , , on] of places) {
-      for (const id of on) if (day(id) && (!last || day(id) > day(last.id))) last = { code, name, id, n: on.length };
-    }
-    if (last) {
-      fillCard("lately-card", `country.html?c=${encodeURIComponent(last.code)}`, videos[last.id].pic ? sizedPicture(last.id, videos[last.id], "(max-width: 640px) 120px, 20vw") : null,
-        countryName(last.code, last.name), say("latest stop, {streams}", { streams: plural(last.n, "stream") }));
-    }
+    for (const [id, v] of Object.entries(videos)) if (v.date && !v.rm && (last === null || v.date >= videos[last].date)) last = id;
+    return meta.pictures ? last : null;
   }
 
-  // Four numbers that nothing above says, each the way to what it counts.
-  function inNumbers() {
-    if (!stats) return;
-    const box = document.getElementById("in-numbers"), long = stats.longest.find(([id]) => videos[id]), week = stats.weeks[0];
-    const hours = (n) => say("{n} h", { n: Math.round(n) }), on = (date) => dayWords(date, { day: "numeric", month: "long", year: "numeric" });
-    const tile = (href, name, number, note) => {
-      const a = pageLink(href, "");
-      a.className = "stat-tile panel";
-      a.append(elem("span", "side-meta", name), elem("b", "", number), elem("span", "side-meta", note));
-      box.append(a);
-    };
-    if (long) tile(videos[long[0]].date ? `index.html?y=${videos[long[0]].date}` : "stats.html", say("Longest stream"), hours(long[1] / 3600), streamName(videos[long[0]]).name);
-    if (stats.hours >= 1) tile("stats.html", say("Live"), hours(stats.hours), say("{h} h {m} min per stream", { h: Math.floor(stats.hours / stats.streams), m: Math.round(stats.hours / stats.streams % 1 * 60) }));
-    if (week) tile(`index.html?w=${week[0]}`, say("Busiest week"), hours(week[1]), on(weekStart(...week[0].split("-").map(Number))));
-    const drawn = trips.filter((t) => t.km);
-    if (drawn.length) tile("map.html", say("Travelled on trips"), `${fmtN(drawn.reduce((sum, t) => sum + t.km, 0))} km`, plural(drawn.length, "trip with a route", "trips with a route"));
-  }
-
-  // The year of the newest stream as one picture: of its best moment, else of its longest stream.
-  function tellYear(box) {
-    const newest = yearToTell(Object.values(videos).map((v) => v.date));
-    if (!newest || !yearsTold[newest.year]) return;
-    const { year } = newest, land = (yearsTold[year].countries || []).length, runs = new Date().getFullYear() === Number(year);
-    const of = (id) => videos[id] && videos[id].pic && (videos[id].date || "").startsWith(year), best = moments.filter((m) => of(m.v));
-    best.sort((a, b) => (b.start || 0) - (a.start || 0) || videos[b.v].date.localeCompare(videos[a.v].date));
-    const ids = Object.keys(videos).filter(of).sort((a, b) => videos[b].pic - videos[a].pic || videos[b].dur - videos[a].dur), face = best.length ? best[0].v : ids[0];
-    const words = elem("div", "on-pic"), name = pageLink(`year.html?y=${year}`, yearName(year)), show = pageLink(`year.html?y=${year}&show=1`, ""), open = pageLink(`year.html?y=${year}`, say("Open the year"));
-    const text = elem("div"), row = elem("div", "year-row");
-    name.className = "all-of-it";                    // the whole picture is this link
-    show.className = "do-it";
-    playSign(show);
-    show.append(say("Show it"));
-    text.append(name, elem("span", "", [plural(newest.days, "day live", "days live"), land ? plural(land, "country", "countries") : "", runs ? say("so far") : ""].filter(Boolean).join(", ")));
-    row.append(show, open);
-    words.append(text, row);
-    if (face !== undefined) box.append(sizedPicture(face, videos[face], "(max-width: 640px) 100vw, 40vw"));
+  // It is large, and a press on it plays. Returns its last line, which gets the trip as soon as that is known.
+  function tellNewest(box) {
+    const v = videos[newest], { name, part } = streamName(v), title = name || v.date, chapters = chaptersOf.get(newest) || [];
+    const day = v.date.slice(0, 4) === dayHere().slice(0, 4) ? dayWords(v.date, { day: "numeric", month: "long" }) : longDay(v.date);
+    const words = elem("div", "on-pic"), text = elem("div"), line = elem("p"), play = playButton(v, 0, title, true);
+    if (v.pic) {
+      const picture = sizedPicture(newest, v, "(max-width: 640px) 100vw, 45vw");
+      picture.loading = "eager";
+      box.append(picture);
+    }
+    const facts = [part ? say("part {n}", { n: part }) : "", v.dur ? fmtTs(v.dur) : ""].filter(Boolean).map((x) => elem("span", "", x));
+    if (chapters.length) facts.push(pageLink(`index.html?y=${v.date}`, plural(chapters.length, "chapter")));
+    line.append(...facts);
+    text.append(elem("p", "", say("The newest stream, {day}", { day })), videoLink(v, 0, play ? "" : "all-of-it", title), line);
+    words.append(text);
+    if (play) {
+      play.lastChild.replaceWith(elem("span", "", play.lastChild.textContent));       // a phone shows the sign alone
+      play.classList.add("do-it", "all-of-it");
+      words.append(play);
+    }
     box.append(words);
-    box.setAttribute("aria-label", yearName(year));
     box.hidden = false;
+    return line;
+  }
+
+  // "Islands in winter, day 6", the way to that day of the trip.
+  function onTrip(id, chosen) {
+    const trip = [chosen, ...trips].find((t) => t && t.videos[id]);
+    if (!trip) return [];
+    const p = new URLSearchParams({ c: trip.slug }), name = elem(meta.recap ? "a" : "span", "on-trip", onDay(trip.title, trip.videos[id].day));
+    if (videos[id].date) p.set("d", videos[id].date);
+    if (meta.recap) name.href = `trip.html?${p}`;
+    return [name];
+  }
+
+  // --- the doors: the year, the newest trip, the game, and what the operator has beside the archive ------------
+  function openDoors() {
+    const box = document.getElementById("doors");
+    box.append(...[yearDoor(), tripDoor(), gameDoor(), ...(meta.doors || []).map((d) => door(d.href, plainPicture(d.picture), d.title, [d.text]))].filter(Boolean));
+    box.hidden = !box.childElementCount;
+  }
+
+  // `facts`: texts and links in one line; what is in a list of its own is left out on a phone.
+  function door(href, picture, name, facts) {
+    const d = elem("div", "door panel"), a = pageLink(href, name), line = elem("span", "side-meta");
+    a.className = "all-of-it";
+    if (/^https:/.test(href)) Object.assign(a, { target: "_blank", rel: "noopener noreferrer" });
+    for (const f of facts.filter(Boolean)) line.append(Array.isArray(f) ? elem("span", "wide", f[0]) : f);
+    d.append(picture, a, line);
+    return d;
+  }
+
+  function plainPicture(src) {
+    const img = elem("img");
+    Object.assign(img, { alt: "", loading: "lazy", src });
+    img.addEventListener("error", () => img.replaceWith(nothing()), { once: true });
+    return img;
+  }
+
+  // The picture of the first of `some` that nothing on top shows yet.
+  function face(...some) {
+    const id = [...some].find((x) => !seen.has(x)) ?? some[0];
+    if (id === undefined) return null;
+    seen.add(id);
+    return sizedPicture(id, videos[id], "(max-width: 640px) 50vw, 25vw");
+  }
+
+  // Which streams of a year or of a trip have a picture: those of its best moments, then the longest.
+  function faces(mine) {
+    const of = (id) => videos[id] && videos[id].pic && mine(id), day = (id) => videos[id].date || "";
+    const best = moments.filter((m) => of(m.v)).sort((a, b) => (b.start || 0) - (a.start || 0) || day(b.v).localeCompare(day(a.v)));
+    return [...best.map((m) => String(m.v)), ...Object.keys(videos).filter(of).sort((a, b) => videos[b].pic - videos[a].pic || videos[b].dur - videos[a].dur)];
+  }
+
+  function yearDoor() {
+    const newestYear = yearToTell(Object.values(videos).map((v) => v.date));
+    if (!newestYear || !yearsTold[newestYear.year]) return null;
+    const { year, days } = newestYear, land = (yearsTold[year].countries || []).length, picture = face(...faces((id) => (videos[id].date || "").startsWith(year)));
+    const show = pageLink(`year.html?y=${year}&show=1`, say("Show it"));
+    return door(`year.html?y=${year}`, picture || nothing(), yearName(year), [[`${[plural(days, "day live", "days live"), land ? plural(land, "country", "countries") : ""].filter(Boolean).join(", ")}. `], show]);
+  }
+
+  function tripDoor() {
+    const trip = trips.find((t) => t.facts.last);
+    if (!trip) return null;
+    const picture = face(...faces((id) => trip.videos[id])) || (trip.days ? miniMap({ width: 420, height: 236, bbox: trip.bbox, land: trip.land, trips: [trip], label: say("the route of {trip}", { trip: trip.title }) }).svg : nothing());
+    const at = encodeURIComponent(trip.slug);
+    return door(meta.recap ? `trip.html?c=${at}` : trip.days ? `map.html?c=${at}` : `index.html?c=${at}`, picture, trip.title, [say("the newest trip"), [`, ${trip.facts.meta.replaceAll(" - ", ", ")}`]]);
+  }
+
+  function gameDoor() {
+    if (features.guess === false || !meta.guess) return null;
+    return door("guess.html", plainPicture("globe.jpg"), say("Which country is this?"), [say("ten pictures a day"), [`, ${say(meta.satellite_tiles ? "tap the globe" : "tap the map")}`]]);
+  }
+
+  function nothing() {
+    return elem("div", "no-pic");
   }
 
   // Where the Words page lists every place of a text, with the filters that are on.
@@ -576,15 +579,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       });
       line.append(b);
     }
-    const chosen = chosenTrip(), trip = [chosen, ...trips].find((t) => t && t.videos[id]);
-    if (trip) {
-      const day = trip.videos[id].day;
-      const name = elem(meta.recap ? "a" : "span", "on-trip", onDay(trip.title, day));
-      const p = new URLSearchParams({ c: trip.slug });
-      if (v.date) p.set("d", v.date);
-      if (meta.recap) name.href = `trip.html?${p}`;
-      line.append(name);
-    }
+    line.append(...onTrip(id, chosenTrip()));
     li.append(below);
     return li;
   }

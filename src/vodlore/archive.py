@@ -135,6 +135,8 @@ max_height = 1080       # cap fetched clip resolution; 0 = source resolution
 [site]                  # white-label: ALL branding comes from here
 title = ""
 # footer = ""
+# streamer = "Mara"       # whose streams these are; the title above is the name of the page
+# streamer_page = "https://example.org/mara"   # their own page: the name on the first page leads to it
 # made_by = "Sam"         # a fan-made site: "Unofficial, made by a fan. Should something go? Tell Sam."
 # preview = "https://example.org/extra/preview.jpg"   # the picture a shared link shows
 # address = "https://example.org/archive/"   # of the site itself: then it has a feed of new streams
@@ -149,11 +151,14 @@ title = ""
 # hold_words = ["gasthof", "zimmer"]  # more words like "hotel", for another language
 # never_random = ["stalker", "break in"]  # replaces the built-in words, see MANUAL "Chosen moments"
 # not_said_most = ["alex"]  # words that "Said most" on the Words page leaves out, a first name for example
+# try = ["ferry", "your mom", "goat|ferry"]  # your own examples on the Words page: a word, words in a row, one or the other
 # [site.colors]           # replace any page colour, in both themes; or in one, under
 # accent = "#4ea1ff"      # [site.colors.dark] / [site.colors.light] - see MANUAL
-# [[site.links]]          # a link of your own behind the tabs of every page; as many as you like
+# [[site.links]]          # a link of your own at the bottom of every page; as many as you like
 # title = "My guide"
 # href = "extra/guide/index.html"   # a path inside the site, or an https:// address
+# picture = "extra/guide/card.jpg"  # with a picture (16:9) it is a card on the first page instead
+# text = "all about the bike"       # the line below the picture
 
 [features]              # page gates -> meta.json (default-on; set false to hide)
 # count_failed = false  # a trip's page then shows no number of failed challenges
@@ -178,8 +183,8 @@ error_attempts = 5      # consecutive failures before 'unavailable'
 # [site]/[features] are open-ended (branding / page gates) - not key-checked.
 # [site]: what the pages read, and what only the programs do. A key that is on neither list is not published: it
 # may be one of the second list, written wrong.
-SITE_SHOWN = {"title", "footer", "made_by"}
-SITE_PRIVATE = {"address", "colors", "first_page", "hide_nights", "hold_days", "hold_minutes", "hold_returns", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview"}
+SITE_SHOWN = {"title", "footer", "made_by", "streamer", "streamer_page"}
+SITE_PRIVATE = {"address", "colors", "first_page", "hide_nights", "hold_days", "hold_minutes", "hold_returns", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview", "try"}
 KNOWN_KEYS = {
     "site": SITE_SHOWN | SITE_PRIVATE,
     "channel": {"urls", "sub_lang", "title_date"},

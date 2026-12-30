@@ -16,7 +16,7 @@ A new stream also keeps minutes back for a while, by itself (D-123): those aroun
 somebody comes back to they stay hidden (D-196, geo.returns). See Held.
 """
 
-import functools, hashlib, json, re, secrets
+import functools, hashlib, json, math, re, secrets
 
 from . import nights
 from .tokenizer import tokenize
@@ -144,7 +144,18 @@ def shut(t, cuts, held, quiet=(), *texts):
     """Whether second `t` of a stream may not be on the site now: it is cut or it waits, or `texts`
     that a person wrote about it name one of `quiet` while the stream is new (D-162). `held` is None
     for a stream of which nothing waits any more, and for no other (Held.mark)."""
-    return in_cut(t, json.loads(spans(cuts, held) or "[]")) or held is not None and any(names(x, quiet) for x in texts)
+    return in_cut(t, _gaps(cuts, held)) or held is not None and any(names(x, quiet) for x in texts)
+
+
+@functools.lru_cache(maxsize=8192)
+def _gaps(cuts, held):
+    """spans() read back; a page asks for the same stream at hundreds of its seconds."""
+    return tuple((a, b) for a, b in json.loads(spans(cuts, held) or "[]"))
+
+
+def shut_between(first, last, cuts, held):
+    """Whether one of the whole seconds from `first` to `last` is cut or waits."""
+    return any((x := max(first, math.ceil(a))) <= last and x < b for a, b in _gaps(cuts, held))
 
 
 def chosen(conn):

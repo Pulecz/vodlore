@@ -277,7 +277,8 @@ def test_the_list_of_changes_is_sent_with_one_press(people, front, arch):  # noq
     ben, ana = people("Ben"), people("Ana")
     ben.goto(front.site + "words.html#suggestions")
     box = ben.locator("#suggestions")
-    ben.get_by_text("Something was heard wrong?").wait_for()
+    ben.locator("#suggestions h2").wait_for(state="attached")
+    assert box.is_hidden(), "nothing is suggested yet"
     ben.evaluate("""() => keep("changes", { from: "", list: [{ kind: "moment", video: "dQw4w9WgXcQ", t: 2467, title: "The goat steals the map", seconds: 25, tags: [], about: "x" }] })""")
     box.get_by_role("button", name="Log in with Discord to send them").click()
     box.get_by_role("button", name="Send them to the team").click()

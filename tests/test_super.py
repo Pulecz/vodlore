@@ -3,13 +3,15 @@ collection (filters, ordering, resolution, guard), and real-ffmpeg smokes of
 build() and the fetch fallback."""
 
 import argparse
+import json
 import subprocess
+import xml.etree.ElementTree as ET
 
 import pytest
 
 from vodlore import fetch, supercut
 from vodlore.subs import _srt_ts
-from vodlore.supercut import cmd_super, has_video, merge, write_fcpxml, write_mpv_edl
+from vodlore.supercut import cmd_super, file_name, has_video, merge, probe_media, with_room, write_fcpxml, write_mpv_edl
 
 from tests.helpers import A, B, C, make_clip, requires_ffmpeg, seed_archive
 
@@ -392,7 +394,6 @@ def test_write_mpv_edl(tmp_path):
 
 
 def test_write_fcpxml_structure(tmp_path):
-    import xml.etree.ElementTree as ET
     # fake paths -> probe_wh_fps fails -> 30fps/1920x1080 fallback; same source twice -> one <file>
     clips = [("s1", tmp_path / "a.mp4", 1.0, 3.0, "one"),
              ("s1", tmp_path / "a.mp4", 5.0, 6.0, "two"),
@@ -401,9 +402,99 @@ def test_write_fcpxml_structure(tmp_path):
     write_fcpxml(clips, out)
     root = ET.parse(out).getroot()
     assert root.tag == "xmeml" and root.get("version") == "5"
-    items = root.findall(".//clipitem")
+    items = root.findall("./sequence/media/video/track/clipitem")
     assert len(items) == 3
     starts = [int(ci.findtext("start")) for ci in items]
     assert starts == sorted(starts) and starts[0] == 0  # monotonic timeline
     defined = [f for f in root.findall(".//file") if f.find("pathurl") is not None]
     assert len(defined) == 2  # one <file> per unique source, referenced thereafter
+
+
+def timeline(path):
+    """[(name, start, end, in, out, file, linked)] of each track of a timeline: the picture first, then the sound."""
+    root = ET.parse(path).getroot()
+    files = {f.get("id"): f.findtext("pathurl") for f in root.iter("file") if f.find("pathurl") is not None}
+    return [[(c.findtext("name"), *(int(c.findtext(x)) for x in ("start", "end", "in", "out")), files[c.find("file").get("id")], [x.findtext("linkclipref") for x in c.findall("link")])
+             for c in track.findall("clipitem")] for track in root.findall("./sequence/media/*/track")]
+
+
+def a_list(path, *moments):
+    path.write_text(json.dumps({"file": "list", "version": 1, "name": "Mine", "moments": [
+        {"video": yid, "t": t, "seconds": n, "title": title} for yid, t, n, title in moments]}), encoding="utf-8")
+    return str(path)
+
+
+@requires_ffmpeg
+def test_a_list_becomes_a_timeline_of_files_with_room_to_cut(arch, tmp_path, monkeypatch, capsys):
+    """D-210: nothing of the streams is on the disk. Each moment is loaded with five seconds more on both sides."""
+    root, cfg, conn = arch
+    calls = []
+
+    def fake_fetch(cfg_, root_, yid, a, b, **kw):
+        calls.append((yid, a, b))
+        return make_clip(root_ / "data" / "clips" / f"{yid}_{a}-{b}.mp4", dur=b - a)
+
+    monkeypatch.setattr(fetch, "fetch_clip", fake_fetch)
+    wanted = a_list(tmp_path / "mine.json", (A, "0:00:20", 6, "Soup: hot / cold?"), (B, "0:00:02", 4, ""), (A, "0:00:22", 5, "Again"))
+    out = tmp_path / "mine.xml"
+    cmd_super(conn, cfg, root, ns(query=None, list=wanted, out=str(out), pre=None, post=None))
+    assert calls == [(A, 14, 32), (B, 0, 12), (A, 16, 33)]
+    folder = tmp_path / "mine clips"
+    assert sorted(f.name for f in folder.iterdir()) == ["01 Soup hot cold.mp4", f"02 {B} 00.00.02.mp4", "03 Again.mp4"]
+    assert str(folder) in capsys.readouterr().err
+    picture, *sound = timeline(out)
+    width, height, fps, seconds, channels = probe_media(folder / "01 Soup hot cold.mp4")
+    assert abs(seconds - 16) < 0.2 and channels == len(sound) == 2, "six seconds, and five before and after them"
+    assert [(name, round((b - a) / fps), round(i / fps), round(o / fps)) for name, a, b, i, o, _, _ in picture] == [
+        ("Soup: hot / cold?", 6, 5, 11), (B, 4, 2, 6), ("Again", 5, 5, 10)], "the second one begins two seconds into its stream"
+    assert [c[1] for c in picture] == [0, picture[0][2], picture[1][2]], "one after another, without a gap"
+    for track in sound:
+        assert [c[:6] for c in track] == [c[:6] for c in picture], "the sound lies under its picture"
+    assert picture[1][6] == sound[0][1][6] == sound[1][1][6] == ["clip2", "clip2a1", "clip2a2"], "and moves with it"
+    assert picture[0][5] == (folder / "01 Soup hot cold.mp4").as_uri()
+    calls.clear()
+    cmd_super(conn, cfg, root, ns(query=None, list=wanted, out=str(tmp_path / "again.xml"), pre=None, post=None))
+    assert calls == [] and len(list((tmp_path / "again clips").iterdir())) == 3, "what is loaded is not loaded twice"
+
+
+@requires_ffmpeg
+def test_the_room_around_a_moment_shows_no_minute_that_is_hidden(arch, tmp_path, monkeypatch):
+    root, cfg, conn = arch
+    conn.execute("UPDATE videos SET cuts='[[10, 18]]', held='{\"spans\": [[28, 90]]}' WHERE youtube_id=?", (A,))
+    conn.commit()
+    monkeypatch.setattr(fetch, "fetch_clip", lambda c, r, yid, a, b, **kw: make_clip(r / "data" / "clips" / f"{yid}_{a}-{b}.mp4", dur=b - a))
+    cmd_super(conn, cfg, root, ns(query=None, list=a_list(tmp_path / "l.json", (A, "0:00:20", 6, "Soup")), out=str(tmp_path / "l.xml")))
+    assert abs(probe_media(tmp_path / "l clips" / "01 Soup.mp4")[3] - 10) < 0.2, "from 18 to 28, though whole seconds around it are loaded"
+
+
+def test_room_ends_with_the_stream_and_at_what_is_hidden():
+    assert with_room(20, 26, 100, []) == (15, 31)
+    assert with_room(2, 6, 9, []) == (0, 9)
+    assert with_room(2, 6, None, []) == (0, 11)
+    assert with_room(20, 26, 100, [[0, 17], [29, 40]]) == (17, 29)
+    assert with_room(20, 26, 100, [[0, 20], [26, 40]]) == (20, 26)
+
+
+def test_a_file_name_that_every_system_takes():
+    assert file_name(7, 'a/b\\c: "x" <y>|?*  50% z...') == "07 a b c x y 50 z.mp4"
+    assert file_name(1, "..") == "01.mp4" and len(file_name(1, "x" * 300)) == 67
+    assert file_name(12, "\u202egpj.exe") == "12 gpj.exe.mp4", "a sign that turns the letters around is none to see"
+
+
+def test_a_rate_that_is_no_whole_number(tmp_path, monkeypatch):
+    """29.97 pictures a second: an hour into a stream, counting 30 would be 3.6 seconds off."""
+    monkeypatch.setattr(supercut, "probe_media", lambda path: (1280, 720, 30000 / 1001, 7200.0, 2))
+    write_fcpxml([("s", tmp_path / "a.mp4", 3600.0, 3610.0, "one")], tmp_path / "cut.xml")
+    root = ET.parse(tmp_path / "cut.xml").getroot()
+    assert {(r.findtext("timebase"), r.findtext("ntsc")) for r in root.iter("rate")} == {("30", "TRUE")}
+    clip = root.find(".//clipitem")
+    assert (clip.findtext("in"), clip.findtext("out"), clip.findtext("end"), clip.findtext("duration")) == ("107892", "108192", "300", "215784")
+
+
+def test_a_silent_source_has_no_sound_in_the_timeline(tmp_path, monkeypatch):
+    monkeypatch.setattr(supercut, "probe_media", lambda path: (1280, 720, 30.0, 60.0, {"a.mp4": 2, "b.mp4": 0, "c.mp4": 1}[path.name]))
+    write_fcpxml([(n, tmp_path / f"{n}.mp4", 1.0, 3.0, "") for n in "abc"], tmp_path / "cut.xml")
+    picture, left, right = timeline(tmp_path / "cut.xml")
+    assert ([c[0] for c in picture], [c[0] for c in left], [c[0] for c in right]) == (["a", "b", "c"], ["a", "c"], ["a"])
+    links = [[(x.findtext("linkclipref"), x.findtext("clipindex")) for x in c.findall("link")] for c in ET.parse(tmp_path / "cut.xml").getroot().findall("./sequence/media/video/track/clipitem")]
+    assert links == [[("clip1", "1"), ("clip1a1", "1"), ("clip1a2", "1")], [], [("clip3", "3"), ("clip3a1", "2")]]

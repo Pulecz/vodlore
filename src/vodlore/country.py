@@ -3,6 +3,7 @@ nobody was in has a page, too.
 
     {box, shape, around, towns: [{name, at, v, t, guide: [[name, sentence, article]]}], places: [{kind, name, v, town, at}],
      best: [{v, t, title, at}], wishes: [{what, v, t}], ideas: [ideas.shown],
+     near: [[code, km], ...] for one that nobody was in, 0 km: they share a border,
      states: [[code, name, is a state, [video ids], path]] in the US only}
 
 `box` = [west, south, east, north] of the map, `shape` the outline of the country and `around` those of
@@ -16,7 +17,7 @@ import json
 import math
 from collections import defaultdict
 
-from . import diary, guide, ideas, places, sights, takeout, ui, wishes
+from . import diary, guess, guide, ideas, places, sights, takeout, ui, wishes
 from .report import EFF_DATE
 
 FOLDER = "data/country"
@@ -25,6 +26,9 @@ WIDE = 1.5                       # the map is so many times as wide as high
 EDGE = 1.12                      # the land goes on behind the margin that miniMap leaves
 SAME, NEAR, GROWS = 0.2, 0.15, 1.65      # which islands belong on the map: see _box
 FINE, COARSE = 2400, 1000        # steps of an outline over the width of the map
+NEXT = 4                         # countries with a stream, the nearest to one without
+CORNERS = 60                     # of an outline that a distance is measured with; it is told in steps of 50 or 100 km
+EARTH = 6371
 
 
 # --- its map -------------------------------------------------------------------------------
@@ -115,6 +119,52 @@ def _drawn(code, points):
             "around": [r for r in (_thin(_clip(r, seen), wide / COARSE) for r in others) if r]}
 
 
+@functools.cache
+def _land(code):
+    """(its rings, their corners, some of them as points of a ball, its middle, how far it goes from there in
+    radians) of the largest part of a country and the others with a fifth of its land: France without Guiana."""
+    rings = sorted((r for c, _, _, some, _ in places._shapes() if c == code for r in some), key=_size, reverse=True)
+    rings = [r for r in rings if _size(r) >= SAME * _size(rings[0])]
+    corners = {(round(x, 4), round(y, 4)) for r in rings for x, y in r}
+    points = [_ball(p) for p in sorted(corners)[::max(1, len(corners) // CORNERS)]]
+    mid = [sum(p[k] for p in points) for k in range(3)]
+    long = math.hypot(*mid) or 1
+    mid = tuple(x / long for x in mid)
+    return rings, corners, points, mid, max(_apart(mid, p) for p in points)
+
+
+def _ball(p):
+    lon, lat = map(math.radians, p)
+    return math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat)
+
+
+def _apart(p, q):
+    return math.acos(max(-1.0, min(1.0, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])))
+
+
+@functools.cache
+def _between(a, b):
+    """Kilometres between two countries, 0 when they share a border or one lies inside the other."""
+    (rings, corners, points, *_), (around, others, theirs, *_) = _land(a), _land(b)
+    if not corners.isdisjoint(others) or any(places._in_ring(*r[0], q) for some, more in ((rings, around), (around, rings)) for r in some for q in more):
+        return 0
+    km = EARTH * _apart(*max(((p, q) for p in points for q in theirs), key=lambda x: x[0][0] * x[1][0] + x[0][1] * x[1][1] + x[0][2] * x[1][2]))
+    step = 50 if km < 500 else 100
+    return max(step, round(km / step) * step)
+
+
+def nearest(code, been):
+    """[[code, km], ...] of the countries of `been` that are nearest to this one."""
+    *_, mid, wide = _land(code)
+    least = sorted((max(0, _apart(mid, _land(c)[3]) - wide - _land(c)[4]) * EARTH, c) for c in been if c != code)
+    out = []
+    for km, c in least:
+        if len(out) >= NEXT and km > sorted(out)[NEXT - 1][0] + 50:       # nothing behind it can be nearer
+            break
+        out.append((_between(code, c), c))
+    return [[c, km] for km, c in sorted(out)[:NEXT]]
+
+
 # --- what happened there --------------------------------------------------------------------
 
 def _proper(name):
@@ -158,8 +208,8 @@ def states(towns, there):
 
 
 def rev(conn, root, waiting, quiet, own):
-    """Changes with what is on these pages and in no other file that `diary_pending` looks at."""
-    return hashlib.sha1(json.dumps([sorted(own), sorted(_wishes(conn, root, waiting, quiet).items()), sorted(sights.moved(root).items()), ideas.stamp(conn, root, waiting, quiet), guide.stamp()]).encode()).hexdigest()[:12]
+    """Changes with what is on these pages, and with the pictures of the game, and in no other file that `diary_pending` looks at."""
+    return hashlib.sha1(json.dumps([sorted(own), sorted(guess.taken_out(root).items()), sorted(_wishes(conn, root, waiting, quiet).items()), sorted(sights.moved(root).items()), ideas.stamp(conn, root, waiting, quiet), guide.stamp()]).encode()).hexdigest()[:12]
 
 
 def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=()):
@@ -209,7 +259,8 @@ def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=())
                 p["at"] = at
     best, wanted, out = sights.best(conn, codes, never, waiting, quiet, BEST), _wishes(conn, root, waiting, quiet), {}
     thought, blocked = ideas.shown(conn, root, waiting, quiet), takeout.blocked_of(conn)
-    streams = {r[0]: set(r[4]) for r in visited["countries"]}
+    streams, been = {r[0]: set(r[4]) for r in visited["countries"]}, [r[0] for r in visited["countries"] if r[4]]
+    nobody = {r[0] for r in visited["countries"] if not r[4] and not r[5]}
     for code in streams:
         rows = list(found[code].values())
         for p in rows:
@@ -223,6 +274,6 @@ def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=())
             ("states", code == "US" and states(towns[code], streams[code])),
             ("towns", towns[code]), ("places", rows),
             ("best", [{"v": v, "t": t, "title": title} | ({"at": 1} if (v, t) in own else {}) for v, t, title in best.get(code, ())]),
-            ("wishes", wanted.get(code)), ("ideas", thought.get(code))) if v}
+            ("wishes", wanted.get(code)), ("ideas", thought.get(code)), ("near", code in nobody and nearest(code, been))) if v}
     return out
 

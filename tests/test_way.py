@@ -1,8 +1,7 @@
-"""T-126: the way to the goal. The line on the first page, the small world behind it, "Where next?" on the
+"""T-126: the way to the goal. The line on the first page, "Where next?" on the
 globe, the countries nobody will go to, and which page opens first."""
 
 import json
-import re
 import threading
 
 import pytest
@@ -11,7 +10,7 @@ from tests.helpers import A, B, C, seed_archive, tick_all
 from tests.test_browser import _served, assert_clean, browser, goto, map_ready, on_screen, page  # noqa: F401  (fixtures)
 from tests.test_goal import desk  # noqa: F401  (fixture)
 from tests.test_stays import arch as ten_days  # noqa: F401  (fixture)
-from vodlore import admin, country, export, indexer, goal, places, wishes, world
+from vodlore import admin, country, export, indexer, goal, places, wishes
 from vodlore.door import Refused
 
 NEVER = '\n[[never]]\ncountry = "KP"\n'
@@ -92,23 +91,6 @@ def test_a_country_that_is_only_named_is_not_asked_about(desk, ten_days):  # noq
     assert desk.where.never({"code": "PE"})["count"]["lost"] == []
 
 
-# --- the small world ---------------------------------------------------------------------------------
-
-def test_the_small_world_has_every_country_and_is_small():
-    w = world.small()
-    assert set(places.world()) - set(w["land"]) - set(w["dots"]) == {"AQ"}
-    assert len(json.dumps(w)) < 50_000
-    for code, path in w["land"].items():
-        for part in re.findall(r"M([^z]+)z", path):
-            x, y, *steps = map(int, re.findall(r"-?\d+", part))
-            for dx, dy in zip(steps[::2], steps[1::2]):
-                x, y = x + dx, y + dy
-                assert -2 <= x <= w["w"] + 2 and -2 <= y <= w["h"] + 2, code
-    assert set(w["dots"]) >= {"MT", "SG", "MV"} and not set(w["dots"]) & {"FR", "JP", "TW"}
-    x, y = w["dots"]["SG"]
-    assert 720 < x < 800 and 200 < y < 260, "right of the middle, near the equator"
-
-
 # --- what opens first --------------------------------------------------------------------------------
 
 def test_the_first_page_is_a_setting(arch):
@@ -156,31 +138,25 @@ def test_the_line_on_the_first_page(page, arch, width):  # noqa: F811
         goto(page, site, "index.html")
         box = page.locator("#the-way")
         box.wait_for()
-        assert box.locator(".big-count").inner_text().split("\n") == ["2", "of 10 countries"]
-        assert "The last new one" not in box.inner_text(), "the newest is not checked, and South Korea, which is, is not the last"
-        assert "Most wanted: Georgia, said on stream 2 times" in box.locator(".way-told").inner_text()
-        assert box.locator(".way-map path.been").count() == 2
+        assert box.locator("b").inner_text() == "2" and box.locator("span").first.inner_text() == "of 10 countries visited"
+        assert box.bounding_box()["height"] < 60, "one line"
         done = box.locator(".goal-bar").evaluate("(b) => [b.style.getPropertyValue('--done'), b.style.getPropertyValue('--of')]")
         assert done == ["0.2", "10"]
-        assert box.bounding_box()["y"] < page.locator("#ask").bounding_box()["y"]
+        assert (box.bounding_box()["y"] < page.locator("#ask").bounding_box()["y"]) == (width > 640), "on a phone it stands above the list"
         assert page.evaluate("document.documentElement.scrollWidth") <= width
         page.locator("#f-title").fill("hello")
         assert box.is_hidden(), "who asks for something wants the answer"
         page.locator("#f-title").fill("")
-        box.locator(".way-map").click()
+        box.click()
         page.wait_for_url("**/map.html?v=countries")
         map_ready(page)
         tick_all(conn, root)
         (root / goal.FILE).write_text(f'[[goal]]\ncountries = 10\n[[own]]\ncountries = 5\nvideo = "{B}"\nt = "0:00:03"\n', encoding="utf-8")
         export.export(conn, cfg, root)
         goto(page, site, "index.html")
-        page.locator("#the-way .big-count").wait_for()
-        assert box.locator(".big-count b").inner_text() == "5", "the streamer's own number"
-        assert "The last new one: Japan, 1 March 2024" in box.locator(".way-told").inner_text()
-        box.get_by_role("link", name="Japan").click()
-        page.wait_for_url("**/country.html?c=JP")
-        page.locator(".country-top h2").wait_for()
-        page.wait_for_load_state("networkidle")
+        box.wait_for()
+        assert box.locator("b").inner_text() == "5", "the streamer's own number"
+        page.locator("#videos > li").first.wait_for()
         assert_clean(page)
 
 
@@ -216,11 +192,11 @@ def test_where_next_beside_the_globe(page, arch):  # noqa: F811
     with _served(root, conn, cfg) as site:
         goto(page, site, "map.html?v=countries")
         map_ready(page)
+        assert page.locator(".where-next").count() == 0
+        page.get_by_role("button", name="8 to go").click()
         box = page.locator(".where-next")
         assert box.locator(".side-head").inner_text().split("\n") == ["Where next?", "8 to go, the most wanted first"]
         assert [t.split("\n") for t in box.locator("li").all_inner_texts()] == [["Georgia", "said on stream 2 times"], ["Bhutan", "said on stream once"]]
-        assert "2 of the 193 UN members" in page.inner_text("#days")
-        page.locator(".togo summary").click()
         assert "Peru" in page.inner_text(".togo") and "North Korea" not in page.inner_text(".togo")
         page.evaluate("document.getElementById('map').map.jumpTo({ center: [127, 40], zoom: 4 })")
         map_ready(page)

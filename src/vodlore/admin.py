@@ -9,7 +9,7 @@ presses "Put them on the site", which runs `vodlore index` and `vodlore export`.
 import contextlib, datetime, functools, hashlib, io, json, math, os, re, sqlite3, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import archive, chapters, checklist, checks, collections, counters, counting, db, door, edits, fanlist, fixes, geo, goal, happened, idealist, ideas, inbox, moments, nights, overrides, placelist, places, proposals, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, townless, trips, twitch, where, wishes, wishlist, yearly
+from . import archive, chapters, checklist, checks, collections, counters, counting, db, door, edits, fanlist, fixes, gamelist, geo, goal, guess, happened, idealist, ideas, inbox, moments, nights, overrides, placelist, places, proposals, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, townless, trips, twitch, where, wishes, wishlist, yearly
 from .door import Refused
 from .export import data_dir_resolver
 from .listen import HEARD, is_heard
@@ -40,6 +40,7 @@ class Desk:
         self.townless = townless.Townless(self)
         self.wishlist = wishlist.Wishlist(self)
         self.placelist = placelist.Placelist(self)
+        self.gamelist = gamelist.Gamelist(self)
         self.idealist = idealist.IdeaList(self)
         self.fanlist = fanlist.FanMaps(self)
         self.teamlist = teamlist.TeamList(self)
@@ -643,7 +644,7 @@ def broken_files(root):
     out = []
     root = Path(root)
     files = [(overrides.FILE, "cut"), (nights.FILE, "private"), ("data/diary/moments.toml", "moment"),
-             (str(counters.FILE), "counter"), (str(recap.FILE), "challenge"), (str(places.FILE), "visit"), (str(towns.FILE), "town"), (str(goal.FILE), "goal"), (str(wishes.FILE), "wish"), (str(ideas.FILE), "idea"), (str(team.TEAM), "person"), (str(sights.FILE), "sight")]
+             (str(counters.FILE), "counter"), (str(recap.FILE), "challenge"), (str(places.FILE), "visit"), (str(towns.FILE), "town"), (str(goal.FILE), "goal"), (str(wishes.FILE), "wish"), (str(ideas.FILE), "idea"), (str(team.TEAM), "person"), (str(sights.FILE), "sight"), (str(guess.FILE), "picture")]
     files += [(str(checks.DIR / f"{p}.toml"), f"tick {p}") for p in checks.POINTS]
     files += [(str(p.relative_to(root)), "fix") for p in sorted((root / fixes.DIR).glob("*.toml"))]
     files += [(str(p.relative_to(root)), "chapter") for p in sorted((root / chapters.DIR).glob("*.toml"))]
@@ -724,7 +725,7 @@ def _line_of(text):
 FILES = {"": ("admin_page/index.html", "text/html"), "door.js": ("setup_page/door.js", "text/javascript"),
          "player.js": ("site/player.js", "text/javascript"),
          "app.css": ("site/app.css", "text/css"), "admin.css": ("admin_page/admin.css", "text/css"),
-         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "where", "sheet", "townless", "happened", "wishes", "ideas", "team", "placelist")}}
+         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "where", "sheet", "townless", "happened", "wishes", "ideas", "team", "placelist", "game")}}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
          ".pbf": "application/x-protobuf"}
 
@@ -751,7 +752,7 @@ class Handler(door.Handler):
         root = self.server.desk.root
         if m := re.fullmatch(r"tiles/([a-z0-9-]{1,64}\.pmtiles)", name):
             return root / tiles.TILES / m[1], "application/octet-stream"
-        if m := re.fullmatch(r"pictures/((?:at/[A-Za-z0-9_-]{11}_[0-9]{1,7}|[A-Za-z0-9_-]{11})\.jpg)", name):
+        if m := re.fullmatch(r"pictures/((?:at/[A-Za-z0-9_-]{11}_[0-9]{1,9}(?:_[0-9]{1,9})?|[A-Za-z0-9_-]{11})\.jpg)", name):
             return root / "data/pictures" / m[1], "image/jpeg"
         if m := re.fullmatch(r"sound/([A-Za-z0-9_-]{11})", name):
             path = sounds.of(root, m[1])
@@ -795,6 +796,8 @@ class Handler(door.Handler):
             return d.teamlist.list, True
         if name == "placelist":
             return lambda: d.placelist.list(query), False
+        if name == "gamelist":
+            return lambda: d.gamelist.list(query), False
         if name == "wishes":
             return lambda: d.wishlist.list(query), False
         if name in ("year", "month"):
@@ -813,7 +816,7 @@ class Handler(door.Handler):
         do = do or {n: getattr(d.years, n) for n in ("pick", "word")}.get(name)
         do = do or {n: getattr(d.where, n) for n in ("right", "rights", "aside", "goal", "own", "never", "nobody", "towns")}.get(name)
         do = do or {"named": d.townless.named, "town": d.townless.put}.get(name)
-        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "person": d.teamlist.person, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away}.get(name)
+        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "game-picture": d.gamelist.picture, "person": d.teamlist.person, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away}.get(name)
         do = do or {"tick": d.checklist.tick, "letread": d.happened.start, "noline": d.happened.refuse}.get(name)
         return do and (lambda: do(asked))
 

@@ -7,6 +7,7 @@ and stays there. This one starts with the public copy.
 ## Index (newest first)
 | # | Date | Title | Commits | Decisions |
 |---|---|---|---|---|
+| 0009 | 2026-12-30 | The pages anew | this commit | D-201 to D-210 |
 | 0008 | 2026-12-30 | One line for each row, and whose archive is this | this commit and those that name it | D-199, D-200 |
 | 0007 | 2026-12-30 | The third review | this commit and those that name it | none |
 | 0006 | 2026-12-30 | Hotels stay hidden where somebody comes back, and ten pictures a day | this commit | D-196 to D-198 |

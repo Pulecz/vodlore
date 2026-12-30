@@ -81,7 +81,7 @@ def test_every_text_of_a_page_can_be_translated(page, told_site, path):  # noqa:
     page.locator("#random-moment").click()
     page.locator(".player").wait_for()
     assert untranslated(page, known) == []
-    page.locator(".player .play").first.click()
+    page.locator(".player :is(.play, button.best-one)").first.click()
     page.locator(".player iframe").wait_for()
     assert untranslated(page, known) == []
 
@@ -105,8 +105,8 @@ def test_the_browser_chooses_the_language_and_the_button_another(browser, told_s
     pg.wait_for_function("document.documentElement.lang === 'en' && document.querySelector('#language')")
     pg.locator("#videos > li").first.wait_for()
     assert pg.locator("nav a").first.inner_text() == "Streams"
-    pg.goto(told_site["url"] + "/stats.html")
-    pg.locator(".stat-tile").first.wait_for()
+    pg.goto(told_site["url"] + "/year.html")
+    pg.locator(".strip > div").first.wait_for()
     assert pg.locator("html").get_attribute("lang") == "en", "the choice stays"
     ctx.close()
 
@@ -135,7 +135,7 @@ def test_every_page_in_korean(page, told_site, path):  # noqa: F811
     # axe compares whole words; Korean writes "4 h" as one, so "4" is in its label and not a word of it
     found = [v for v in found if v["id"] != "label-content-name-mismatch"]
     assert not [(v["id"], v["nodes"][0]["html"][:150]) for v in found]
-    assert_clean(page, allow_404_under="/data/")
+    assert_clean(page)
 
 
 def test_numbers_and_days_in_korean(page, told_site):  # noqa: F811
@@ -144,15 +144,16 @@ def test_numbers_and_days_in_korean(page, told_site):  # noqa: F811
     page.locator(".box-day").wait_for()
     assert page.locator("#trip-when").inner_text().startswith("2025\ub144 4\uc6d4 18\uc77c")
     assert page.locator(".box-day h2").inner_text() == KO["Day {n}"].replace("{n}", "1")
-    assert page.locator("#f-trip-box").inner_text().startswith(KO["Another trip"])
+    assert page.locator("#trip-sums a").inner_text() == KO["All trips"]
 
 
 @pytest.mark.parametrize("lang", ["en", "ko"])
-def test_the_search_box_stands_in_one_line_with_the_tabs(page, told_site, lang):  # noqa: F811
+def test_the_top_bar_is_one_line_and_the_search_box_has_room(page, told_site, lang):  # noqa: F811
     page.add_init_script(f"localStorage.setItem('language', '{lang}')")
     page.goto(f"{told_site['url']}/words.html?q=ferry")
     quiet(page)
     for width in range(860, 1500, 40):
         page.set_viewport_size({"width": width, "height": 800})
         assert page.locator("header").bounding_box()["height"] < 60, width
-        assert page.locator("#search-form input").bounding_box()["width"] > 120, width
+        assert page.locator("#q").bounding_box()["width"] > 250, width
+        assert page.evaluate("document.documentElement.scrollWidth") == width

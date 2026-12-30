@@ -1,17 +1,9 @@
-// Numbers as tiles and bars, shared by the stats page and the page of a trip.
+// Numbers as bars and lists in boxes, shared by the pages of the years and the trips.
 "use strict";
 
 // Read at a glance: 12.3 M and 348 k, not 12,345,678.
 const bigN = (n) => (language !== "en" && n >= 1e4 ? new Intl.NumberFormat(LANGUAGES[language].locale, { notation: "compact", maximumFractionDigits: 1 }).format(n)
   : n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e4 ? `${Math.round(n / 1e3)} k` : fmtN(n));
-
-function statTile(name, number, ...note) {
-  const box = elem("div", "stat-tile panel");
-  const small = elem("span", "side-meta");
-  small.append(...note);
-  box.append(elem("span", "side-meta", name), elem("b", "", number), small);
-  return box;
-}
 
 // A panel with a heading and an empty place for its content: {box, plot}.
 function statBox(title, note) {
@@ -22,6 +14,18 @@ function statBox(title, note) {
   head.append(elem("h2", "", title), typeof note === "string" ? elem("span", "side-meta", note) : note || "");
   box.append(head, plot);
   return { box, plot };
+}
+
+// A list with a name, a day and a number each: `rows` = [[link element, when, number], ...].
+function recordBox(title, rows) {
+  const { box, plot } = statBox(title, ""), list = elem("ol", "records");
+  for (const [a, when, value] of rows) {
+    const li = elem("li");
+    li.append(a, elem("span", "side-meta", when), elem("span", "record-number", value));
+    list.append(li);
+  }
+  plot.append(list);
+  return box;
 }
 
 const PILLS = 12;       // counted moments that are shown before "Show more"

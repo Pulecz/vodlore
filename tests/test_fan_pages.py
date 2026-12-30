@@ -71,7 +71,7 @@ def test_a_word_stands_between_the_right_two_pins(page, fan_site):  # noqa: F811
     assert at == pytest.approx([0.25, 0.8], abs=0.02)
     assert page.locator("#route .dot title").all_text_contents() == ["on the way, day 1: 1 time"] * 2
     assert "2 of 2 said during a trip on the map" in page.inner_text("#route") and "Places marked by a fan." in page.inner_text("#route")
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 @pytest.mark.parametrize("width", [390, 1280])
@@ -90,7 +90,7 @@ def test_no_page_has_kilometres_for_it(page, fan_site, width):  # noqa: F811
     assert "Travelled" not in text and " km" not in text and "Places marked by a fan." in text
     assert page.locator(".box-route .today").evaluate(dashes) != "none" and page.locator(".box-route .today").get_attribute("d")
     assert page.evaluate("document.documentElement.scrollWidth") <= width
-    goto(page, fan_site, "stats.html")
+    goto(page, fan_site, "year.html")
     page.wait_for_load_state("networkidle")
     assert " km" not in page.inner_text("main")
     assert_clean(page)

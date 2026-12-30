@@ -1,7 +1,7 @@
-// "Which country is this?" (D-155, D-197): ten pictures a day, the same for everybody, so people can
-// compare. One taps on the map where each was; the nearer, the more points. The title comes after the
-// answer, because many titles carry the flag. guess.json knows no more than the map does: a stream whose
-// place still waits is in none of its days.
+// "Which country is this?" (D-155, D-197, D-204): ten questions a day, the same for everybody, so people can
+// compare. Each shows pictures of the place, and one taps on the globe where it was; the nearer, the more points. The
+// title comes after the answer, because many titles carry the flag. guess.json knows no more than the map does: a
+// stream whose place still waits is in none of its days.
 "use strict";
 
 (async function () {
@@ -15,15 +15,21 @@
     return;
   }
   const { day, next, ten: all } = guessToday(drawn, Date.now()), ten = all.filter(({ id }) => videos[id]);
-  const dayName = dayWords(day, { day: "numeric", month: "long" }), longDay = (d) => dayWords(d, { day: "numeric", month: "long", year: "numeric" });
+  const dayName = dayWords(day, { day: "numeric", month: "long" });
   const NEAR = 60, SMALL = 3, FINGER = 30;               // points of a yellow square; units and km of a country that a finger covers
+  const TOWNS = 2;                                       // so many are named with a stream
+  const STEP = 60, FINE = 8;                             // pixels that an arrow key turns the globe, with Shift the small one
   const answers = savedAnswers();                        // {video id: [longitude, latitude, km, points]}
-  let ahead = null;                                      // the picture of the next question, on its way already
-  byId("guess-when").textContent = say("{day}, the same ten for everybody", { day: dayName });
+  const body = document.body.classList, host = byId("guess-map"), sure = byId("guess-sure");
+  let ahead = null;                                      // the pictures of the next question, on their way already
+  let spot = null, open = false;                         // the pin, and whether it can be moved
   let map = null, waiting = 0;
-  if (at() < ten.length) draw();                         // the outlines are 1.5 MB: the picture does not wait for them
-  const land = await landShapes(), naming = countryNamer(), name = (code) => naming(code, land.get(code)?.name || code);
-  map = theMap();
+  const canGlobe = Boolean(meta.satellite_tiles) && features.satellite !== false;
+  body.add(canGlobe ? "globe" : "flat");
+  if (at() < ten.length) draw();                         // the outlines are 1.5 MB: the pictures do not wait for them
+  const [land, known, library] = await Promise.all([landShapes(), loadData("places.json", null).catch(() => null), canGlobe && mapLibrary()]);
+  const naming = countryNamer(), name = (code) => naming(code, land.get(code)?.name || code);
+  if (at() < ten.length) map = theMap();
   draw();
 
   function savedAnswers() {
@@ -39,8 +45,9 @@
 
   function draw() {
     const n = at(), over = n === ten.length;
-    marks(byId("guess-marks"), n);
-    byId("guess-box").hidden = byId("guess-head").hidden = over;
+    body.toggle("guessing", !over);
+    body.remove("told");
+    byId("guess-stage").hidden = over;
     byId("guess-end").hidden = !over;
     if (over) end();
     else ask(ten[n], n);
@@ -54,90 +61,163 @@
     return !km ? "good" : got >= NEAR ? "near" : "bad";
   }
 
-  function marks(box, here = -1) {
-    const n = (what) => ten.filter(({ id }) => answers[id] && level(answers[id]) === what).length;
+  function marks(here = -1) {
+    const box = byId("guess-marks"), n = (what) => ten.filter(({ id }) => answers[id] && level(answers[id]) === what).length;
     box.setAttribute("aria-label", say("{right} in the right country, {near} near it, {far} far away, {left} to go", { right: n("good"), near: n("near"), far: n("bad"), left: ten.filter(({ id }) => !answers[id]).length }));
     box.replaceChildren(...ten.map(({ id }, i) => elem("i", answers[id] ? level(answers[id]) : i === here ? "here" : "")));
     byId("guess-sum").textContent = plural(points(), "point");
   }
 
-  function picture(id) {
-    const img = sizedPicture(id, videos[id], "(max-width: 900px) 100vw, 760px");
-    img.dataset.v = id;
-    img.loading = "eager";                              // a lazy one that is not in the page never comes
-    return img;
+  // --- a question --------------------------------------------------------------------------------
+
+  // The pictures of the place, or the one of the stream where there are none.
+  function pictures({ id, at: seconds }) {
+    const list = seconds.length ? seconds.map((t) => pictureAt(id, t)) : [sizedPicture(id, videos[id], "(max-width: 720px) 100vw, 470px")];
+    list.forEach((img, i) => {
+      img.dataset.v = id;
+      img.loading = "eager";                            // a lazy one that is not in the page never comes
+      img.alt = say("picture {n} of {all}", { n: i + 1, all: list.length });
+    });
+    return list;
   }
 
-  function ask({ id }, n) {
-    const shown = byId("guess-picture").firstElementChild, img = shown?.dataset.v === id ? shown : ahead?.dataset.v === id ? ahead : picture(id);
-    img.alt = say("picture {n} of {all}", { n: n + 1, all: ten.length });
-    if (img !== shown) byId("guess-picture").replaceChildren(img);
+  // The first one is large. A press on another one changes the two.
+  function show(list) {
+    byId("guess-picture").replaceChildren(...list.map((img, i) => {
+      const b = elem(i ? "button" : "div");
+      if (i) {
+        b.type = "button";
+        b.addEventListener("click", () => {
+          const large = byId("guess-picture").firstElementChild, was = large.firstElementChild;
+          large.replaceChildren(b.firstElementChild);
+          b.replaceChildren(was);
+        });
+      }
+      b.append(img);
+      return b;
+    }));
+    byId("guess-picture").scrollLeft = 0;
+  }
+
+  function ask(question, n) {
+    const { id } = question;
+    if (byId("guess-picture").querySelector("img")?.dataset.v !== id) show(ahead?.[0].dataset.v === id ? ahead : pictures(question));
+    byId("guess-when").textContent = `${dayName},`;
+    byId("guess-number").textContent = say("{n} of {all}", { n: n + 1, all: ten.length });
+    byId("guess-how").textContent = [say(canGlobe && (!map || map.set) ? "Tap the globe where this was. Drag to turn it." : "Tap on the map where this was."), n ? "" : say("The nearer, the more points.")].filter(Boolean).join(" ");
     byId("guess-told").hidden = true;
     byId("guess-told").replaceChildren();
     byId("guess-ask").hidden = false;
     byId("guess-said").textContent = "";
+    marks(n);
+    free();
+    open = Boolean(map);
     if (map) map.fresh();
     const after = ten.slice(n + 1).find((q) => !answers[q.id]);
-    ahead = after ? picture(after.id) : null;
+    ahead = after ? pictures(after) : null;
   }
 
-  // --- the map ---------------------------------------------------------------------------------
+  function free() {
+    spot = null;
+    sure.hidden = true;
+    body.remove("has-pin");
+  }
 
-  // The world without names. {fresh(): nothing on it, tell(code, gap): the country and the way to it}
+  // The pin stands at `point`, [longitude, latitude], unless the question is answered.
+  function chosen(point) {
+    if (!open || !point) return false;
+    spot = point;
+    sure.hidden = false;
+    body.add("has-pin");
+    return true;
+  }
+
+  // How much of the map lies under the panel: at its left, or on a phone above or below.
+  function room() {
+    const box = host.getBoundingClientRect(), panel = byId("guess-panel").getBoundingClientRect(), below = byId("guess-ask").getBoundingClientRect();
+    if (panel.width < box.width * 0.7) return { left: panel.right - box.left };
+    return open ? { top: panel.bottom - box.top, bottom: box.bottom - below.top } : { bottom: box.bottom - panel.top };
+  }
+
+  // The globe, or the flat map where the site has no picture of the earth or the browser cannot draw it.
+  // {fresh(): nothing on it, tell(code, gap, place): the country and the way to it}
   function theMap() {
-    const host = byId("guess-map"), sure = byId("guess-sure"), svg = svgElem("svg", { class: "world", viewBox: `0 0 ${WORLD.w} ${WORLD.h}`, "aria-hidden": "true" });
+    const globe = library && gameGlobe(host, meta, land, { chosen, room });
+    sure.addEventListener("click", () => { if (spot && open) answer(spot); });
+    if (!globe) {
+      body.remove("globe");
+      body.add("flat");
+      host.setAttribute("aria-label", say("the world without names: the arrow keys move your pin, Enter is your answer"));
+      host.classList.add("world-box");
+      return flatMap();
+    }
+    host.setAttribute("aria-label", say("the globe without names: the arrow keys turn it, Enter sets your pin in the middle, Enter again is your answer"));
+    byId("guess-credit").replaceChildren(say("satellite picture: NASA Blue Marble"), ", ", say("borders: Natural Earth"), " - ", pageLink("vendor/LICENSES.txt", say("licences")));
+    byId("guess-credit").hidden = false;
+    host.addEventListener("keydown", (e) => {
+      const to = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (e.target.closest("button") || e.ctrlKey || e.metaKey || e.altKey || !open) return;
+      if (e.key === "Enter" && !e.repeat) {
+        const [lon, lat] = globe.middle();
+        e.preventDefault();
+        if (spot && hav(spot, [lon, lat]) < 1) sure.click();
+        else globe.set([lon, lat]);
+      }
+      if (!to) return;
+      e.preventDefault();
+      globe.turn(...to.map((n) => n * (e.shiftKey ? FINE : STEP)));
+    });
+    return { ...globe, tell: (code, gap, place) => globe.tell(code, spot, place, place || (gap.km ? gap.at : null)) };
+  }
+
+  function flatMap() {
+    const svg = svgElem("svg", { class: "world", viewBox: `0 0 ${WORLD.w} ${WORLD.h}`, "aria-hidden": "true" });
     const paths = new Map([...land].map(([code, { d }]) => [code, svgElem("path", { d })])), ring = svgElem("circle", { class: "there" }), way = svgElem("path", { class: "way" });
     const pin = svgElem("path", { class: "pin", d: "M0 0C-3-6-9-10-9-17A9 9 0 1 1 9-17C9-10 3-6 0 0Z" });
-    let spot = null, open = true;
+    let p = null;                                        // the pin on the map
     svg.append(...paths.values(), ring, way, pin);
     host.replaceChildren(svg);
-    const view = zoomable(svg, host, null, () => spot);
-    const put = (p) => {
-      if (!open || !offFlat(p)) return;                 // beside the globe
-      spot = p;
+    const view = zoomable(svg, host, null, () => p);
+    const put = (to) => {
+      if (!chosen(offFlat(to))) return;                 // beside the world
+      p = to;
       pin.style.transform = `translate(${p[0].toFixed(2)}px, ${p[1].toFixed(2)}px) scale(var(--px))`;
       pin.style.display = "";
-      sure.disabled = false;
     };
     svg.addEventListener("click", (e) => {
-      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
-      put([p.x, p.y]);
+      const to = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+      put([to.x, to.y]);
     });
     host.addEventListener("keydown", (e) => {
       const to = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
       if (e.target !== host || e.ctrlKey || e.metaKey || e.altKey || !open) return;
-      if (e.key === "Enter" && spot) { e.preventDefault(); sure.click(); }
+      if (e.key === "Enter" && p) { e.preventDefault(); sure.click(); }
       if (!to) return;
       e.preventDefault();
-      const step = Number(svg.style.getPropertyValue("--px") || 1) * (e.shiftKey ? 3 : 14), from = spot || [WORLD.w / 2, WORLD.h / 2];
-      put(spot ? [from[0] + to[0] * step, from[1] + to[1] * step] : from);
-      view.hold(spot);
-    });
-    sure.addEventListener("click", () => {
-      if (spot && open) answer(offFlat(spot));
+      const step = Number(svg.style.getPropertyValue("--px") || 1) * (e.shiftKey ? 3 : 14), from = p || [WORLD.w / 2, WORLD.h / 2];
+      put(p ? [from[0] + to[0] * step, from[1] + to[1] * step] : from);
+      view.hold(p);
     });
     return {
       fresh() {
-        [spot, open] = [null, true];
-        for (const p of paths.values()) p.removeAttribute("class");
+        p = null;
+        for (const x of paths.values()) x.removeAttribute("class");
         for (const x of [pin, ring, way]) x.style.display = "none";
-        sure.disabled = true;
         view.reset();
       },
       tell(code, gap) {
         const { box } = land.get(code), [x, y] = onFlat(gap.at), [cx, cy] = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
-        open = false;
         paths.get(code).setAttribute("class", "there");
         svg.insertBefore(paths.get(code), ring);         // its border lies over those of its neighbours
         if (isSmall(code)) {
           for (const [k, v] of Object.entries({ cx, cy, r: 5 })) ring.setAttribute(k, v);
           ring.style.display = "";
         }
-        if (gap.km && Math.abs(x - spot[0]) < WORLD.w / 2) {          // else the way goes over the edge of the map
-          way.setAttribute("d", `M${spot.map((n) => n.toFixed(2)).join(" ")}L${x.toFixed(2)} ${y.toFixed(2)}`);
+        if (gap.km && Math.abs(x - p[0]) < WORLD.w / 2) {             // else the way goes over the edge of the map
+          way.setAttribute("d", `M${p.map((n) => n.toFixed(2)).join(" ")}L${x.toFixed(2)} ${y.toFixed(2)}`);
           way.style.display = "";
         }
-        const all = [Math.min(box[0], spot[0]), Math.min(box[1], spot[1]), Math.max(box[2], spot[0]), Math.max(box[3], spot[1])], room = Math.max(0, 40 - (all[2] - all[0])) / 2;
+        const all = [Math.min(box[0], p[0]), Math.min(box[1], p[1]), Math.max(box[2], p[0]), Math.max(box[3], p[1])], room = Math.max(0, 40 - (all[2] - all[0])) / 2;
         const tall = all[3] - all[1] + room;              // the pin stands above its point
         view.see([all[0] - room, all[1] - room / 2 - tall / 3, all[2] + room, all[3] + room / 2]);
       },
@@ -151,34 +231,61 @@
 
   // --- an answer ---------------------------------------------------------------------------------
 
+  // The towns of a stream in the country that was asked: [[name, [longitude, latitude]], ...]
+  function townsOf({ id, code }) {
+    return (known?.towns || []).filter((t) => t[0] === code && t[4].includes(Number(id))).map((t) => [t[1], [t[3], t[2]]]);
+  }
+
   function answer(point) {
-    const n = at(), { id, code } = ten[n], gap = landGap(point, land.get(code).rings);
+    const question = ten[at()], { id, code } = question, gap = landGap(point, land.get(code).rings);
     if (isSmall(code) && gap.km <= FINGER) gap.km = 0;
     answers[id] = [Number(point[0].toFixed(3)), Number(point[1].toFixed(3)), Math.ceil(gap.km), guessPoints(gap.km)];
     keep("guess", { d: day, a: answers });
-    map.tell(code, gap);
+    open = false;
     const mine = gap.km ? [...land].find(([c, { rings }]) => c && c !== code && landGap(point, rings).km === 0)?.[0] : null;
-    tell(id, code, mine);
+    tell(question, mine);
+    // a country that is a dot on the globe is shown by one where no town is known
+    map.tell(code, gap, townsOf(question)[0]?.[1] || (isSmall(code) ? land.get(code).middle : null));
   }
 
-  function tell(id, code, mine) {
-    const v = videos[id], told = byId("guess-told"), [, , km, got] = answers[id], title = streamName(v).name;
-    const foot = elem("div", "guess-foot"), go = elem("button", "do-it", say(at() === ten.length ? "The result" : "Next"));
-    const head = km ? say("It is {country}.", { country: name(code) }) : say("Right, {country}.", { country: name(code) });
-    const how = [plural(got, "point"), km ? say("{n} km away", { n: km }) : "", mine ? say("your pin is in {country}", { country: name(mine) }) : ""].filter(Boolean).join(", ");
-    marks(byId("guess-marks"));
-    byId("guess-said").textContent = `${head} ${how}`;
+  // "12 October 2025 - Lisbon - Coast ride", the trip as a link.
+  function whenWhere(question) {
+    const v = videos[question.id], line = elem("span", "quiet"), towns = townsOf(question).map(([town]) => town);
+    const trip = (v.cols || []).map((cid) => collections[cid]).find((c) => c?.kind === "trip");
+    line.append([v.date ? longDay(v.date) : "", towns.slice(0, TOWNS).join(", ") + (towns.length > TOWNS ? "\u2026" : "")].filter(Boolean).join(" - "));
+    if (trip) {
+      const link = meta.recap ? pageLink(`trip.html?${new URLSearchParams({ c: trip.slug, ...(v.date && { d: v.date }) })}`, trip.title) : elem("span", "", trip.title);
+      link.className = "of-trip";
+      line.append(line.textContent ? " - " : "", link);
+    }
+    return line;
+  }
+
+  function howFar(question, mine) {
+    const [lon, lat, km] = answers[question.id], town = townsOf(question)[0];
+    if (km) return mine ? say("Your pin is in {country}, {n} km from the border.", { country: name(mine), n: km }) : say("Your pin is in the sea, {n} km from the country.", { n: km });
+    return town ? say("Your pin is in the right country, {n} km from {town}.", { n: Math.round(hav([lon, lat], town[1])), town: town[0] }) : say("Your pin is in the right country.");
+  }
+
+  function tell(question, mine) {
+    const { id, code, at: seconds } = question, v = videos[id], told = byId("guess-told"), [, , km, got] = answers[id], title = streamName(v).name, t = seconds[0] || 0;
+    const head = say(km ? "It is {country}" : "Right, {country}", { country: name(code) }), how = howFar(question, mine);
+    const line = elem("div", "guess-answer"), gave = elem("span", `got quiet ${level(answers[id])}`), stream = elem("div", "guess-stream"), foot = elem("div", "guess-foot"), go = elem("button", "do-it", say(at() === ten.length ? "The result" : "Next"));
+    gave.append(elem("b", "", fmtN(got)), " ", say(got === 1 ? "point" : "points"));
+    line.append(elem("h3", "", head), gave);
+    stream.append(videoLink(v, t, "guess-title", title), whenWhere(question));
     go.type = "button";
     go.addEventListener("click", () => {
       draw();
-      byId(byId("guess-end").hidden ? "guess-map" : "guess-copy").focus({ preventScroll: true });
+      (byId("guess-end").hidden ? host : byId("guess-copy")).focus({ preventScroll: true });
     });
-    foot.append(playButton(v, 0, title, true), go);
-    const line = elem("p", "guess-line"), sign = elem("i", level(answers[id]));
-    line.append(sign, elem("b", "", head), " ", elem("span", "", how));
-    told.replaceChildren(line, videoLink(v, 0, "guess-title", title), elem("span", "side-meta", v.date ? longDay(v.date) : ""), foot);
+    foot.append(playButton(v, t, title, true), go);
+    byId("guess-said").textContent = `${head}. ${plural(got, "point")}. ${how}`;
+    told.replaceChildren(line, elem("p", "quiet", how), stream, foot);
     told.hidden = false;
     byId("guess-ask").hidden = true;
+    marks();
+    body.add("told");
     go.focus({ preventScroll: true });
   }
 
@@ -186,32 +293,53 @@
 
   function end() {
     const site = meta.site.title || say("Archive"), most = ten.length * 100;
-    byId("guess-day").textContent = say("Which country is this? {day}", { day: dayName });
+    byId("guess-day").textContent = say("Which country is this? {day}, the same ten for everybody", { day: dayName });
     byId("guess-score").textContent = fmtN(points());
     byId("guess-of").textContent = say("of {all} points", { all: most });
-    marks(byId("guess-all"));
-    // The squares say how good an answer was, and no word says which country it was.
-    const squares = ten.map(({ id }) => ({ good: "\u{1F7E9}", near: "\u{1F7E8}", bad: "\u{2B1B}" })[level(answers[id])]).join("");
-    const line = [say("{site}, which country is this? {day}", { site, day: dayName }), squares, say("{n} of {all} points", { n: points(), all: most }), location.origin + location.pathname].join("\n");
+    // Each number with its sign, and no word says which country it was.
+    const line = [say("{site}, which country is this? {day}", { site, day: dayName }), ...guessLines(ten.map(({ id }) => answers[id][3])), say("{n} of {all} points", { n: points(), all: most }), location.origin + location.pathname].join("\n");
     byId("guess-line").textContent = line;
     byId("guess-copy").onclick = () => copyLine(byId("guess-copy"), line, say("Copied"), say("copy this line"));
-    if (map) byId("guess-ten").replaceChildren(...ten.map(({ id, code }, i) => {
-      const li = elem("li"), v = videos[id], a = videoLink(v, 0, "", ""), [, , km, got] = answers[id];
-      const img = sizedPicture(id, v, "(max-width: 640px) 45vw, 240px");
-      a.append(img, elem("b", "", String(i + 1)));
-      a.setAttribute("aria-label", say("number {n}: {title}", { n: i + 1, title: streamName(v).name }));
-      li.append(a, elem("strong", "", name(code)), elem("span", "side-meta", km ? say("{km} km away, {points}", { km, points: plural(got, "point") }) : plural(got, "point")));
-      return li;
-    }));
-    wait();
+    if (map?.gone) map.gone();
+    map = null;
+    const world = byId("guess-world"), box = elem("div");
+    let result = null;
+    if (library) {
+      world.hidden = false;
+      world.prepend(box);
+      result = resultMap(box, meta, land, ten.map((q) => ({ pin: answers[q.id].slice(0, 2), place: townsOf(q)[0]?.[1] || land.get(q.code).middle, title: name(q.code) })),
+        (n) => [...byId("guess-ten").children].forEach((li, i) => li.classList.toggle("on", i === n)));
+      world.hidden = !result;
+    }
+    byId("guess-ten").replaceChildren(...ten.map((q, i) => card(q, i, result && ((n) => { result.show(n); world.scrollIntoView({ block: "nearest" }); }))));
+    byId("guess-more").onclick = () => byId("guess-ten").classList.remove("few");
+    wait(Boolean(result));
   }
 
-  function wait() {
+  // One of the ten in the result: what stream it was, when, in which town and on which trip. Its number shows it on the map.
+  function card(question, i, onMap) {
+    const { id, code, at: seconds } = question, li = elem("li"), v = videos[id], [, , km, got] = answers[id], title = streamName(v).name, t = seconds[0] || 0;
+    const shot = elem("div", "guess-shot"), what = elem("div", "guess-what"), number = elem(onMap ? "button" : "b", "", String(i + 1)), stream = videoLink(v, t, "guess-title", title);
+    if (onMap) {
+      number.type = "button";
+      number.title = say("where it was");
+      number.setAttribute("aria-label", say("number {n}: {title}", { n: i + 1, title: say("where it was") }));
+      number.addEventListener("click", () => onMap(i));
+    }
+    shot.append(seconds.length ? pictureAt(id, t) : sizedPicture(id, v, "(max-width: 720px) 92px, 280px"), number);
+    stream.title = title;                                // a long one is cut
+    what.append(elem("strong", "", name(code)), elem("span", "got", `${got} ${guessSign(got)}`), stream, whenWhere(question));
+    if (km) what.append(elem("span", "side-meta", say("{n} km away", { n: km })));
+    li.append(shot, what);
+    return li;
+  }
+
+  function wait(numbers) {
     clearTimeout(waiting);
     const left = Math.ceil((next - Date.now()) / 60000), box = byId("guess-next");
     if (left > 0) {
-      box.textContent = say("The next ten come in {time}, for everybody at the same moment.", { time: spanText(left * 60) });
-      waiting = setTimeout(wait, 20000);
+      box.textContent = [say("The next ten come in {time}, for everybody at the same moment.", { time: spanText(left * 60) }), numbers ? say("Press a number to see where it was.") : ""].filter(Boolean).join(" ");
+      waiting = setTimeout(wait, 20000, numbers);
     } else {
       box.replaceChildren(pageLink("guess.html", say("The next ten are here.")));
     }

@@ -69,8 +69,8 @@ def test_at_most_six_files_are_under_way(page, told_site):  # noqa: F811
     page.wait_for_function("window.got === 9 && !queue.jobs.length")
 
 
-@pytest.mark.parametrize("path, there", [("index.html", "#videos > li"), ("stats.html", ".records li"), ("words.html", "#before h2"),
-                                         ("year.html", "main h2")])
+@pytest.mark.parametrize("path, there", [("index.html", "#videos > li"), ("year.html", ".records li"), ("words.html", "#before h2"),
+                                         ("trip.html", ".trip-card")])
 def test_the_page_waits_says_so_and_goes_on(page, told_site, path, there):  # noqa: F811
     full = Full(page, lambda url, before: before < 2)
     page.goto(f"{told_site['url']}/{path}")
@@ -98,7 +98,7 @@ def test_a_pause_is_for_the_whole_page_and_the_oldest_goes_first(page, told_site
 
 
 def test_a_refused_file_goes_before_those_that_were_asked_for_later(page, told_site):  # noqa: F811
-    page.goto(told_site["url"] + "/stats.html")
+    page.goto(told_site["url"] + "/year.html")
     page.locator(".records li").first.wait_for()
     page.wait_for_function("!queue.running && !queue.jobs.length")
     asked, held = [], []
@@ -122,7 +122,7 @@ def test_a_refused_file_goes_before_those_that_were_asked_for_later(page, told_s
 
 
 def test_who_has_waited_longer_asks_more_often(page, told_site):  # noqa: F811
-    page.goto(told_site["url"] + "/stats.html")
+    page.goto(told_site["url"] + "/year.html")
     ask = "([been, said, dice]) => queuePause(been, said, dice)"
     for (been, said, dice), seconds in {(0, 3, 0.5): 3, (5.9, 3, 0): 2.4, (5.9, 3, 1): 3.6, (6, 3, 0.5): 2, (14.9, 3, 0.5): 2, (15, 3, 0.5): 1,
                                         (400, 3, 1): 1.2, (0, 0, 0.5): 3, (0, 9999, 0.5): 60, (20, 0.5, 0.5): 0.5}.items():
@@ -148,7 +148,7 @@ def test_a_closed_site_says_so_and_asks_no_more(page, told_site, path):  # noqa:
 
 def test_a_broken_server_is_still_a_failure(page, told_site):  # noqa: F811
     Full(page, lambda url, before: url.endswith("/stats.json"), code=503, wait="")
-    page.goto(told_site["url"] + "/stats.html")
+    page.goto(told_site["url"] + "/year.html")
     alert = page.get_by_role("alert")
     alert.wait_for()
     assert "stats.json: 503" in alert.inner_text() and page.locator("#queue").count() == 0
@@ -183,7 +183,7 @@ def test_a_map_gets_its_tiles_after_a_wait(page, photo_site):  # noqa: F811
 
 def test_a_tile_that_nobody_waits_for_leaves_the_queue(page, told_site):  # noqa: F811
     Full(page, lambda url, before: url.endswith("/a.json") and before == 0)
-    page.goto(told_site["url"] + "/stats.html")
+    page.goto(told_site["url"] + "/year.html")
     page.locator(".records li").first.wait_for()
     page.wait_for_function("!queue.running && !queue.jobs.length")
     said = page.evaluate("""async () => {
@@ -215,6 +215,7 @@ def test_a_tile_file_that_changed_under_the_page_is_read_anew(page, photo_site):
     page.route("**/x.pmtiles", answer)
     goto(page, photo_site, "map.html?c=trip1")
     said = page.evaluate("""async () => {
+      tileFile("y.pmtiles");                             // the first file brings the class
       const file = new QueuedTiles(DATA + "tiles/x.pmtiles"), out = [];
       out.push((await file.getBytes(0, 3)).etag);
       out.push(await file.getBytes(0, 3, undefined, '"one"').catch((e) => e instanceof pmtiles.EtagMismatch && file.mustReload));

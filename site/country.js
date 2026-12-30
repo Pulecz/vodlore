@@ -3,11 +3,10 @@
 // the list of all. A country nobody was in has a page, too.
 "use strict";
 
-const BEST_HERE = 6, PLACES_HERE = 12, OF_A_TOWN = 4, TOWNS_HERE = 6, STREAMS_HERE = 8, MAP_W = 780, MAP_H = 520;
+const BEST_HERE = 6, PLACES_HERE = 12, OF_A_TOWN = 4, TOWNS_HERE = 6, STREAMS_HERE = 8, MAP_W = 780, MAP_H = 520, SAID_HERE = 3;
 const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["food", word("Markets and food")], ["fun", word("Fun")]];
 
 (async function () {
-  const longDay = (d) => dayWords(d, { day: "numeric", month: "long", year: "numeric" });
   const json = (n) => loadData(`${n}.json`);
   const [meta, videos, collections] = await Promise.all(["meta", "videos", "collections"].map(json));
   mountPage(meta, "Countries", collections);
@@ -78,8 +77,8 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
     const way = elem("nav", "way-here");
     way.setAttribute("aria-label", say("you are here"));
     way.append(pageLink("country.html", say("Countries")), " / ", elem("span", "", me.name));
-    const first = elem("div", "country-first");
-    first.append(head(), mapBox());
+    const first = elem("div", me.is ? "country-first" : "country-first ahead");
+    first.append(...(me.is ? [head()] : [notYet(), saidBox()]), mapBox());
     page.append(way, first);
     const chosen = moments.filter((m) => here.has(m.v)), used = new Set(chosen.map((m) => m.v));
     const best = [...chosen, ...(data.best || []).filter((m) => videos[m.v] && !used.has(m.v))].slice(0, BEST_HERE);
@@ -90,6 +89,7 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
     side.append(...[wishesBox(), also && ideas && ideasBox(), tripsBox()].filter(Boolean));
     cols.append(...[main, side].filter((b) => b.childElementCount));
     if (cols.childElementCount) page.append(cols);
+    if (!me.is && (data.near || []).length) page.append(nearBox());
     const go = () => {
       reveal(location.hash);
       const there = /^#(town|place)-\d+$/.test(location.hash) && document.getElementById(location.hash.slice(1));
@@ -105,9 +105,9 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
       if (face !== undefined) box.append(sizedPicture(face, videos[face], "(max-width: 640px) 100vw, 60vw"));
       box.classList.toggle("bare", face === undefined);
       const sure = places.sure === null || Boolean(places.sure && me.first && me.first < places.sure);
-      const when = !me.is ? say("still to go") : me.is === "passed" ? say("only passed through") : !me.first ? ""
+      const when = me.is === "passed" ? say("only passed through") : !me.first ? ""
         : me.first === me.last ? longDay(me.first) : say(sure ? "first on {first}, last on {last}" : "found so far: {first} to {last}", { first: longDay(me.first), last: longDay(me.last) });
-      text.append(elem("h2", "", me.name), ...(me.is ? [] : ownName()), elem("p", "", when));
+      text.append(elem("h2", "", me.name), elem("p", "", when));
       const order = rows.filter((r) => r.is === "visited" && r.first).sort((a, b) => a.first.localeCompare(b.first) || a.code.localeCompare(b.code)).indexOf(me) + 1;
       const add = (n, what) => { const b = elem("div"); b.append(elem("strong", "", n), " ", elem("span", "", what)); numbers.append(b); };
       if (me.n) {
@@ -119,6 +119,81 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
       }
       text.append(numbers);
       box.append(text);
+      return box;
+    }
+
+    // --- where nobody was yet (D-209) ------------------------------------------------------------
+
+    function notYet() {
+      const box = elem("section", "country-ahead"), own = ownCount(places.own), n = Math.max(rows.filter((r) => r.is === "visited").length, own ? own.n : 0), left = (places.goal || 0) - n;
+      box.append(elem("p", "hint", left > 0 ? say("Not yet. {countries} to go until {goal}.", { countries: plural(left, "country", "countries"), goal: fmtN(places.goal) }) : say("still to go")), elem("h2", "", me.name), ...ownName());
+      return box;
+    }
+
+    // Its names as somebody says them, for a search. The outlines shorten theirs ("Dem. Rep. Congo"), the browser
+    // writes "Congo - Kinshasa" and "Myanmar (Burma)".
+    function spoken() {
+      const plain = (name) => tokenize(name.replace(/ [-\u2013] .*| ?\(.*/, "").replace(/&/g, "and").replace(/\bSt\. /, "Saint ")).join(" ");
+      let other = "";
+      try { other = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" }).of(me.code); } catch (_) { /* an old browser */ }
+      return [...new Set([own[1], other].filter((name) => name && !/\. /.test(name.replace(/^St\. /, ""))).map(plain))].filter(Boolean).join("|");
+    }
+
+    // How often its name was said, and the newest lines, each of another stream.
+    function saidBox() {
+      const box = elem("section", "panel country-said"), asks = spoken(), line = elem("div", "side-head"), all = elem("ol", "said-here"), index = mountSaid({ meta, videos });
+      box.setAttribute("aria-label", say("How often it was said"));
+      box.append(elem("p", "side-meta", say("searching\u2026")));
+      find().then(([counts, some]) => {
+        const times = counts.reduce((sum, [, n]) => sum + n, 0);
+        if (!times) return box.replaceChildren(elem("p", "side-meta", say("Not said yet, as far as the captions know.")));
+        line.append(elem("h2", "", say("Said {times}", { times: plural(times, "time") })), elem("span", "side-meta", say("in {videos}, and never there", { videos: plural(counts.length, "video") })));
+        for (const r of some) {
+          const v = videos[r.vid], li = elem("li");
+          li.append(elem("span", "when", v.date || ""), videoLink(v, r.t, "at", fmtTs(r.t)), saidLine(r, asks), playButton(v, r.t, streamName(v).name));
+          all.append(li);
+        }
+        const foot = elem("p", "side-meta");
+        foot.append(pageLink(`words.html?${new URLSearchParams({ q: asks })}`, say("Read all {n}", { n: fmtN(times) })), elem("span", "", say("The word is counted, whatever it meant: this country, another place, a name.")));
+        box.replaceChildren(line, all, foot);
+        return null;
+      }).catch((e) => box.replaceChildren(elem("p", "side-meta", say("search failed: {what}", { what: e.message }))));
+      return box;
+
+      async function find() {
+        const alts = askedWords(asks), known = (vid) => Boolean(videos[vid]);
+        const newestOf = (list) => {
+          const seen = new Set();
+          return list.sort((a, b) => (videos[b.vid].date || "").localeCompare(videos[a.vid].date || "") || b.vid - a.vid || a.t - b.t).filter((r) => !seen.has(r.vid) && seen.add(r.vid)).slice(0, SAID_HERE);
+        };
+        if (!alts.length) return [[], []];
+        if (alts.length > 1 || alts[0].length > 1) {
+          const found = await index.everyRow(asks, known) || [];
+          return [index.perVideo(found), newestOf(found)];
+        }
+        const one = await index.wordOf(alts[0][0]);
+        if (!one) return [[], []];
+        const counts = one.counts.filter(([vid]) => known(vid)), years = [...new Set(counts.map(([vid]) => yearOf(videos[vid])))].sort().reverse(), some = [];
+        for (const year of years) {                        // the newest first; of a common word a year is a file of its own
+          some.push(...await one.rows(year, known));
+          if (new Set(some.map((r) => r.vid)).size >= SAID_HERE) break;
+        }
+        return [counts, newestOf(some)];
+      }
+    }
+
+    function nearBox() {
+      const box = elem("section"), all = elem("ul", "country-near");
+      for (const [code, km] of data.near) {
+        const r = rows.find((x) => x.code === code), on = r && places.countries.find((c) => c[0] === code)[4].filter((id) => videos[id]);
+        if (!on || !on.length) continue;
+        const face = on.sort((a, b) => (videos[b].date || "").localeCompare(videos[a].date || "")).find((id) => videos[id].pic), li = elem("li", "panel"), text = elem("div");
+        text.append(pageLink(hrefOf(code), r.name), elem("span", "side-meta", `${plural(r.n, "stream")}, ${km ? say("{km} km away", { km: fmtN(km) }) : say("next door")}`));
+        if (face !== undefined) li.append(sizedPicture(face, videos[face], "96px"));
+        li.append(text);
+        all.append(li);
+      }
+      box.append(elem("h2", "", say("The nearest countries with a stream")), all);
       return box;
     }
 

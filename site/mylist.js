@@ -5,6 +5,13 @@
 
 const LENGTHS = [10, 15, 20, 25, 30, 45, 60, 90, 120];     // seconds to choose from
 
+function listButton(text, act, className) {
+  const b = elem("button", className, text);
+  b.type = "button";
+  b.addEventListener("click", () => act(b));
+  return b;
+}
+
 function mountList(host, { videos, trips, moments, chapters }) {
   const byYt = new Map(Object.entries(videos).map(([id, v]) => [v.yt, id]));
   let titles = null;            // [[id, [[t, title], ...]], ...] once a moment needs a chapter's name
@@ -14,7 +21,8 @@ function mountList(host, { videos, trips, moments, chapters }) {
   let quiet = false;            // a change that needs no new drawing
   let drawn = 0;                // a newer drawing makes the older one stop
 
-  // The moment's name: as the page has it, else the chapter it lies in, else the stream.
+  // The moment's name: what was said there, if it was kept from Words, else as the page has it, else the
+  // chapter it lies in, else the stream.
   function about(item) {
     const id = byYt.get(item.y), v = videos[id];
     if (!v) return { title: say("A stream that is not on this site any more"), where: "", v: null };
@@ -22,8 +30,8 @@ function mountList(host, { videos, trips, moments, chapters }) {
     const chosen = moments.find((m) => String(m.v) === id && m.t === item.t);
     const chapter = titles && (titles.get(id) || []).filter(([t]) => t <= item.t).pop();
     const { name } = streamName(v);
-    const where = trip ? onDay(trip.title, day) : v.date || "";
-    const title = chosen ? chosen.title : chapter ? chapter[1] : name;
+    const there = chosen ? chosen.title : chapter ? chapter[1] : name, title = item.n || there;
+    const where = [item.n && there, trip ? onDay(trip.title, day) : v.date ? longDay(v.date) : ""].filter(Boolean).join(", ");
     return { id, v, title: title || v.yt, where: v.rm ? [where, say("removed from YouTube")].filter(Boolean).join(", ") : where, plays: !v.rm };
   }
 
@@ -38,12 +46,7 @@ function mountList(host, { videos, trips, moments, chapters }) {
     keep("list", list);
   }
 
-  const press = (text, act, className) => {
-    const b = elem("button", className, text);
-    b.type = "button";
-    b.addEventListener("click", () => act(b));
-    return b;
-  };
+  const press = listButton;
 
   function sign(path, label, act) {
     const b = press("", act, "sign");
@@ -73,7 +76,7 @@ function mountList(host, { videos, trips, moments, chapters }) {
   function buttons(list, ...more) {
     const box = elem("div", "list-buttons");
     if (features.play_here !== false && list.items.some((i) => about(i).plays)) {
-      const all = press(say("Play all"), () => playAll(list.items, all), "go");
+      const all = press(say("Play all"), () => playInARow(list.items.filter((i) => about(i).plays).map((i) => ({ ...i, title: about(i).title })), all, mark), "go");
       all.append(elem("span", "wide", say(", one after another")));
       box.append(all);
     }
@@ -113,7 +116,7 @@ function mountList(host, { videos, trips, moments, chapters }) {
     head.append(text, buttons(list, press(say(own.items.length ? "Add it to my list" : "Make it my list"), () => {
       change((l) => {
         if (!l.items.length) l.name = list.name;
-        for (const i of list.items) if (l.items.length < LIST_MOST && !l.items.some((o) => o.y === i.y && o.t === i.t)) l.items.push(i);
+        addMoments(l, list.items);
       });
       leaveLink();
     }), press(say(own.items.length ? "Show my own list" : "Close it"), leaveLink)));
@@ -185,48 +188,6 @@ function mountList(host, { videos, trips, moments, chapters }) {
     saveFile(list.name || say("my list"), { file: "list", version: 1, name: list.name, moments });
   }
 
-  // --- one after another ------------------------------------------------------------------------
-  // YouTube's player says when the seconds of a moment are over (player.js). One that does not
-  // say it stops there by itself, and "Next" goes on.
-
-  function playAll(items, opener) {
-    const list = items.filter((i) => about(i).plays);
-    const box = openBox("Player", "", opener);
-    const screen = elem("div", "list-screen"), told = elem("span"), go = elem("div", "list-go");
-    const bar = elem("div", "player-foot");
-    told.setAttribute("role", "status");
-    let i = 0;
-    const tube = makePlayer(screen, tell, () => step(1), say("Player"));
-    const back = press(say("Back"), () => step(-1)), next = press(say("Next"), () => step(1));
-    go.append(back, next);
-    bar.append(told, go, elem("span", "", say("Plays from YouTube, which sees your visit.")));
-    box.append(screen, bar);
-    box.addEventListener("closed", () => { tube.stop(); mark(null); });
-    step(0);
-
-    function step(by) {
-      if (!box.isConnected) return;
-      i += by;
-      if (i >= list.length) {
-        tube.stop();
-        screen.replaceChildren(press(say("Play it once more"), () => { i = 0; step(0); }));
-        told.textContent = say("That was the list.");
-        [back.disabled, next.disabled] = [false, true];
-        return mark(null);
-      }
-      [back.disabled, next.disabled] = [i === 0, false];
-      const item = list[i];
-      box.querySelector(".player-title").textContent = about(item).title;
-      mark(item);
-      tube.play(item.y, item.t, item.t + item.s, true);
-    }
-
-    function tell() {
-      const text = say(tube.silent ? "{n} of {all}. Press Next when it is over" : "{n} of {all}", { n: i + 1, all: list.length });
-      if (i < list.length && told.textContent !== text) told.textContent = text;
-    }
-  }
-
   function mark(item) {
     playing = item && `${item.y} ${item.t}`;
     for (const li of host.querySelectorAll("li")) {
@@ -239,4 +200,44 @@ function mountList(host, { videos, trips, moments, chapters }) {
   window.addEventListener("hashchange", draw);
   window.addEventListener("storage", draw);          // the same list in another tab
   return draw();
+}
+
+// --- one after another --------------------------------------------------------------------------
+// `list`: [{y, t, s, title}, ...]; `now` hears which of them plays, and null at the end. YouTube's
+// player says when the seconds of a moment are over (player.js). One that does not say it stops
+// there by itself, and "Next" goes on.
+function playInARow(list, opener, now = () => {}) {
+  const box = openBox("Player", "", opener), screen = elem("div", "list-screen"), told = elem("span"), go = elem("div", "list-go"), bar = elem("div", "player-foot");
+  told.setAttribute("role", "status");
+  let i = 0;
+  const tube = makePlayer(screen, tell, () => step(1), say("Player"));
+  const back = listButton(say("Back"), () => step(-1)), next = listButton(say("Next"), () => step(1));
+  go.append(back, next);
+  bar.append(told, go, elem("span", "", say("Plays from YouTube, which sees your visit.")));
+  box.append(screen, bar);
+  box.addEventListener("closed", () => { tube.stop(); now(null); });
+  step(0);
+
+  function step(by) {
+    if (!box.isConnected) return;
+    i += by;
+    if (i >= list.length) {
+      tube.stop();
+      screen.replaceChildren(listButton(say("Play it once more"), () => { i = 0; step(0); }));
+      told.textContent = say("That was the list.");
+      [back.disabled, next.disabled] = [false, true];
+      now(null);
+      return;
+    }
+    [back.disabled, next.disabled] = [i === 0, false];
+    const item = list[i];
+    box.querySelector(".player-title").textContent = item.title;
+    now(item);
+    tube.play(item.y, item.t, item.t + item.s, true);
+  }
+
+  function tell() {
+    const text = say(tube.silent ? "{n} of {all}. Press Next when it is over" : "{n} of {all}", { n: i + 1, all: list.length });
+    if (i < list.length && told.textContent !== text) told.textContent = text;
+  }
 }

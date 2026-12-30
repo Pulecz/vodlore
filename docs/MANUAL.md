@@ -141,7 +141,7 @@ index` and `vodlore export`, so you need neither by hand. If the site is on a se
 - **Subtitles**: see "Correcting subtitles".
 - **Map**: see "The map, drawn by hand".
 - **Counters**: see "Counters", and challenges in "What a trip's page tells".
-- **Year**: see "The page of a year".
+- **Year**: see "The page of a year". **Game**: see "The pictures of the game".
 
 What you did is remembered in `data/desk.json`, the last 300 changes and 300 stays. It also holds the
 private places you changed: keep it to yourself, like `data/private.toml`.
@@ -404,7 +404,8 @@ delete the file to ask again. About 3,000 videos take a quarter of an hour and 4
 
 A few come a second time, large (1280 x 720, `data/pictures/large/`): those that the page of a
 year and its show put over the whole screen. That is the stream of each chosen moment, the
-longest of every month, trip and year, and one for each new country. A new moment on the desk
+longest of every month, trip and year, one for each new country, and the newest stream for the
+first page. The game needs one only for a stream without pictures of the place. A new moment on the desk
 gets its large picture with the next `vodlore pictures` or `vodlore update`; until then the
 small one stands there.
 
@@ -439,10 +440,15 @@ vodlore super "bear spray" --collection mytrip -o bears.mp4
   in vodlore.toml (default 1080; 0 = source).
 - Over 25 clips to download it asks first; `--yes` skips the question
   (scripts), `--demo` previews for free, `--local-only` never downloads.
-- The `-o` extension picks the format: `.mp4` bakes the video (re-encode);
-  `.edl` (mpv) and `.xml` (Premiere/Resolve/FCP7) are cut lists referencing
-  your ORIGINAL local VODs — instant, no re-encode, but videos without a
-  local file are skipped there.
+- The `-o` extension picks the format: `.mp4` bakes the video (re-encode). `.xml` is a
+  timeline for Premiere, Resolve or Final Cut 7, to edit it later. `.edl` is a cut list for
+  mpv; it needs your own local VODs and skips videos without one.
+- **To edit a compilation later**, write a timeline: `vodlore super --list soup.json -o
+  soup.xml`. Beside `soup.xml` comes a folder `soup clips` with one video for each moment,
+  `01 Fish market.mp4`. Import `soup.xml` in the editor: the moments stand one after another,
+  picture and sound, and each can be made up to five seconds longer at both ends. Keep the
+  file and the folder together. A stream that you have as a whole on the disk is used as it is.
+  If the editor asks where the files are, show it the folder once.
 - Videos removed from YouTube with no local file are skipped with a warning
   (nothing left to download); heed the "not indexed yet" / "sub file changed"
   warnings — run `vodlore index` and re-try to cut from current subtitles.
@@ -585,17 +591,18 @@ The pages fetch data over HTTP and never work from a `file://` open.
 ## The site's pages
 
 **Streams** (the first page) begins with what a new visitor needs: what the site is, one
-field, the newest year as a picture, and three moments. **The field** finds titles and
+field, and the newest stream as a large picture that plays with one press. **The field** finds titles and
 chapters while somebody types, and says how often a single word was said. **Enter** or
 **Show every place** opens the Words page with all of them. The three moments are those with
 `start = true`; where there are fewer, the newest ones. The three texts beside "Try" come
-from the archive itself; `not_said_most` under `[site]` keeps a word out of them.
+from the archive itself; `not_said_most` under `[site]` keeps a word out of them, and a word about
+hotels is never among them.
 
-Between that and the list stands one row that the archive fills by itself: the newest
-trip that somebody drew the way of, the country game, and the newest country. Below it
-are four numbers, each a link to what it counts. A trip of which only the places are
-marked appears there as soon as one of its days is drawn (see "The map, drawn by hand").
-The three moments for somebody new stand beside the list.
+Between that and the list stand the doors, each a picture that leads somewhere: the newest
+year, the newest trip, the country game, and pages of your own that have a picture (see "A
+link of your own"). The archive fills the first three by itself. With a goal for the
+countries, one line above it all says how far it is. The three moments for somebody new
+stand beside the list.
 
 Below it stands every video, the newest first. The filters narrow by year, trip, country
 and caption language; **Clear filters** resets them all. Each square of the calendar is one
@@ -634,7 +641,7 @@ words you confirmed for each trip. A word is under **Said most** when at least o
 20 says it, but not half of them: what everybody says all the time is no news. With fewer
 than 20 streams there are no such limits. The spelling is the one of the newest 40 streams.
 What YouTube writes in brackets, like `[Music]`, is not in the list, because nobody said it;
-it can still be searched, and "Words said" on the Stats page counts it. The first name of
+it can still be searched, and "words said" on the page Years counts it. The first name of
 somebody who often comes along can be in the list. To keep a word out of it, and out of the
 examples:
 
@@ -645,45 +652,66 @@ not_said_most = ["alex"]
 
 It can still be searched. To remove a word from the site altogether, use `blocked_words`.
 
+Your own examples take the place of those from the archive, one of each kind: a word, words in
+a row, and one or the other with a `|` between them. Each needs a stream that says it.
+
+```toml
+[site]
+try = ["ferry", "your mom", "goat|ferry"]
+```
+
+**Play them one after another**, above the results, plays the newest 50 of them, eight seconds
+each, from three seconds before the word. The line that plays is marked in the list. Choose a
+year or a trip first to hear only those. **To keep some of them**, put a tick at their lines and
+press **Keep these**: they go into the visitor's own list on the Moments page, each named by what
+was said. On a phone the
+lines come first; **Per year** and **On the route** lead down to the two boxes, and **Filters**
+opens the choice of year, trip and language.
+
 **On the route**, beside the results, shows where on a trip the word was said. A dot is
 placed by the time, between the places known for that stream, so a long stop can shift
 it; press a dot or its line for the moments. Words from streams whose way is not known
 are counted below the map. For a common word, press the button to load the dots.
-**On the big map** opens the page Map with the same word. The bars above the results count the
+**On the big map** opens the page Map with the same word. The bars beside the results count the
 years; press one for that year alone, press it again for all.
 
-**Map** appears once a trip has a route (see "Trips on the map"). All trips are on
-one globe; click one, or its name above, to open it. Its line, the start of each
+**Map** appears once a country is known or a trip has a route (see "Trips on the map"). It
+opens with the countries (see "Countries"); **Trips** at the upper left shows all trips on
+one globe. Click one there or in the list to open it. Its line, the start of each
 day, blue dots (a moment with a video) and hollow dots (a place without one) are on
-the map; the pane beside it lists every day. A **time** opens the video there, a
+the map; the list on it has every day. On a phone the list is a sheet at the lower edge:
+press it or pull it up. A **time** opens the video there, a
 **name** shows the place on the map, and **Day 3** zooms to that day. In a dot's
 popup, **Words said here** shows what was said around that moment. The globe button
 zooms all the way out.
 
-**A word on this trip**, the field beside the map, shows where on the trip a word was
+**A word on this trip**, the field in the list, shows where on the trip a word was
 said: from far away as a glow along the line, closer as dots. A press on a dot lists its
 moments. The bars say how often it was said on each day, and a press on one goes to that
 day. `one|other` finds either. The address keeps the word, so it can be shared. An empty
 field takes it away.
 
-**Trips** tells one trip on one page: hours live, kilometres, countries, words, the route,
-hours per day, challenges and moments. The newest trip opens first, **Another trip**
-changes it. **Press a day** to see what happened: the chapters of each part with their
-times, the picture, the kilometres, and that day bright on the route. `<` and `>` go to
-the next day with a stream; "Its streams in the list" leads to the Streams page. The page
-opens on the first day, and each day has its own address to share. Chapters that never
+**Trips** opens with all of them, the newest first: a picture, the days, the countries and a
+small drawing of the route. The buttons with the years narrow it down. Press one: the page
+tells hours live, streams, kilometres and words, and has an arrow to the trip before and
+after. Below is **a picture for each day**. Press a day to see what happened: the chapters
+of each part with their times, the kilometres, and that day bright on the route. `<` and `>`
+go to the next day with a stream; "Its streams in the list" leads to the Streams page. The
+page opens on the first day, and each day has its own address to share. Chapters that never
 come up by chance (see `never_random`) are not in this list. A word leads to where it was
 said. A trip of more than 62 days shows months. If none of your collections is a trip, the
-tab is called **Series**; without collections there is no tab. What you can add to the
-page is in "What a trip's page tells".
+tab is called **Series**; without collections there is no tab. What you can add to the page
+is in "What a trip's page tells".
 
-**One year on one page** opens from the tab **Years**, from the Streams page (choose a year,
-then "2024 on one page") and from Stats. It begins with the best of the year: up to five of
-your chosen moments, those with `start = true` first and then the newest. Then come the
-countries in the order of the visits, every day as a square, the twelve months with two
-lines each, and the records. A month without a chosen moment names its longest streams. **Show it** makes
-it a show for a stream or a television: one thing at a time, over the whole screen. **Save
-as a picture** makes one picture of the year to post in a chat: numbers, countries and six
+**Years** opens with all of them as pictures, and below them the numbers of the whole
+archive (see "The numbers of everything"). **One year on one page** opens with a press on
+its picture, or from the Streams page (choose a year, then "2024 on one page"). The row on
+top leads to the other years. It begins with the best of the year: up to five of your chosen
+moments, those with `start = true` first and then the newest. Then come the countries in the
+order of the visits, every day as a square, the twelve months with two lines each, and the
+records. A month without a chosen moment names its longest streams. **Show it** makes it a
+show for a stream or a television: one thing at a time, over the whole screen. **Save as a
+picture** makes one picture of the year to post in a chat: numbers, countries and six
 photos, no title, and nothing of a stream whose places still wait. Your browser draws it and
 saves it with your downloads; nothing is sent. See "The page of a year".
 
@@ -701,8 +729,9 @@ play_here = false
 Open the preview as `http://localhost:8000`, never as `127.0.0.1`: YouTube may refuse to
 play on a page whose address is a number.
 
-**Copy**, two sheets of paper on the card of a moment, takes its title and the link with its
-second. Pasted into Discord, the link plays there from that second.
+**The card of a moment** plays when its picture is pressed. Its two small signs are **Keep**, a
+ribbon, and **Copy**, two sheets of paper: that takes its title and the link with its second.
+Pasted into Discord, the link plays there from that second.
 
 **Keep** puts a moment into the visitor's own list: on the Moments page, in the player and in
 the random moment. The list stands on top of the Moments page. It has a name, an order and a
@@ -714,16 +743,42 @@ browser and is sent to nobody, you neither. `my_list = false` under `[features]`
 other year. `on_this_day = false` under `[features]` removes the line.
 
 **Which country is this?** is a game: ten pictures of streams a day, the same for everybody.
-Tap on the map where each one was, zoom in for a small country, then **This is my answer**.
-With the keyboard the arrow keys move the pin and Enter answers. In the country it is 100
-points, outside it fewer with the distance to its border: about 95 at 100 km, 60 at 1,000 km.
-At the end **Copy the result** gives a few lines for a chat, without the answers, and the ten
-pictures have numbers to talk about. New ones come at midnight UTC, for everybody at once.
+Tap on the globe where each one was, zoom in for a small country, then **This is my answer**.
+With the keyboard the arrow keys turn the globe, Enter sets the pin in the middle and Enter
+again answers. A browser that cannot draw the globe has a flat map, and so has a site without
+the satellite picture. In the country it is 100 points, outside it fewer with the distance
+to its border: about 95 at 100 km, 60 at 1,000 km.
+At the end each of the ten pictures has the title of its stream, the day, the town and the
+trip, where they are known. **Copy the result** gives a few lines for a chat, without the
+answers: the points of each one with a sign that goes with the number, and their sum. New ones
+come at midnight UTC, for everybody at once.
 The first page leads to it, as soon as ten streams with a picture have a country and there
 are four countries. A stream whose place still waits is never asked. An export draws 30 days
 ahead and never changes a day it has drawn. The answers stand in a file of the site: who
 looks there spoils their own game.
 `guess = false` under `[features]` removes it.
+
+### The pictures of the game
+
+The game asks with two or three pictures of the places in a stream, those that `vodlore
+pictures` cut from it. A stream with fewer is not asked, as long as others are enough.
+Nobody has to look at them before. Who wants to opens the page **Game** of `vodlore admin`:
+it shows the pictures of the days ahead, five days at a time.
+
+- **Not in the game** is for a picture on which the name of the country can be read, or that
+  is too easy. It stays on the page of its country.
+- **Off the site** is for one that nobody should see, for example with the face of a child.
+
+The next best picture of the stream comes in its place, or another stream. What you took out
+stands at the bottom, with **Put it back**. It counts after "Put them on the site" and the
+upload. The lines are in `data/diary/game.toml`, and can be written by hand:
+
+```toml
+[[picture]]
+video = "dQw4w9WgXcQ"
+t = "1:02:40"
+off = "game"            # or "site"
+```
 
 The address bar always holds the current search and filters (`?q=`, `y=`, `c=`, `l=`, `p=`
 for a country, `w=` for a week, `d=` for a trip's day: its number on the map, its date on
@@ -734,12 +789,14 @@ A link to a video always opens a new tab.
 ### Title, footer and colours
 
 All branding comes from `vodlore.toml`; the next `vodlore export` applies it.
-`vodlore setup` asks for name, bottom line and accent with a preview; the rest is written
+`vodlore setup` asks for both names, bottom line and accent with a preview; the rest is written
 by hand.
 
 ```toml
 [site]
-title = "My Streamer Archive"
+title = "My Streamer Archive"                 # the name of the page
+streamer = "Mara"                             # whose streams these are
+streamer_page = "https://example.org/mara"    # a page of their own
 footer = "Hello from the team"
 made_by = "Sam"          # a site made by a fan: whom to tell when something should go
 
@@ -749,6 +806,10 @@ accent = "#e0a030"
 [site.colors.light]      # only the light theme (there is also: dark)
 accent = "#8a5a00"
 ```
+
+`streamer` is the name in the first sentence of the site: "Every stream of Mara, and every word
+said in them". With `streamer_page` the name leads there, in a new tab. Without `streamer` the
+sentence names nobody. The feed of new streams calls the streamer its author.
 
 `made_by` writes "Unofficial, made by a fan. Should something go? Tell Sam." at the bottom of
 every page, in English or Korean like the page. Use it when the streamer did not ask for the
@@ -766,8 +827,8 @@ whoever opens the address of the site gets the globe with the countries. The tab
 every link that was shared before work as they did. Without a country in the archive the setting
 does nothing.
 
-**A link of your own in the menu.** Put your files into `site/extra/`, which an export leaves
-alone, and name them at the end of `vodlore.toml`:
+**A link of your own.** Put your files into `site/extra/`, which an export leaves alone, and
+name them at the end of `vodlore.toml`:
 
 ```toml
 [[site.links]]
@@ -775,9 +836,19 @@ title = "My guide"
 href = "extra/guide/index.html"    # a path inside the site, or an https:// address
 ```
 
-It stands on the right of every page, before the buttons, after the next export; on a phone below
-the tabs. Write one such block for each
-link; take the block out, and the link is gone.
+It stands at the bottom of every page after the next export. With a picture it is a door on
+the first page instead, beside the year and the newest trip:
+
+```toml
+[[site.links]]
+title = "My guide"
+href = "extra/guide/index.html"
+picture = "extra/guide/card.jpg"   # 16:9, at least 640 pixels wide, .jpg, .png or .webp
+text = "all about the bike"        # one line below it; may be left out
+```
+
+To change the picture, put another file in its place. Write one such block for each link;
+take the block out, and the link is gone.
 
 The pages are dark, or light when the viewer's system asks for it; the round button in the
 toolbar overrides that. The tab's icon has the accent colour. A shared link shows the
@@ -1083,7 +1154,7 @@ the Arch packages `gdal` and `pmtiles`, 2 GB of free disk while it works, and 3 
 memory. If it is interrupted, run it again; it goes on where it was. `--dry-run` only prints
 what it would do.
 
-After the next `vodlore export` the map page has a switch **Map** / **Satellite**, and the
+After the next `vodlore export` the map page has a switch **Satellite** / **Drawn**, and the
 browser remembers the choice. The round arrow lets the globe turn; a touch stops it, and on
 a slow computer it stops by itself. To hide the switch: `satellite = false` under
 `[features]`.
@@ -1282,10 +1353,12 @@ line per stream with its date and title. Delete a line to undo it. The list has 
 countries and territories that have a country code of their own; a flag outside it is
 reported. A place appears on the site when routes do (`place_delay_days`).
 
-After the next `vodlore export` the map page has a switch **Trips** / **Countries**. Visited
-countries are bright with an edge, a layover has a dashed edge, the rest is dark. The list
-beside the globe counts them by continent and names those still to go. The slider and **Play
-the years** show how it grew. Under the mouse a country says how many streams and hours it has
+After the next `vodlore export` the map page opens with the countries, and has a switch
+**Countries** / **Trips**. Visited countries are bright with an edge, a layover has a dashed
+edge, the rest is dark. The list on the map begins with the countries that have the most
+streams. **Find one** looks among all of them, **59 to go** shows what is left, and **In
+numbers** counts them by continent. The slider and the button beside it show year by year how
+it grew. Under the mouse a country says how many streams and hours it has
 and when the first and the last one were; a press opens its page. On a phone a tap opens a card
 with the same and the links. The Streams page has a **Country** filter. The globe turns by itself here until somebody
 touches it, but not for a visitor whose computer asks for less motion.
@@ -1362,7 +1435,7 @@ count with the YouTube link of the second in which it is said. The globe then sh
 "40 of 50 countries, the goal", and how many of them are found. Under it are countries that
 something names and that lie in no stay, an hour in a small country for example. Listen, then
 press "Was there" or "Was not there". The first page of the site begins with the same number and
-a small map. "Where next?" beside the globe lists the countries that are left and that somebody
+a bar. A press on what is left, "10 to go", shows "Where next?": the countries that somebody
 wants to see; the ideas and wishes you keep on the page **Ideas** put a country there.
 
 **Not going there**, in the same box, is for a country that is out of the question. It leaves
@@ -1380,7 +1453,12 @@ The program never changes a stream that you checked. "Put them on the site", on 
 
 Press a country on the globe, then "All about ...". Or open "Find a country" beside the globe
 and type its name. The page has the towns, the places, the best moments, trips, challenges and
-streams of that country, and a map that can be zoomed. A country without a stream has a page too.
+streams of that country, and a map that can be zoomed.
+
+A country without a stream has a page too. It says how many countries are left until your goal,
+how often the country was said, with the three newest lines and a link to all of them, and which
+countries with a stream are the nearest. It counts the word, whatever it meant: Georgia the state
+counts as well, and the page says so.
 
 You do nothing for it. It grows with what you say elsewhere:
 
@@ -1550,8 +1628,9 @@ Somebody you trust can do more than hand in moments. Switch it on in `vodlore se
 suggest_changes = true
 ```
 
-Beside each line on the Words page, each chosen moment and each place on the map stands then
-**Suggest a change** (on a computer a pencil in the rows of the Words page). "Suggest this
+Beside each line on the Words page and each place on the map stands then **Suggest a change** (on
+a computer a pencil in the rows of the Words page). For a chosen moment it is in the player:
+press its picture first. "Suggest this
 moment" in the player can also be one more for a counter, or a challenge of the trip; a trip's page
 has **Suggest a challenge**. The helper corrects it, and the change waits in their browser, under "My
 suggestions" on the Words page. **Save them as a file** writes a small file, for example
@@ -1647,9 +1726,10 @@ got a yes. Ideas come into the list on the page "Ideas", each with its "Undo".
 
 ### Achievements
 
-With confirmed countries the Stats page also lists achievements: 10, 25, 50 and 100
-countries, every continent, every country of a continent, every UN member. Each one links to
-the stream that completed it, when that is certain ("Which country was first"). Add your own in `data/diary/achievements.toml`:
+With confirmed countries the page Years has a box "Still ahead" with achievements: 10, 25,
+50 and 100 countries, every continent, every country of a continent, every UN member. Each
+one links to the stream that completed it, when that is certain ("Which country was first").
+Add your own in `data/diary/achievements.toml`:
 
 ```toml
 [[achievement]]
@@ -1693,10 +1773,10 @@ between them, all streams or one trip, and what counts.
 With new words the page may read the streams first, once, up to a minute for a large archive. A
 counter without words is fine when people only press +1.
 
-**A counter is not on the site until you press "Put it on the site"**, and then "Put them on the
-site" on the page Waiting. It stands on each trip's page with a bar for each day, and on the Stats
-page with a bar for each year. A confirmed one opens its second in the video. When a stream is
-deleted or a minute is cut, what was counted there is gone from the number too.
+**A counter is not on the site until you press "Put it on the site"**, and then "Put them on
+the site" on the page Waiting. It stands on each trip's page with a bar for each day, and on
+the page Years with a bar for each year. A confirmed one opens its second in the video. When
+a stream is deleted or a minute is cut, what was counted there is gone from the number too.
 
 Everything lies in `data/diary/counters.toml`, every "No" as well, so nobody is asked twice.
 
@@ -1751,11 +1831,11 @@ take it out.
 
 ## The page of a year
 
-Every year with a stream has a page, `year.html?y=2024`. The tab **Years** opens the newest one,
-and "Another year" on it the others. The first page of the site shows the newest one as a
-picture, and in January the year before. The numbers need nothing from you.
-Two things make it a recap instead of a table, and only a person can choose them. Both are
-on the page **Year** of `vodlore admin`:
+Every year with a stream has a page, `year.html?y=2024`. The tab **Years** opens all of
+them, and a press on one opens it. The first page of the site has a door to the newest one,
+and in January to the year before. The numbers need nothing from you. Two things make it a
+recap instead of a table, and only a person can choose them. Both are on the page **Year**
+of `vodlore admin`:
 
 - **Moments.** Press a month. The desk proposes five minutes, from unusual chapters at their
   loudest. **Play here** shows the minute; give it a name of your own and press **Keep**, or
@@ -1789,12 +1869,13 @@ Countries, moments and words of the last 14 days wait there as everywhere (`plac
 so the map of a year is complete two weeks after its last stream. Until the year is over the
 page says until which day it is counted.
 
-## The Stats page
+## The numbers of everything
 
-Every export counts the archive anew: hours per year and month, words, the longest streams,
-the busiest weeks, trips and countries. Nothing needs to be set up; a part with nothing to
-show is left out. Parts of one stream ("Part 1", "Part 2" on the same day) count as one
-stream. A press on a bar or a record opens its streams.
+Every export counts the archive anew: streams, hours live, countries, words, kilometres,
+hours per year, the longest streams and the busiest weeks. They stand on the page **Years**,
+below the years; an old link to `stats.html` leads there. Nothing needs to be set up; a part
+with nothing to show is left out. Parts of one stream ("Part 1", "Part 2" on the same day)
+count as one stream. A press on a bar opens its year, a press on a record its streams.
 
 ## Backups
 

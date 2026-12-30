@@ -1,6 +1,7 @@
-// The page of one year (D-144): its numbers (data/years.json), its days as squares, the world with
-// its countries in the order of the visits, then month by month. ?y= is the permalink; without it
-// the newest year opens. &show=1 opens the show at once, for a streaming program's browser.
+// Every year on one page with the numbers of the whole archive (stats.js), or one year (D-144, D-208): its
+// numbers (data/years.json), its days as squares, the world with its countries in the order of the visits, then
+// month by month. ?y= is the permalink of a year. &show=1 opens its show at once, for a streaming program's
+// browser; without a year that of the newest.
 "use strict";
 
 const MOMENTS_HERE = 2;      // of one month before "Show more"
@@ -19,10 +20,10 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
     byId("year-note").textContent = say("No stream here has a day yet.");
     return;
   }
-  const [{ trips }, moments, counters, { countries: places }] = await Promise.all([loadTrips(collections, videos), meta.moments ? json("moments") : [],
-    meta.counters ? json("counters") : [], meta.moments && meta.countries ? json("places") : { countries: [] }]);
+  const [{ trips }, moments, counters, placed] = await Promise.all([loadTrips(collections, videos), meta.moments ? json("moments") : [],
+    meta.counters ? json("counters") : [], meta.countries ? json("places") : {}]), places = placed.countries || [];
   const countryName = countryNamer();
-  const two = (n) => String(n).padStart(2, "0"), longDay = (d) => dayWords(d, { day: "numeric", month: "long" });
+  const two = (n) => String(n).padStart(2, "0"), dayMonth = (d) => dayWords(d, { day: "numeric", month: "long" });
   const shortSpan = (a, b) => (language === "en" && a.slice(0, 7) === b.slice(0, 7) ? `${Number(a.slice(8))}-${shortDay(b)}` : `${shortDay(a)} - ${shortDay(b)}`);
   const monthName = (m, how = "long") => dayWords(`2024-${two(m)}-01`, { month: how });
   const runDays = (o) => new Intl.ListFormat(LANGUAGES[language].locale, { type: "conjunction" }).format(o.runs[1].map(([a, b]) => shortSpan(a, b)));
@@ -30,29 +31,98 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
   for (const [id, v] of Object.entries(videos)) if (v.date) (byDate[v.date.slice(0, 7)] = byDate[v.date.slice(0, 7)] || []).push(id);
   for (const ids of Object.values(byDate)) ids.sort((a, b) => videos[a].date.localeCompare(videos[b].date) || a - b);
 
-  const asked = new URLSearchParams(location.search), pick = byId("f-year");
-  for (const y of all) pick.append(new Option(yearName(y), y));
-  byId("f-year-box").hidden = all.length < 2;
-  pick.value = all.includes(asked.get("y")) ? asked.get("y") : all[0];
-  pick.addEventListener("change", () => {
-    history.replaceState(null, "", `?y=${pick.value}`);
-    draw();
-  });
   let stop = () => {}, now = null;                   // ends what runs or waits for the year on the page; that year
-  draw();
-  byId("show-it").hidden = false;
-  savesPicture(byId("save-picture"), () => now).hidden = false;
+  savesPicture(byId("save-picture"), () => now);
   byId("show-it").addEventListener("click", (e) => openShow(now, e.currentTarget, true));
-  if (asked.get("show")) openShow(now, byId("show-it"), false);
 
-  function draw() {
+  function turn() {
+    const asked = new URLSearchParams(location.search), y = all.includes(asked.get("y")) ? asked.get("y") : asked.get("show") ? all[0] : "";
     stop();
-    now = gather(pick.value);
+    byId("years-all").hidden = Boolean(y);
+    byId("year-one").hidden = !y;
+    byId("year-note").textContent = "";
+    if (y) draw(y);
+    else overview();
+  }
+
+  // --- every year ------------------------------------------------------------------------------
+
+  let numbers = null;                                // drawn once
+  async function overview() {
+    document.title = `${say("Years")} \u2014 ${meta.site.title || say("Archive")}`;
+    if (numbers) return void (byId("year-note").textContent = numbers.note);
+    byId("years-title").textContent = plural(all.length, "year");
+    byId("years-since").textContent = say("since {day}. Press a year for its page, or let it play.", { day: longDay(years[all[all.length - 1]].first) });
+    const large = all.length % 4 < 3 ? all.length % 4 : 0;       // so many are drawn large in lines of four (app.css)
+    byId("year-cards").replaceChildren(...all.map((y, i) => yearCard(y, all.length > 4 && i < large)));
+    numbers = await allNumbers(meta, videos, trips, counters, placed);
+    byId("years-sums").replaceChildren(numbers.strip);
+    byId("years-numbers").replaceChildren(...numbers.boxes);
+    if (!byId("years-all").hidden) byId("year-note").textContent = numbers.note;
+  }
+
+  // The stream whose picture stands for a year: that of its best moment, else its longest.
+  function faceOf(y) {
+    const [top] = best(y);
+    return top ? top.v : y.months.flatMap((m) => m.ids).filter((id) => videos[id].pic).reduce((long, id) => (long === null || videos[id].dur > videos[long].dur ? id : long), null);
+  }
+
+  function yearCard(year, large) {
+    const y = gather(year), box = elem("div", "year-card"), words = elem("div", "on-pic"), text = elem("div"), face = faceOf(y), show = elem("button", "do-it");
+    const lands = y.countries.length, began = y.o.first.slice(5, 7) !== "01" && year === all[all.length - 1];
+    if (face !== null) box.append(sizedPicture(face, videos[face], `(max-width: 640px) 100vw, (max-width: 1100px) 50vw, ${large ? "(min-width: 1500px) 50vw, " : ""}33vw`));
+    text.append(hereLink(year, y.name, "all-of-it"), elem("span", "", [plural(y.o.days, "day live", "days live"), lands ? plural(lands, "country", "countries") : "",
+      y.runs ? say("so far") : "", began ? say("from {day}", { day: dayMonth(y.o.first) }) : ""].filter(Boolean).join(", ")));
+    show.type = "button";
+    playSign(show).append(elem("span", "", say("Show it")));
+    show.setAttribute("aria-label", `${say("Show it")}: ${y.name}`);
+    show.addEventListener("click", () => openShow(y, show, true));
+    words.append(text, show);
+    box.append(words);
+    return box;
+  }
+
+  function hereLink(year, text, cls) {
+    const a = pageLink(year ? `?y=${year}` : location.pathname, text);
+    a.className = cls;
+    a.dataset.here = "";
+    return a;
+  }
+
+  // --- one year --------------------------------------------------------------------------------
+
+  // The years with their pictures, the oldest first, between an arrow to the one before and one to the one after.
+  function yearRow(year) {
+    const row = elem("div", "years-row"), oldest = [...all].reverse(), at = oldest.indexOf(year);
+    const arrow = (to, forward) => {
+      if (!to) return elem("span", "step none");
+      const a = hereLink(to, "", "step");
+      a.setAttribute("aria-label", say(forward ? "the year after" : "the year before"));
+      a.append(arrowSign(forward));
+      return a;
+    };
+    for (const y of oldest) {
+      const a = hereLink(y, "", "year-tile"), face = faceOf(gather(y));
+      if (face !== null) a.append(sizedPicture(face, videos[face], "200px"));
+      a.append(elem("b", "", yearName(y)));
+      if (y === year) a.setAttribute("aria-current", "true");
+      row.append(a);
+    }
+    byId("year-row").replaceChildren(arrow(oldest[at - 1], false), row, arrow(oldest[at + 1], true));
+    byId("year-row").hidden = all.length < 2;
+    const on = row.children[at];
+    row.scrollLeft = on.offsetLeft - row.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+  }
+
+  function draw(year) {
+    now = gather(year);
+    yearRow(year);
     document.title = `${now.name} \u2014 ${now.site}`;
     byId("year-title").textContent = now.name;
     byId("save-picture").textContent = say("Save as a picture");
     byId("year-when").textContent = now.when;
-    byId("year-sums").replaceChildren(...sums(now));
+    byId("year-sums").textContent = sums(now);
+    byId("all-years").replaceChildren(hereLink("", say("All years"), ""));
     byId("year-best").replaceChildren(...bestBox(now));
     const days = statBox(say("Every day of the year"), say("press a day for its streams"));
     days.plot.className = "day-grid-box";
@@ -89,10 +159,10 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
           .sort((a, b) => videos[a.v].date.localeCompare(videos[b.v].date) || a.v - b.v || a.t - b.t) };
     }).filter((m) => m.days);
     return { o, year, months, name: yearName(year), site: meta.site.title || say("Archive"),
-      when: runs ? say("so far, until {day}", { day: longDay(o.last) }) : dateSpan(o.first, o.last), runs,
+      when: runs ? say("so far, until {day}", { day: dayMonth(o.last) }) : dateSpan(o.first, o.last), runs,
       inARow: o.runs[0] >= RUN ? say("{n} of them in a row, {when}", { n: o.runs[0], when: runDays(o) }) : "",
       records: [o.runs[0] >= RUN ? say("{n} days in a row: {when}.", { n: o.runs[0], when: runDays(o) }) : "",
-        o.longest.length && videos[o.longest[0][0]] ? say("The longest stream: {long}, on {day}.", { long: spanText(Math.floor(o.longest[0][1] / 60) * 60), day: longDay(videos[o.longest[0][0]].date) }) : ""].filter(Boolean).join(" "),
+        o.longest.length && videos[o.longest[0][0]] ? say("The longest stream: {long}, on {day}.", { long: spanText(Math.floor(o.longest[0][1] / 60) * 60), day: dayMonth(videos[o.longest[0][0]].date) }) : ""].filter(Boolean).join(" "),
       nonstop: o.hours >= 48 ? say("{n} days without a pause", { n: Math.round(o.hours / 24) }) : "",
       countries: list.map(([code, , number, first, , v, n, hours, last]) => ({ code, name: names.get(code), fresh: number > 0, open: number < 0, first, last, v, n, hours })),
       days: () => dayGrid(year, o), world: (of) => worldMap(of), videos, features,
@@ -116,14 +186,9 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
 
   function sums({ o, countries, trips: went }) {
     const fresh = countries.filter((c) => c.fresh).length, km = went.reduce((n, t) => n + (t.km || 0), 0);
-    const rows = [[fmtN(o.days), say("Days live")], [say("{n} h", { n: Math.round(o.hours) }), say("Live")],
-      countries.length ? [fmtN(countries.length), fresh ? say("Countries, {n} new", { n: fresh }) : say("Countries")] : null,
-      [fmtN(o.streams), say("Streams")], o.words ? [bigN(o.words), say("Words said")] : null, km ? [fmtN(km), say("Kilometres on trips")] : null];
-    return rows.filter(Boolean).map(([n, what]) => {
-      const box = elem("div");
-      box.append(elem("strong", "", n), " ", elem("span", "", what));
-      return box;
-    });
+    return [plural(o.days, "day live", "days live"), say("{n} hours", { n: fmtN(Math.round(o.hours)) }), countries.length ? plural(countries.length, "country", "countries") : "",
+      fresh ? say(fresh === countries.length ? "all of them new" : fresh === 1 ? "one of them new" : "{n} of them new", { n: fresh }) : "",
+      plural(o.streams, "stream"), o.words ? say("{n} words", { n: bigN(o.words) }) : "", km ? say("{n} km on trips", { n: fmtN(km) }) : ""].filter(Boolean).join(", ");
   }
 
   // --- its best moments ------------------------------------------------------------------------
@@ -164,7 +229,7 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
         const box = on ? pageLink(`index.html?y=${date}`, "") : elem(date > o.last ? "span" : "i");
         if (on) {
           box.dataset.level = shade(on.hours);
-          box.title = `${longDay(date)}: ${say("{n} h live", { n: on.hours.toFixed(1) })}`;
+          box.title = `${dayMonth(date)}: ${say("{n} h live", { n: on.hours.toFixed(1) })}`;
           box.setAttribute("aria-label", box.title);
           box.tabIndex = -1;
         }
@@ -177,8 +242,8 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
 
   // --- the world -----------------------------------------------------------------------------
 
-  function where({ countries, o }) {
-    const { box, plot } = statBox(say("Where it went"), pageLink(`map.html?${new URLSearchParams({ v: "countries", y: pick.value })}`, say("on the globe")));
+  function where({ countries, o, year }) {
+    const { box, plot } = statBox(say("Where it went"), pageLink(`map.html?${new URLSearchParams({ v: "countries", y: year })}`, say("on the globe")));
     const key = elem("div", "world-key"), part = (name, text) => {
       const s = elem("span", "", text);
       s.prepend(elem("b", name));
@@ -194,10 +259,10 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
     plot.className = "world-box";
     const pills = elem("div", "pills");
     for (const c of countries) {
-      const a = pageLink(`index.html?${new URLSearchParams({ y: pick.value, p: c.code })}`, c.name);
+      const a = pageLink(`index.html?${new URLSearchParams({ y: year, p: c.code })}`, c.name);
       a.className = "pill";
       if (c.fresh) a.prepend(elem("b", "key-new"));
-      a.title = longDay(c.first);
+      a.title = dayMonth(c.first);
       pills.append(a);
     }
     box.append(key, pills);
@@ -212,7 +277,7 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
       const tip = mapTip(plot), hours = (c) => (c.hours === undefined ? "" : plural(c.hours, "hour"));
       for (const [path, code, name] of map.lands) {
         const c = countries.find((x) => x.code === code);
-        tip.on(path, c ? [c.name, c.n ? plural(c.n, "stream") : "", hours(c), !c.last || c.last === c.first ? longDay(c.first) : `${longDay(c.first)} \u2013 ${longDay(c.last)}`,
+        tip.on(path, c ? [c.name, c.n ? plural(c.n, "stream") : "", hours(c), !c.last || c.last === c.first ? dayMonth(c.first) : `${dayMonth(c.first)} \u2013 ${dayMonth(c.last)}`,
           c.fresh ? say("for the first time") : ""] : [countryName(code, name), say("not this year")],
         `country.html?c=${encodeURIComponent(code)}`, say("All about {name}", { name: c ? c.name : countryName(code, name) }));
       }
@@ -322,38 +387,26 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
 
   // --- the rest ------------------------------------------------------------------------------
 
-  // `rows`: [[link element, when, number], ...]
-  function table(title, rows) {
-    const { box, plot } = statBox(title, ""), list = elem("ol", "records");
-    for (const [a, when, value] of rows) {
-      const li = elem("li");
-      li.append(a, elem("span", "side-meta", when), elem("span", "record-number", value));
-      list.append(li);
-    }
-    plot.append(list);
-    return box;
-  }
-
   function rest({ o, longest, trips: went, challenges, said, wordLink, counters: counts, year }) {
     const out = [];
     if (longest.length) {
       const rows = longest.map(([id, seconds, parts]) => [videoLink(videos[id], 0, "", streamName(videos[id]).name),
-        [longDay(videos[id].date), parts > 1 ? plural(parts, "part") : ""].filter(Boolean).join(", "), fmtTs(seconds)]);
-      out.push(table(say("Longest streams"), rows));
+        [dayMonth(videos[id].date), parts > 1 ? plural(parts, "part") : ""].filter(Boolean).join(", "), fmtTs(seconds)]);
+      out.push(recordBox(say("Longest streams"), rows));
     }
     if (o.week && o.days > 7 && out.length) {
-      const day = longDay(weekStart(...o.week[0].split("-").map(Number)));
+      const day = dayMonth(weekStart(...o.week[0].split("-").map(Number)));
       out[0].append(pageLink(`index.html?w=${o.week[0]}`, say("The busiest week: {n} h, from {day}", { n: Math.round(o.week[1]), day })));
     }
     if (went.length) {
-      out.push(table(say("Trips"), went.map((t) => {
+      out.push(recordBox(say("Trips"), went.map((t) => {
         const facts = t.facts.meta.split(" - ");
         return [pageLink(`trip.html?c=${encodeURIComponent(t.slug)}`, t.title), facts.slice(0, -1).join(", "), facts[facts.length - 1]];
       })));
     }
     if (challenges.length) {
       const { box, plot } = statBox(say("Challenges"), ""), list = elem("ol", "challenges");
-      list.append(...challenges.map((c) => challengeRow(c, videos[c.v], [collections[c.c]?.title, videos[c.v]?.date && longDay(videos[c.v].date)].filter(Boolean).join(", ") + (c.note ? "." : ""))));
+      list.append(...challenges.map((c) => challengeRow(c, videos[c.v], [collections[c.c]?.title, videos[c.v]?.date && dayMonth(videos[c.v].date)].filter(Boolean).join(", ") + (c.note ? "." : ""))));
       plot.append(list);
       out.push(box);
     }
@@ -374,6 +427,10 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
     }
     return out;
   }
+
+  staysHere(byId("year-page"), turn);
+  turn();
+  if (new URLSearchParams(location.search).get("show")) openShow(now, byId("show-it"), false);
 })();
 
 // "227 h on 24 days"

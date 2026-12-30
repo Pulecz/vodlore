@@ -120,6 +120,14 @@
 #stretch .open, .sign.open { background: var(--trip); }
 #stretch .here { outline: 2px solid var(--text); outline-offset: 1px; z-index: 1; }
 #stay h2 { font-size: 20px; }
+#page-game { display: flex; flex-direction: column; gap: 16px; }
+.game-ten { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr)); gap: 18px 24px; }
+.game-ten > li { min-width: 0; }
+.game-ten .text { margin-bottom: 8px; }
+.game-pictures { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 10px; }
+.game-pictures img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; background: var(--field); }
+.game-pictures .row { gap: 6px; margin-top: 6px; }
+.game-pictures button { padding: 3px 10px; font-size: 13px; }
 #stay-pictures { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 180px)); gap: 6px; }
 #stay-pictures img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; }
 #stay-answer { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--field); }

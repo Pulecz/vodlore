@@ -13,6 +13,7 @@
 <script src="wordlib.js" defer></script>
 <script src="trips.js" defer></script>
 <script src="zoom.js" defer></script>
+<script src="globe.js" defer></script>
 <script src="land.js" defer></script>
 <script src="guess.js" defer></script>
 </head>
@@ -20,31 +21,33 @@
 <a class="to-content" href="#guess-page">Skip to the content</a>
 <header>
   <h1><a id="site-title" href="index.html">&hellip;</a></h1>
-  <nav aria-label="pages"><a href="index.html">Streams</a> <a href="words.html">Words</a> <a id="nav-map" href="map.html" aria-current="true" hidden>Map</a> <a href="stats.html">Stats</a> <a id="nav-years" href="year.html" hidden>Years</a> <a id="nav-trips" href="trip.html" hidden>Trips</a> <a id="nav-moments" href="moments.html">Moments</a></nav>
+  <nav aria-label="pages"><a href="index.html">Streams</a> <a href="words.html">Words</a> <a id="nav-map" href="map.html" aria-current="true" hidden>Map</a> <a id="nav-stats" href="stats.html" hidden>Stats</a> <a id="nav-years" href="year.html" hidden>Years</a> <a id="nav-trips" href="trip.html" hidden>Trips</a> <a id="nav-moments" href="moments.html">Moments</a></nav>
   <button id="theme-toggle" type="button" aria-label="theme">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
   </button>
 </header>
 <noscript><p class="panel">This page needs JavaScript. All of it comes from this site itself.</p></noscript>
 <main id="guess-page">
-  <div id="guess-head" hidden><h2>Which country is this?</h2><span id="guess-when" class="side-meta"></span><b id="guess-sum"></b><span id="guess-marks" class="guess-marks" role="img"></span></div>
   <p id="guess-said" class="sr-only" role="status"></p>
-  <div id="guess-box" hidden>
-    <div id="guess-picture"></div>
-    <div id="guess-side">
-      <div id="guess-map" class="world-box" tabindex="0" role="application" aria-label="the world without names: the arrow keys move your pin, Enter is your answer"></div>
-      <div id="guess-ask"><p class="side-meta">Tap on the map where this was. The nearer, the more points.</p><button id="guess-sure" class="do-it" type="button" disabled>This is my answer</button></div>
-      <section id="guess-told" class="panel" aria-label="the stream" hidden></section>
-    </div>
+  <div id="guess-stage" hidden>
+    <div id="guess-map" tabindex="0" role="application"></div>
+    <section id="guess-panel" class="panel" aria-label="the question">
+      <div id="guess-head"><h2>Which country is this?</h2><span class="quiet"><span id="guess-when"></span> <span id="guess-number"></span></span></div>
+      <div id="guess-picture"></div>
+      <section id="guess-told" aria-label="the stream" hidden></section>
+      <div id="guess-ask"><p id="guess-how" class="side-meta"></p><button id="guess-sure" class="do-it" type="button" hidden>This is my answer</button></div>
+      <div id="guess-row"><span id="guess-marks" class="guess-marks" role="img"></span><span id="guess-sum"></span></div>
+    </section>
+    <p id="guess-credit" hidden></p>
   </div>
   <section id="guess-end" aria-label="the result" hidden>
-    <p id="guess-day" class="side-meta"></p>
-    <h2><span id="guess-score"></span> <span id="guess-of" class="side-meta"></span></h2>
-    <span id="guess-all" class="guess-marks" role="img"></span>
-    <ol id="guess-ten"></ol>
-    <p id="guess-line" class="panel"></p>
-    <button id="guess-copy" class="do-it" type="button">Copy the result</button>
-    <p id="guess-next" class="side-meta"></p>
+    <div id="guess-world" hidden><div id="guess-legend" class="panel"><span><b class="key-was">&nbsp;</b>where it was</span><span><b class="key-pin">&nbsp;</b>your pin</span></div></div>
+    <div id="guess-result">
+      <div id="guess-score-box"><p id="guess-day" class="side-meta"></p><h2><span id="guess-score"></span> <span id="guess-of" class="quiet"></span></h2></div>
+      <div id="guess-share"><p id="guess-line" class="panel"></p><button id="guess-copy" class="do-it" type="button">Copy the result</button><p id="guess-next" class="side-meta"></p></div>
+    </div>
+    <ol id="guess-ten" class="few"></ol>
+    <button id="guess-more" type="button">Show the other five</button>
   </section>
   <p id="guess-note" class="panel" hidden></p>
 </main>

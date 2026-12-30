@@ -21,40 +21,52 @@
 <a class="to-content" href="#words">Skip to the content</a>
 <header>
   <h1><a id="site-title" href="index.html">…</a></h1>
-  <nav aria-label="pages"><a href="index.html">Streams</a> <a href="words.html" aria-current="page">Words</a> <a id="nav-map" href="map.html" hidden>Map</a> <a href="stats.html">Stats</a> <a id="nav-years" href="year.html" hidden>Years</a> <a id="nav-trips" href="trip.html" hidden>Trips</a> <a id="nav-moments" href="moments.html" hidden>Moments</a></nav>
-  <form id="search-form" role="search">
-    <label class="sr-only" for="q">search words</label>
-    <input id="q" type="search" placeholder="search what was said" autofocus>
-  </form>
-  <span class="hint">a word or a phrase, a|b for either</span>
+  <nav aria-label="pages"><a href="index.html">Streams</a> <a href="words.html" aria-current="page">Words</a> <a id="nav-map" href="map.html" hidden>Map</a> <a id="nav-stats" href="stats.html" hidden>Stats</a> <a id="nav-years" href="year.html" hidden>Years</a> <a id="nav-trips" href="trip.html" hidden>Trips</a> <a id="nav-moments" href="moments.html" hidden>Moments</a></nav>
   <button id="theme-toggle" type="button" aria-label="theme">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
   </button>
 </header>
 <noscript><p class="panel">This page needs JavaScript. All of it comes from this site itself.</p></noscript>
 <div class="page" id="words">
-  <main>
-    <section id="facets" class="filters" aria-label="filters">
+  <section id="asked" aria-label="Search">
+    <h2 id="every-word" hidden>Every word said</h2>
+    <form id="find" role="search">
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M12.2 12.2 16.5 16.5M13.5 7.5a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z" fill="none" stroke="currentColor" stroke-width="2"></path></svg>
+      <input id="q" type="search" aria-label="search words" placeholder="search what was said" autofocus>
+      <button id="look" type="submit">Search</button>
+    </form>
+    <span id="how-many" class="side-meta" hidden></span>
+    <span id="summary" role="status"></span>
+    <a id="to-translated" href="#translated" hidden></a>
+    <div id="facets" class="filters" role="group" aria-label="filters">
+      <div id="jump"><a class="pill" href="#per-year">Per year</a><a class="pill" href="#route">On the route</a>
+        <button id="f-show" class="pill" type="button" aria-expanded="false" aria-controls="facets">Filters</button></div>
       <label>Year <select id="f-year"><option value="">all years</option></select></label>
-      <label>Collection <select id="f-col"><option value="">all collections</option></select></label>
+      <label><span id="col-name">Trip</span> <select id="f-col"><option value="">all trips</option></select></label>
       <label>Language <select id="f-lang"><option value="">all languages</option></select></label>
-      <span id="summary" role="status"></span>
-      <a id="to-translated" href="#translated" hidden></a>
-    </section>
-    <section id="per-year" class="panel" aria-label="count per year" hidden>
-      <div class="side-head"><span class="caption">Per year</span><span class="hint">press one for that year alone</span></div>
-      <div id="bars"></div>
-    </section>
+    </div>
+    <p id="asked-in" class="side-meta" hidden></p>
+    <div id="play-row" class="panel" hidden>
+      <button id="play-them" type="button"><span class="wide">Play them one after another</span><span class="narrow">Play them in a row</span></button>
+      <span id="play-note" class="side-meta"></span>
+      <span id="picked" role="status"></span>
+      <button id="keep-them" type="button" disabled><span class="wide">Keep these</span><span class="narrow">Keep</span></button>
+    </div>
+  </section>
+  <main>
     <ol id="results" class="rows" aria-label="where it was said"></ol>
     <div id="more"></div>
     <div id="translated"></div>
     <section id="before" aria-label="before a search" hidden>
-      <div class="side-head"><h2>Three ways to ask</h2><span id="how-many" class="side-meta"></span></div>
       <div id="ways"></div>
       <div id="offers"></div>
     </section>
   </main>
   <div class="beside-list">
+    <section id="per-year" class="panel" aria-label="count per year" hidden>
+      <div class="side-head"><h2>Per year</h2><span class="hint">press one for that year alone</span></div>
+      <div id="bars"></div>
+    </section>
     <aside id="route" class="panel" aria-label="on the route" hidden></aside>
     <aside id="suggestions" class="panel" aria-label="My suggestions" tabindex="-1" hidden></aside>
   </div>

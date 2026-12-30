@@ -86,7 +86,18 @@ def test_every_country_has_a_map(arch):
     w, s, e, n = files["NZ"]["box"]
     assert e - w < 40, "nor the line where the day changes"
     assert s < -46 and n > -35, "both of its islands"
-    assert files["GL"].keys() == {"box", "shape", "around"}, "nobody was there"
+    assert files["GL"].keys() == {"box", "shape", "around", "near"}, "nobody was there"
+    assert files["FI"]["near"] == [["NO", 0], ["SE", 0]], "both share a border with it"
+    assert "near" not in files["NO"]
+
+
+@pytest.mark.parametrize("code, been, near", [
+    ("GE", ["TR", "RO", "GR", "HU", "JP", "NO"], [["TR", 0], ["RO", 1000], ["GR", 1100], ["HU", 1500]]), ("PT", ["FR", "ES"], [["ES", 0], ["FR", 350]]),
+    ("BR", ["FR"], [["FR", 6300]]), ("IS", ["GB", "NO"], [["GB", 800], ["NO", 1000]]), ("NZ", ["AU", "CL"], [["AU", 1500], ["CL", 7600]]), ("VA", ["IT"], [["IT", 0]]), ("CU", [], [])])
+def test_the_nearest_countries(code, been, near):
+    """Between the edges of the land, not the middles; France without Guiana. From an atlas, give or take 200 km."""
+    got = country.nearest(code, been)
+    assert [c for c, _ in got] == [c for c, _ in near] and all(abs(a - b) <= 200 and (a == 0) == (b == 0) for (_, a), (_, b) in zip(got, near)), got
 
 
 def test_a_place_far_from_the_land_is_on_the_map(arch):

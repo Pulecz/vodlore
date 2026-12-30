@@ -151,6 +151,7 @@ function streamsNote({ videos, streams, first, years }) {
   const some = videos > streams ? say("in {n} videos", { n: videos }) : "";
   if (undated * 10 > videos) return [some, say("{n} without a day yet", { n: undated })].filter(Boolean).join(", ");
   if (!first) return some;
+  first = longDay(first);
   return some ? say("in {n} videos since {day}", { n: videos, day: first }) : say("since {day}", { day: first });
 }
 
@@ -344,6 +345,21 @@ function weekStart(year, week) {
   return new Date(Date.UTC(Number(year), 0, 1 + 7 * week)).toISOString().slice(0, 10);
 }
 
+// {week: hours} from [[day, hours of the streams that began on it], ...]: 24 on a day at most, the rest of
+// a long stream lies on the days after it (stats.weeks_of), so no week has more than 168.
+function weekHours(days) {
+  const out = {}, began = new Set(days.map(([d]) => `${d.slice(0, 4)}-${weekOf(d)}`)), next = (d) => new Date(Date.parse(d) + 864e5).toISOString().slice(0, 10);
+  let rest = 0, day = null;
+  for (const [text, hours] of [...days].sort(([a], [b]) => a.localeCompare(b)).concat([[null, 0]])) {
+    for (; rest > 0 && day !== text; day = next(day), rest -= 24) {
+      const week = `${day.slice(0, 4)}-${weekOf(day)}`;
+      if (began.has(week)) out[week] = (out[week] || 0) + Math.min(24, rest);
+    }
+    [rest, day] = [Math.max(0, rest) + hours, text];
+  }
+  return out;
+}
+
 // Shade 1..4 by quarter of THIS archive's own weeks: a fixed number of hours would
 // paint a daily streamer's calendar in one shade. Returns hours -> shade.
 function weekShader(hours) {
@@ -388,14 +404,70 @@ function countryNamer() {
 
 // --- the game "Which country is this?" (D-155, D-197) -------------------------------------------
 
-// The ten of today out of data/guess.json: {day, next, ten: [{id, code}]}. `now` in milliseconds. A day is
+// The ten of today out of data/guess.json: {day, next, ten: [{id, code, at}]}, `at` the seconds of its pictures
+// of the place, none where the stream's own picture is asked. `now` in milliseconds. A day is
 // one of UTC, so everybody has the same ten at the same time; after the last day that was drawn the first
 // one comes again.
 const DAY_MS = 86400000;
 function guessToday(drawn, now) {
   const today = Math.floor(now / DAY_MS), n = drawn.days.length, at = (today - Date.parse(drawn.from) / DAY_MS) % n;
   return { day: new Date(today * DAY_MS).toISOString().slice(0, 10), next: (today + 1) * DAY_MS,
-    ten: drawn.days[(at + n) % n].map(([id, code]) => ({ id: String(id), code })) };
+    ten: drawn.days[(at + n) % n].map(([id, code, seconds]) => ({ id: String(id), code, at: seconds || [] })) };
+}
+
+// Points on the shortest way over the globe from `a` to `b`, [longitude, latitude]. A longitude goes on over 180, so the
+// line is one line on every map.
+function greatCircle(a, b, steps = 48) {
+  const rad = Math.PI / 180, on = ([x, y]) => [Math.cos(y * rad) * Math.cos(x * rad), Math.cos(y * rad) * Math.sin(x * rad), Math.sin(y * rad)];
+  const p = on(a), q = on(b), w = hav(a, b) / 6371, out = [a];
+  for (let i = 1; i <= steps && w > 1e-6; i++) {
+    const [u, v] = [Math.sin((1 - i / steps) * w), Math.sin(i / steps * w)], [x, y, z] = [0, 1, 2].map((k) => u * p[k] + v * q[k]);
+    const last = out.at(-1)[0], lon = Math.atan2(y, x) / rad;
+    out.push([lon + 360 * Math.round((last - lon) / 360), Math.atan2(z, Math.hypot(x, y)) / rad]);
+  }
+  return out;
+}
+
+const halfWay = (a, b) => { const [x, y] = greatCircle(a, b, 2).at(1) || a; return [((x + 540) % 360) - 180, y]; };
+
+// The edges that two countries have in common, as lines: `rings` of all of them. The outlines were drawn from one line,
+// so neighbours have the same corners; a coast stands in one ring alone.
+function sharedEdges(rings) {
+  const seen = new Set(), out = [], key = (a, b) => `${a[0]},${a[1]},${b[0]},${b[1]}`;
+  for (const ring of rings) {
+    let line = null;
+    for (let i = 1; i < ring.length; i++) {
+      const [a, b] = [ring[i - 1], ring[i]];
+      if (seen.has(key(b, a)) || seen.has(key(a, b))) {
+        if (line) line.push(b);
+        else out.push(line = [a, b]);
+      } else {
+        seen.add(key(a, b));
+        line = null;
+      }
+    }
+  }
+  return out;
+}
+
+// A point well inside of a ring: of a net over it, the one that is farthest from its corners.
+function insideOf(ring) {
+  const net = 16, some = ring.filter((_, i) => i % Math.ceil(ring.length / 200) === 0), xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  let best = [(x0 + x1) / 2, (y0 + y1) / 2], most = -1;
+  for (let i = 1; i < net; i++) {
+    for (let j = 1; j < net; j++) {
+      const p = [x0 + (x1 - x0) * i / net, y0 + (y1 - y0) * j / net], squeeze = Math.cos(p[1] * Math.PI / 180);
+      let inside = false;
+      for (let a = 0, b = ring.length - 1; a < ring.length; b = a++) {
+        const [xa, ya] = ring[a], [xb, yb] = ring[b];
+        if ((ya > p[1]) !== (yb > p[1]) && p[0] < (xb - xa) * (p[1] - ya) / (yb - ya) + xa) inside = !inside;
+      }
+      const room = inside ? Math.min(...some.map(([x, y]) => Math.hypot((x - p[0]) * squeeze, y - p[1]))) : -1;
+      if (room > most) [best, most] = [p, room];
+    }
+  }
+  return best;
 }
 
 // A point as [longitude, latitude] on the flat map of a year: Equal Earth (Savric, Patterson and
@@ -444,6 +516,16 @@ function landGap(point, rings) {
 
 // The points of an answer that is `km` away from the country: 100 in it, 95 at 100 km, 61 at 1,000 km.
 const guessPoints = (km) => (km ? Math.min(99, Math.round(100 * Math.exp(-km / 2000))) : 100);
+
+// What the text to share has for each answer (D-201): the number, and a sign that goes with it, five in a
+// line. Who changes one number has to change its sign and the sum, too.
+const GUESS_SIGNS = [[100, "\u{1F3AF}"], [90, "\u{1F525}"], [70, "\u{2728}"], [50, "\u{1F642}"], [25, "\u{1F327}\u{FE0F}"], [0, "\u{1F9CA}"]];
+const guessSign = (points) => GUESS_SIGNS.find(([from]) => points >= from)[1];
+function guessLines(points) {
+  const all = points.map((n) => `${n}${guessSign(n)}`), lines = [];
+  while (all.length) lines.push(all.splice(0, 5).join(" "));
+  return lines;
+}
 
 // ---- the turning globe -------------------------------------------------------
 // Judges whether a computer keeps up: feed it the time of every drawn frame. It answers
@@ -549,7 +631,7 @@ function pickMoment(videos, chosen, chapters, rand = Math.random) {
     .map(([id, list]) => [id, list.filter((c) => !c[2])]).filter(([, list]) => list.length);
   if (pool.length && (!long.length || pool.length >= ENOUGH_MOMENTS || rand() < 0.5)) {
     const m = one(pool);
-    return { id: m.v, t: m.t, title: m.title };
+    return { id: m.v, t: m.t, title: m.title, ...(m.at && { at: m.at }) };
   }
   if (!long.length) return null;
   const weight = ([id]) => Math.max(60, videos[id].dur || 0);
@@ -597,5 +679,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, guessToday };
+  module.exports = { weekHours, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
 }

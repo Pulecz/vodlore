@@ -130,20 +130,16 @@ def test_the_pages_claim_only_what_is_certain(page, arch):  # noqa: F811
         where.locator(".pill").first.wait_for()
         assert where.locator(".pill").count() == 3 and page.locator(".key-new, .key-been").count() == 0
         assert page.locator("#year-sums").inner_text().count("new") == 0
-        page.locator("#f-year").select_option("2023")
+        page.locator("#year-row").get_by_role("link", name="2023").click()
         page.wait_for_function("document.querySelectorAll('.key-new').length === 2")        # the key and South Korea
         goto(page, site, "trip.html?c=trip1")
-        tile = page.locator(".stat-tile", has_text="Countries")
-        tile.wait_for()
-        assert tile.inner_text().split("\n") == ["Countries", "2", "South Korea, Japan, one of them new"]
-        goto(page, site, "stats.html")
-        page.locator("#tiles .stat-tile").first.wait_for()
-        assert "have a country so far" not in page.locator("#tiles").inner_text(), "every stream has one"
-        reached = page.get_by_role("region", name="Achievements").locator("li")
-        assert [t.split("\n") for t in reached.all_inner_texts()] == [["Off we go", "2023-06-01", "1 of 1"], ["Over a border", "2 of 2"]]
+        page.locator("#trip-when", has_text="South Korea, Japan, one of them new").wait_for()
+        goto(page, site, "year.html")
+        page.locator(".strip > div").first.wait_for()
+        assert "have a country so far" not in page.locator(".strip").inner_text(), "every stream has one"
+        reached = page.locator(".reached")
+        assert reached.inner_text() == "Done: Off we go, Over a border"
         assert reached.locator("a").all_inner_texts() == ["Off we go"], "nobody knows which stream was the second"
-        ends = [r["x"] + r["width"] for r in (n.bounding_box() for n in reached.locator(".record-number").all())]
-        assert abs(ends[0] - ends[1]) < 1, "the numbers stand below each other, with a link and without"
         assert_clean(page)
 
 
@@ -158,15 +154,17 @@ def test_the_globe_says_how_far_the_list_is(page, arch):  # noqa: F811
         goto(page, site, "map.html?v=countries")
         map_ready(page)
         side = page.locator("#days")
+        page.get_by_text("In numbers").click()
         assert "2 of 3 videos have a country so far" in side.inner_text()
-        assert side.locator(".caption").text_content() == "In order of the oldest stream found so far"
-        assert side.locator(".first-visits a").first.get_attribute("title") == "2 streams, found so far from 2023-06-01"
-        goto(page, site, "stats.html")
+        assert page.locator("#year-said").text_content() == "country by country, in the order of the oldest stream found so far"
+        assert side.locator(".lands a").first.get_attribute("title") == "2 streams, found so far from 1 June 2023"
+        goto(page, site, "year.html")
         page.get_by_text("2 of 3 videos have a country so far").wait_for()
         tick_all(conn, root)
         export.export(conn, cfg, root)
         goto(page, site, "map.html?v=countries")
         map_ready(page)
-        assert side.locator(".caption").text_content() == "In order of the first visit", "one without a country is checked too"
+        assert page.locator("#year-said").text_content() == "country by country, in the order of the first visit", "one without a country is checked too"
+        page.get_by_text("In numbers").click()
         assert "2 of 3 videos have a country so far" in side.inner_text()
         assert_clean(page)

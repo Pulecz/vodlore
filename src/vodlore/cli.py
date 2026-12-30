@@ -450,7 +450,7 @@ def main(argv=None):
     c.add_argument("--cookies", metavar="PATH",
                    help="Netscape cookie file for clip fetches (overrides [ytdlp] cookies)")
     c.add_argument("-o", "--out", help="output; extension picks format: .mp4 bake | .edl mpv-preview "
-                   "| .xml FCP7/Premiere/Resolve timeline (.edl/.xml = no re-encode, local VODs only)")
+                   "| .xml FCP7/Premiere/Resolve timeline, its moments as files beside it (.edl = local VODs only)")
     c.add_argument("--demo", action="store_true", help="list matched clips + YouTube "
                    "deep links (no render, no media); query check")
     c.add_argument("--keep", action="store_true", help="keep temp segments")

@@ -1,6 +1,6 @@
 """The small pictures (D-119), against a server of our own on this computer."""
 
-import http.server, json, threading
+import datetime, http.server, json, threading
 
 import pytest
 
@@ -114,6 +114,39 @@ def test_the_site_has_them_and_loses_them_with_the_video(arch, youtube):
     assert "1" not in videos and "pic" not in videos["2"] and videos["3"]["pic"] == 2
     assert files(root)[B] == len(JPEG), "the archive keeps its copy"
     assert pictures.wanted(conn, root) == pictures.wanted_large(conn, root) == []
+
+
+def test_the_days_of_the_game_get_large_ones_where_the_place_has_no_pictures(arch):
+    """The game shows them 440 px wide; days that are over, and places that wait, get none."""
+    root, _, conn = arch
+    conn.execute("UPDATE videos SET stream_date='2024-03-01', duration=60*id")       # of one month: only the longest is large elsewhere
+    conn.execute("DELETE FROM video_collections")
+    today = datetime.datetime.now(datetime.UTC).date()
+    conn.executemany("INSERT INTO guess_days (day, n, video_id, country) VALUES (?, 0, ?, 'NO')", [((today + datetime.timedelta(n)).isoformat(), vid) for n, vid in ((-1, 1), (1, 2), (2, 2))])
+    conn.commit()
+    (root / pictures.DIR).mkdir(parents=True)
+    for yid in (A, B, C):
+        (root / pictures.DIR / f"{yid}.jpg").write_bytes(JPEG)
+    assert pictures.wanted_large(conn, root) == [C, B] and pictures.wanted_large(conn, root, waiting={2}) == [C]
+    (root / "data/pictures/at").mkdir()
+    for name in (f"{B}_100_110", f"{B}_900_910", f"{C}_5_9"):
+        (root / f"data/pictures/at/{name}.jpg").write_bytes(JPEG)
+    (root / f"data/pictures/at/{C}_70.jpg").touch()
+    assert pictures.wanted_large(conn, root) == [C], "two pictures of the place are enough; an empty file is none"
+
+
+def test_the_newest_stream_gets_a_large_one(arch):
+    """The first page shows it large."""
+    root, _, conn = arch
+    conn.execute("UPDATE videos SET stream_date='2024-03-01', duration=60*id")
+    conn.execute("UPDATE videos SET stream_date='2024-03-09' WHERE id=1")
+    conn.execute("DELETE FROM video_collections")
+    conn.commit()
+    (root / pictures.DIR).mkdir(parents=True)
+    for yid in (A, B, C):
+        (root / pictures.DIR / f"{yid}.jpg").write_bytes(JPEG)
+    assert pictures.wanted_large(conn, root) == [A, C]
+    assert pictures.wanted_large(conn, root, waiting={1}) == [C]
 
 
 def test_a_large_one_only_where_a_page_shows_it_large(arch, youtube, capsys):

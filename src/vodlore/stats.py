@@ -8,6 +8,7 @@ import re
 from collections import defaultdict
 
 RECORDS = 5
+DAY = 86400                  # seconds
 DATE = "COALESCE(date_override, stream_date)"
 NAME = "data/stats.json"
 # "[ Part 3 ]", "(2/4)", "Teil 2": one stream that YouTube holds as several videos
@@ -18,7 +19,7 @@ PART = re.compile(r"[\[(]?\s*\b(?:part|pt|teil|parte|partie)\b\.?\s*(\d+)(?:\s*/
 def build(conn, different):
     """The object of stats.json. `different`: how many words the site has. A year says how many
     of its hours have words, so that a year without captions does not look like a silent one."""
-    months, weeks, parts = {}, defaultdict(float), defaultdict(list)
+    months, days, parts = {}, defaultdict(float), defaultdict(list)
     videos, seconds, silent, first, last = 0, 0.0, 0, None, None
     words, heard = defaultdict(int), defaultdict(float)
     for vid, title, date, dur, n in conn.execute(
@@ -38,7 +39,7 @@ def build(conn, different):
         cell[0] += dur
         cell[1] += 1
         if date:
-            weeks[week_of(date)] += dur
+            days[date] += dur
             first, last = min(first or date, date), max(last or date, date)
     years = [[y, _hours(sum(m[0] for m in months[y])), sum(m[1] for m in months[y]), words[y],
               _hours(heard[y])] for y in sorted(months)]
@@ -49,7 +50,7 @@ def build(conn, different):
         "months": {y: [_hours(s) for s, _ in row] for y, row in months.items() if y != "undated"},
         "longest": [[vid, round(-dur), n] for dur, vid, n in longest[:RECORDS] if dur],
         "weeks": [[w, _hours(s)] for w, s in
-                  sorted(weeks.items(), key=lambda x: (-x[1], x[0]))[:RECORDS] if s]}
+                  sorted(weeks_of(days).items(), key=lambda x: (-x[1], x[0]))[:RECORDS] if s]}
 
 
 def stream_of(vid, title, date):
@@ -59,6 +60,21 @@ def stream_of(vid, title, date):
     if not m or not date:
         return vid, 0
     return (date, " ".join(PART.sub(" ", title).split()).lower()), int(m[1] or m[2])
+
+
+def weeks_of(days):
+    """{week: seconds} from {day: seconds of the streams that began on it}. A day has 24 hours, so what is over
+    lies on the days after it: a stream of five days fills five, and no week has more than its 168
+    (`weekHours` in site/wordlib.js). A week in which none began is left out: it would open an empty list."""
+    out, rest, day = defaultdict(float), 0.0, None
+    for text in [*sorted(days), None]:
+        began = text and datetime.date.fromisoformat(text)
+        while rest > 0 and day != began:
+            out[week_of(day.isoformat())] += min(rest, DAY)
+            rest, day = rest - DAY, day + datetime.timedelta(1)
+        if text:
+            rest, day = max(rest, 0.0) + days[text], began
+    return {w: s for w, s in out.items() if w in {week_of(d) for d in days}}
 
 
 def week_of(date):

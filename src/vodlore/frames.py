@@ -17,7 +17,7 @@ import random, re, shutil, subprocess, time
 from collections import defaultdict
 from pathlib import Path
 
-from . import db, moments, pictures, sights, takeout, ui
+from . import db, guess, moments, pictures, sights, takeout, ui
 
 DIR = f"{pictures.DIR}/at"
 WIDE = 320                        # half of that is what older streams have, and too coarse to know anything on it
@@ -85,7 +85,7 @@ def spots(conn, never=(), waiting=(), quiet=(), other=None):
     for vid, cuts, held in conn.execute("SELECT id, cuts, held FROM videos").fetchall():
         if vid in out and (cuts or held):
             out[vid] = {t: (a, b) for t, (a, b) in out[vid].items()
-                        if not any(takeout.shut(x, cuts, held) for x in range(a - 2 * AROUND, b + 2 * AROUND + 1))}
+                        if not takeout.shut_between(a - 2 * AROUND, b + 2 * AROUND, cuts, held)}
     return {vid: at for vid, at in sorted(out.items()) if at}
 
 
@@ -101,10 +101,15 @@ def _asked(root):
     return out
 
 
+def files(root):
+    """{(youtube id, second): file} of the frames that are here."""
+    return {k: path for k, (_, path) in _asked(root).items() if path.stat().st_size}
+
+
 def _open(t, second, cuts, held):
     """Whether nothing around a frame is taken out or waits. Without its second: around every one it can be."""
     a, b = (t, max(t + THERE, OPENING) + LONG) if second is None else (second, second)
-    return not (cuts or held) or not any(takeout.shut(x, cuts, held) for x in range(a - 2 * AROUND, b + 2 * AROUND + 1))
+    return not takeout.shut_between(a - 2 * AROUND, b + 2 * AROUND, cuts, held)
 
 
 def _none(folder, name):
@@ -120,8 +125,9 @@ def _others(folder, name, but=None):
 
 
 def ready(conn, root, found):
-    """{(video id, second): file} of those of `spots` that are here."""
-    have = {k: x for k, x in _asked(root).items() if x[1].stat().st_size}
+    """{(video id, second): file} of those of `spots` that are here, without what the desk took off the site."""
+    out = {k for k, off in guess.taken_out(root).items() if off == "site"}
+    have = {k: x for k, x in _asked(root).items() if x[1].stat().st_size and k not in out}
     return {(vid, t): have[yid, t][1] for vid, yid, cuts, held in conn.execute("SELECT id, youtube_id, cuts, held FROM videos WHERE off_site=0 AND no_picture=0 ORDER BY id").fetchall()
             for t in found.get(vid, ()) if (yid, t) in have and _open(t, have[yid, t][0], cuts, held)}
 

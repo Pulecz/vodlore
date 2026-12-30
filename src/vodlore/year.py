@@ -62,12 +62,12 @@ def _longest(rows):
 
 
 def _year(conn, year, rows, waiting, first_seen, blocked, quiet):
-    seconds, live, weeks = [0.0] * 12, [set() for _ in range(12)], defaultdict(float)
+    seconds, live, by_day = [0.0] * 12, [set() for _ in range(12)], defaultdict(float)
     for _, _, date, dur, _ in rows:
         month = int(date[5:7]) - 1
         seconds[month] += dur
         live[month].add(date)
-        weeks[stats.week_of(date)] += dur
+        by_day[date] += dur
     dates, vids = sorted(set().union(*live)), {r[0] for r in rows}
     longest, streams = _longest(rows)
     out = {"videos": len(rows), "streams": streams, "hours": stats._hours(sum(seconds)), "days": len(dates),
@@ -78,7 +78,8 @@ def _year(conn, year, rows, waiting, first_seen, blocked, quiet):
         out["words"], out["different"] = words, recap._different(conn, vids)
     if silent := sum(r[4] is None for r in rows):
         out["silent"] = silent
-    if (week := min(weeks, key=lambda w: (-weeks[w], w))) and weeks[week]:
+    if weeks := stats.weeks_of(by_day):
+        week = min(weeks, key=lambda w: (-weeks[w], w))
         out["week"] = [week, stats._hours(weeks[week])]
     old = {r[0]: r[2] for r in rows if r[0] not in waiting}
     if len(old) < len(rows):

@@ -4,7 +4,7 @@ moment to look at. A place of the wrong kind is moved, and what is no place is t
 An answer goes by the name and not by the stream: it holds wherever a chapter says so. It is one block in
 data/diary/sights.toml with its Undo; the kind that the name itself says needs none."""
 
-from . import edits, places, sights
+from . import edits, frames, places, sights
 from .door import Refused
 from .report import EFF_DATE, EFF_TITLE
 
@@ -43,18 +43,16 @@ class Placelist:
         out = {"countries": [{"code": c, "name": places.world()[c][0], "n": len(of[c])} for c in sorted(of, key=lambda c: places.world()[c][0])],
                "kinds": [*sights.KINDS, sights.NONE]}
         if code:
+            have = frames.files(self.desk.root)
             for p in of.get(code, {}).values():
-                p["pic"] = self._picture(p)
+                p["pic"] = self._picture(p, have.get((p["video"], p["t"])))
             out |= {"code": code, "name": places.world()[code][0], "places": list(of.get(code, {}).values())}
         return out
 
-    def _picture(self, p):
+    def _picture(self, p, frame):
         """The file to show: that of the moment, else that of the stream."""
-        for name in (f"at/{p['video']}_{p['t']}.jpg", f"{p['video']}.jpg"):
-            f = self.desk.root / "data/pictures" / name
-            if f.is_file() and f.stat().st_size:
-                return name
-        return None
+        f = self.desk.root / "data/pictures" / f"{p['video']}.jpg"
+        return f"at/{frame.name}" if frame else f.name if f.is_file() and f.stat().st_size else None
 
     def sort(self, asked):
         """This name is of that kind."""

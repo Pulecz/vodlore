@@ -14,7 +14,7 @@ pytestmark = pytest.mark.browser
 AXE = Path(__file__).parent / "vendor/axe.min.js"
 PLAIN = ["index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html", "year.html", "guess.html", "country.html", "team.html"]
 PAGES = ["index.html", "words.html", "words.html?q=ferry", "words.html?q=ferry+world", "map.html", "map.html?c=loop", "map.html?v=countries",
-         "stats.html", "trip.html?c=loop", "moments.html", "year.html?y=2025", "guess.html", "country.html", "country.html?c=KR", "country.html?c=GL", "team.html"]
+         "year.html", "trip.html", "trip.html?c=loop", "moments.html", "year.html?y=2025", "guess.html", "country.html", "country.html?c=KR", "country.html?c=GL", "team.html"]
 SHOWN = [*PAGES, "year.html?y=2025&show=1"]        # a show has no page around it to go through by keyboard
 SETTLED = "document.getElementById('site-title').textContent !== '\u2026'"
 RULES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]
@@ -68,7 +68,7 @@ def test_a_file_that_does_not_come_is_named(page, told_site, path):  # noqa: F81
 
 def test_the_alert_says_what_and_tries_again(page, told_site):  # noqa: F811
     page.route("**/data/stats.json", lambda r: r.abort())
-    page.goto(told_site["url"] + "/stats.html")
+    page.goto(told_site["url"] + "/year.html")
     alert = page.get_by_role("alert")
     alert.wait_for()
     assert alert.inner_text() == "A part of this page did not load: no connection (stats.json). Try again"
@@ -77,13 +77,13 @@ def test_the_alert_says_what_and_tries_again(page, told_site):  # noqa: F811
     page.locator(".records li").first.wait_for()
     assert alert.count() == 0
     page.route("**/wordlib.js", lambda r: r.abort())
-    page.goto(told_site["url"] + "/stats.html")
+    page.goto(told_site["url"] + "/year.html")
     alert.wait_for()
     assert "wordlib.js: not there" in alert.inner_text() and alert.count() == 1, "the first one is the cause"
 
 
 def test_somebody_elses_script_is_not_our_failure(page, told_site):  # noqa: F811
-    page.goto(told_site["url"] + "/stats.html")
+    page.goto(told_site["url"] + "/year.html")
     page.locator(".records li").first.wait_for()
     page.evaluate("window.dispatchEvent(new ErrorEvent('error', { message: 'x', error: new Error('x'), filename: 'chrome-extension://a/b.js' }))")
     page.evaluate("window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop' }))")
@@ -96,11 +96,11 @@ def test_a_page_with_nothing_on_it_says_so(page, request, kind, path):  # noqa: 
     site = request.getfixturevalue(kind)
     page.goto(f"{site['url']}/{path}")
     quiet(page)
-    said = page.evaluate("[...document.querySelectorAll('main')].map((m) => m.innerText).join(' ')")
+    said = page.evaluate("[...document.querySelectorAll('main, #asked')].map((m) => m.innerText).join(' ')")
     for word in ("NaN", "null", "undefined", "Infinity"):
         assert word not in said, said
     wanted = {"index.html": "No streams here yet." if kind == "bare_site" else "3 videos", "words.html": "No words yet",
-              "map.html": "No trip has a route yet.", "stats.html": "Streams",
+              "map.html": "No trip has a route yet.", "stats.html": "streams",
               "trip.html": "No trips yet.", "moments.html": "No moments chosen yet.", "year.html": "No stream here has a day yet.",
               "guess.html": "There is no game here", "country.html": "No country is noted in this archive yet.", "team.html": "This site takes nothing that somebody sends."}[path]
     assert wanted in said, said

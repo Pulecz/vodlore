@@ -17,11 +17,11 @@ ABOUT = {
     "map.html": ("Map", "Where it happened: routes, places and countries on a map."),
     "country.html": ("Countries", "Every country, and what was seen there: towns, places and moments."),
     "stats.html": ("Stats", "Hours live, words said and the longest streams, year by year."),
-    "year.html": ("Year", "One year in numbers: its days live, its countries and its chosen moments."),
+    "year.html": ("Years", "Each year in numbers: its days live, its countries and its chosen moments."),
     "trip.html": ("Trips", "Each trip or series in numbers: its days, its hours and what was said."),
     "moments.html": ("Moments", "Chosen moments. Each opens the video at that second."),
     "team.html": ("The team", "Where the team says yes or no to what people send."),
-    "guess.html": ("Which country is this?", "Ten pictures a day, the same for everybody: tap on the map where each one is."),
+    "guess.html": ("Which country is this?", "Ten pictures a day, the same for everybody: tap on the globe where each one is."),
 }
 TITLE = "<title>{}</title>"
 ICON = '<link rel="icon" href="data:,">'
@@ -38,44 +38,74 @@ def picture(site):
                          'like "https://example.org/extra/preview.jpg"')
     return address
 
-BUTTONS = '  <button id="theme-toggle"'          # the first of what stands on the right in every header
+FOOTER = '<footer id="site-footer" hidden></footer>'      # of every page; common.js writes the rest of it
 FIRST = ("streams", "globe")
 
 
-def links(site):
-    """[(title, address)] of `[[site.links]]`, the operator's own links in the menu (D-147).
-    SystemExit on one that leads nowhere sure: it stands on every page of the site."""
+def _inside(path):
+    return bool(INSIDE_RE.fullmatch(path)) and not any(part.startswith(".") for part in path.split("/"))
+
+
+def _own(site):
+    """The entries of `[[site.links]]`, the operator's own links (D-147). SystemExit on one that leads nowhere
+    sure: it stands on every page of the site."""
     found = site.get("links", [])
     if not isinstance(found, list) or not all(isinstance(e, dict) for e in found):
-        raise SystemExit("vodlore.toml: a link in the menu is a block of its own that begins with [[site.links]], in two brackets")
+        raise SystemExit("vodlore.toml: a link of your own is a block of its own that begins with [[site.links]], in two brackets")
     for n, e in enumerate(found, 1):
         where, title, href = f"vodlore.toml: site.links, number {n}", e.get("title"), e.get("href")
-        if strange := set(e) - {"title", "href"}:
-            raise SystemExit(f"{where}: it has {sorted(strange)[0]!r}; a link has title and href, nothing else")
+        if strange := set(e) - {"title", "href", "picture", "text"}:
+            raise SystemExit(f"{where}: it has {sorted(strange)[0]!r}; a link has title and href, and picture and text if it is to be a card on the first page")
         if not isinstance(title, str) or not title.strip() or not title.isprintable():
             raise SystemExit(f"{where}: title is the text of the link, one line in quotes")
-        if not isinstance(href, str) or not (OUTSIDE_RE.fullmatch(href) or INSIDE_RE.fullmatch(href)
-                                             and not any(part.startswith(".") for part in href.split("/"))):
+        if not isinstance(href, str) or not (OUTSIDE_RE.fullmatch(href) or _inside(href)):
             raise SystemExit(f"{where}: href = {href!r}: a path inside the site, like 'extra/guide/index.html', or an address that begins with https://")
-    return [(e["title"].strip(), e["href"]) for e in found]
+        shot, text = e.get("picture"), e.get("text")
+        if shot is not None and not (isinstance(shot, str) and _inside(shot) and shot.lower().endswith((".jpg", ".jpeg", ".png", ".webp"))):
+            raise SystemExit(f"{where}: picture = {shot!r}: a .jpg, .png or .webp inside the site, like 'extra/guide/card.jpg'")
+        if text is not None and not (isinstance(text, str) and text.strip() and text.isprintable() and shot):
+            raise SystemExit(f"{where}: text is the line below the picture, in quotes; it needs a picture")
+    return found
 
 
-def made_by(site):
-    """`[site] made_by`, whom to tell when something should go (D-149); it stands on every page."""
-    name = site.get("made_by", "")
-    if not isinstance(name, str) or not name.isprintable() or len(name) > 60 or name != name.strip():
-        raise SystemExit(f"vodlore.toml: site.made_by = {name!r}: one name, in quotes, of at most 60 letters")
-    return name
+def links(site):
+    """[(title, address)] of those without a picture: they stand at the bottom of every page."""
+    return [(e["title"].strip(), e["href"]) for e in _own(site) if "picture" not in e]
+
+
+def doors(site):
+    """Those with a picture: each is a card on the first page (D-206)."""
+    return [{"title": e["title"].strip(), "href": e["href"], "picture": e["picture"], "text": e.get("text", "").strip()} for e in _own(site) if "picture" in e]
+
+
+def own_files(site):
+    """[(what it is for, path inside the site)] of what these links need."""
+    return [(f"{what} of {e['title'].strip()!r}", e[key]) for e in _own(site) for what, key in (("the link", "href"), ("the picture", "picture"))
+            if key in e and not e[key].startswith("https://")]
+
+
+def names(site):
+    """Two names, each of a person: `[site] made_by`, whom to tell when something should go (D-149), on every
+    page; `streamer`, whose streams these are, with `streamer_page`, an address of their own (D-202)."""
+    for key in ("made_by", "streamer"):
+        name = site.get(key, "")
+        if not isinstance(name, str) or not name.isprintable() or len(name) > 60 or name != name.strip():
+            raise SystemExit(f"vodlore.toml: site.{key} = {name!r}: one name, in quotes, of at most 60 letters")
+    if page := site.get("streamer_page", ""):
+        if not isinstance(page, str) or not OUTSIDE_RE.fullmatch(page):
+            raise SystemExit(f"vodlore.toml: site.streamer_page = {page!r}: an address that begins with https://")
+        if not site.get("streamer"):
+            raise SystemExit("vodlore.toml: site.streamer_page needs site.streamer, the name that leads there")
 
 
 def menu(page, text, own):
-    """The page with the operator's links in a menu of their own, before the buttons on the right."""
+    """The page with the operator's links in its footer."""
     if not own:
         return text
-    if text.count(BUTTONS) != 1 or text.count("</nav>") != 1:
-        raise RuntimeError(f"{page}: it has no menu, or two")
+    if text.count(FOOTER) != 1:
+        raise RuntimeError(f"{page}: it has no footer, or two")
     tags = " ".join(f'<a href="{html.escape(href)}"{NEW_TAB if href.startswith("https://") else ""}>{html.escape(title)}</a>' for title, href in own)
-    return text.replace(BUTTONS, f'  <nav id="elsewhere" aria-label="elsewhere">{tags}</nav>\n{BUTTONS}')
+    return text.replace(FOOTER, f'<footer id="site-footer"><nav id="elsewhere" aria-label="elsewhere">{tags}</nav></footer>')
 
 
 def first(page, text, site, seen):

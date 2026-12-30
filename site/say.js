@@ -37,6 +37,9 @@ const plural = (n, one, many = `${one}s`) => say(`{n} ${language === "en" && n =
 // 9 as "9th", for "9th country".
 const nth = (n) => (language !== "en" ? say("{n}th", { n }) : n + ({ one: "st", two: "nd", few: "rd" }[new Intl.PluralRules("en", { type: "ordinal" }).select(n)] || "th"));
 const onDay = (what, day) => (day == null ? what : say("{what}, day {n}", { what, n: day }));
+// "28 December 2026": how every page writes a day, except where days stand under each other in a list.
+const longDay = (d) => dayWords(d, { day: "numeric", month: "long", year: "numeric" });
+
 const yearName = (y) => (y === "undated" ? say("undated") : dayWords(`${y}-01-01`, { year: "numeric" }));
 const kmDrawn = (km, cut) => say(cut ? "{n} km drawn" : "{n} km", { n: Math.round(km) });
 
@@ -89,5 +92,5 @@ const wordsReady = typeof document === "undefined" ? null : openLanguage(wantedL
 if (typeof module !== "undefined" && module.exports) {
   // `let` above: a test sets the language through this
   const speak = (code, file) => { [language, words] = [code, file]; globalThis.language = code; };
-  module.exports = { LANGUAGES, language, fmtN, say, word, plural, onDay, yearName, kmDrawn, dayWords, speak };
+  module.exports = { LANGUAGES, language, fmtN, say, word, plural, onDay, yearName, kmDrawn, dayWords, longDay, speak };
 }

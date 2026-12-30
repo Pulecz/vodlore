@@ -190,11 +190,11 @@ function mountSuggestions(host) {
     const head = elem("div", "side-head");
     head.append(elem("h2", "", say("My suggestions")), elem("span", "side-meta", list.length ? say("{n}, only in this browser", { n: list.length }) : ""));
     host.replaceChildren(head);
-    host.hidden = false;
+    host.hidden = !list.length && !(team && team.told.textContent);      // an empty box says nothing that the button beside a line does not
     if (!list.length) {
       saved = "";
-      if (team && team.told.textContent) host.append(team.told);
-      return host.append(elem("p", "side-meta", say("Something was heard wrong? Press \"Suggest a change\" beside it. Moments and places on the map have the same button. The team sees every change before it counts.")));
+      if (team) host.append(team.told);
+      return;
     }
     const ul = elem("ul", "change-rows");
     for (const c of list) {
@@ -206,7 +206,7 @@ function mountSuggestions(host) {
       b.addEventListener("click", () => {
         const now = suggestions();
         keep("changes", { ...now, list: now.list.filter((x) => !same(x, c)) });
-        (host.querySelector(".sign") || host).focus();
+        (host.querySelector(".sign") || document.getElementById("q")).focus();
       });
       li.append(text, b);
       ul.append(li);

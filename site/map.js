@@ -1,49 +1,15 @@
 // Map page: every trip on one globe, or one trip with its days, places and moments; or the
 // countries visited (countries.js).
-// The only page that loads the map library (vendor/). Everything comes from this host:
-// tiles are PMTiles files under data/tiles/, read in byte ranges.
-// URL params (?c= trip slug, &d= day, &q= a word said on it; ?v=countries, &y= year) are the permalink API - never
-// rename them.
+// The map library is in vendor/, the tile files are read by globe.js: everything comes from this host.
+// The lists, the switches and the years lie on the map; on a phone they are a sheet at its lower end (D-207).
+// URL params (?c= trip slug, &d= day, &q= a word said on it; ?v=trips; ?v=countries, &y= year) are the permalink
+// API - never rename them.
 "use strict";
 
 const MOMENTS = 5;      // moments listed per day before "Show more"
 const SAID_PAD = 20;    // seconds of talk shown around a moment
 const FULL_ZOOM = 6;    // from here on the thinned lines would look coarse
 const TURN = 4;         // degrees a second when the globe turns
-const VENDOR = new URL("vendor/", location.href).href;
-const DATA = new URL("data/", location.href).href;
-
-// A tile file, read through the page's queue. The library's own source asks at once and knows no
-// waiting; what it checks is checked here too.
-class QueuedTiles extends pmtiles.FetchSource {
-  async getBytes(from, length, signal, etag) {
-    const r = await askData(this.url, { signal, headers: { range: `bytes=${from}-${from + length - 1}` },
-      cache: this.mustReload ? "reload" : this.chromeWindowsNoCache ? "no-store" : "default",
-      accept: (a) => {
-        if (a.status === 200 && !(Number(a.headers.get("Content-Length") || NaN) <= length)) {
-          throw new Error("the web server sends whole files only, no ranges");
-        }
-        if (!a.ok && a.status !== 416) throw new Error(`${this.url.split("/").pop()}: ${a.status}`);
-      } });
-    let tag = r.headers.get("Etag");
-    if (tag && tag.startsWith("W/")) tag = null;
-    if (r.status === 416 || (etag && tag !== etag)) {        // the file was changed under the page
-      this.mustReload = true;
-      throw new pmtiles.EtagMismatch(`${this.url.split("/").pop()} is another file now`);
-    }
-    return { data: await r.arrayBuffer(), etag: tag || undefined, cacheControl: r.headers.get("Cache-Control") || undefined,
-      expires: r.headers.get("Expires") || undefined };
-  }
-}
-
-const tileFiles = new pmtiles.Protocol();
-
-// The address of a tile file for the map library, which then finds it here.
-function tileFile(name) {
-  const url = `${DATA}tiles/${name}`;
-  if (!tileFiles.get(url)) tileFiles.add(new pmtiles.PMTiles(new QueuedTiles(url)));
-  return `pmtiles://${url}`;
-}
 
 (async function () {
   const [meta, videos, collections] = await Promise.all(
@@ -56,12 +22,13 @@ function tileFile(name) {
   const trips = all.trips.filter((t) => t.days);
   if (!trips.length && !meta.countries) {
     note(say("No trip has a route yet."));
+    byId("map-sheet").classList.add("open");            // on a phone the bottom of the page is in it
     return;
   }
 
   const params = new URLSearchParams(location.search);
-  let view = meta.countries && (params.get("v") === "countries" || !trips.length)
-    ? "countries" : "trips";
+  const aboutTrips = params.get("v") !== "countries" && ["c", "d", "q", "v"].some((k) => params.get(k));
+  let view = meta.countries && !(trips.length && aboutTrips) ? "countries" : "trips";
   let trip = trips.find((t) => t.slug === params.get("c")) || null;
   let day = trip && trip.days[params.get("d")] ? params.get("d") : null;
   let popup = null;
@@ -79,9 +46,8 @@ function tileFile(name) {
 
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const countries = meta.countries ? mountCountries({ videos, css, year: params.get("y"),
-    onYear: countriesUrl, boxes: { side: byId("days"), bar: byId("years"), play: byId("play-years"),
-      playText: byId("play-years").lastElementChild, slider: byId("year"), first: byId("year-first"),
-      last: byId("year-last"), said: byId("year-said"), passedKey: byId("passed-key") } }) : null;
+    onYear: (y) => { countriesUrl(y); tellPull(); }, boxes: { side: byId("days"), bar: byId("years"), play: byId("play-years"),
+      slider: byId("year"), at: byId("year-at"), said: byId("year-said"), passedKey: byId("passed-key") } }) : null;
   if (view === "countries") await countries.load();
   const words = mountWordMap({ meta, videos, css, names: (t) => places.get(t), onAsk: (text) => { query = text; address(); lookFor(); },
     onDay: (d) => {
@@ -90,15 +56,20 @@ function tileFile(name) {
       else byId("days").querySelector(`[data-day="${d}"]`).scrollIntoView({ block: "nearest" });
     }, onChange: redraw });
   let query = params.get("q") || "";        // the word, kept while somebody goes from trip to trip
-  const map = makeMap();
+  const pullSheet = mountSheet();
+  let map;                                  // null: this browser can not draw it
+  showParts();                              // first, because the map keeps clear of what lies on it
+  map = makeMap();
+  if (!map) {
+    showParts();
+    pullSheet(true);
+  }
   const globe = map && mountTurning();
   let paintBackground = () => {};
   if (map && photo !== null) mountBackground();
-  buildPills();
   byId("guess-key").hidden = !trips.some((t) => t.guess);
   byId("route-key").hidden = trips.length > 0 && trips.every((t) => t.guess && t.guess.length === Object.keys(t.days).length);
   if (countries && trips.length) mountViews();
-  showParts();
   if (view === "countries") openCountries();
   else await open(trip, day, false);
 
@@ -135,6 +106,17 @@ function tileFile(name) {
       point([p.lng, p.lat], { i, on: p.m.length ? 1 : 0 })));
   }
 
+  // The layers of a drawn map. The library writes a town twice, the second time as its own people do, and for
+  // most scripts there is no font here. One name: in the language of the page, in English, or as it is
+  // spelled where the fonts have the letters (Han, kana and Hangul the browser draws itself).
+  function named(source, colours) {
+    const own = ["Greek", "Cyrillic", "Han", "Hiragana", "Katakana", "Hangul", "Mixed-Japanese"];
+    const name = ["coalesce", ["get", `name:${language}`], ["get", "name:en"],
+      ["case", ["any", ["!", ["has", "script"]], ["in", ["get", "script"], ["literal", own]]], ["get", "name"], ""]];
+    return basemaps.layers(source, colours, { lang: language })
+      .map((l) => (l.type === "symbol" && JSON.stringify(l.layout["text-field"] || "").includes("pgf:name") ? { ...l, layout: { ...l.layout, "text-field": name } } : l));
+  }
+
   function style() {
     const dark = resolvedTheme() === "dark";
     const world = view === "countries";
@@ -156,7 +138,7 @@ function tileFile(name) {
     if (meta.world_tiles) {
       sources.globe = { type: "vector", url: tileFile(meta.world_tiles) };
       // over the picture only the borders and names of the drawn map are left
-      const seen = basemaps.layers("globe", photo ? basemaps.namedFlavor("dark") : flavor, { lang: language })
+      const seen = named("globe", photo ? basemaps.namedFlavor("dark") : flavor)
         .filter((l) => !photo || l.type === "symbol" || l.id.startsWith("boundaries"))
         .map((l) => (photo && l.type === "symbol" ? { ...l, paint: { ...l.paint,
           "text-color": css("--on-space"), "text-halo-color": css("--space"), "text-halo-width": 1.2 } } : l));
@@ -180,7 +162,7 @@ function tileFile(name) {
       const id = `tiles-${t.slug}`;
       sources[id] = { type: "vector", url: tileFile(`${t.slug}.pmtiles`) };
       // the background would cover the globe; ids repeat per trip; below zoom 7 the globe rules
-      layers.push(...basemaps.layers(id, flavor, { lang: language })
+      layers.push(...named(id, flavor)
         .filter((l) => l.type !== "background")
         .map((l) => ({ ...l, id: `${l.id}__${t.slug}`,
           minzoom: Math.max(l.minzoom || 0, meta.world_tiles ? 7 : 0) })));
@@ -240,9 +222,8 @@ function tileFile(name) {
   }
 
   function makeMap() {
-    maplibregl.addProtocol("pmtiles", tileFiles.tile);
     const options = { container: "map", style: style(), attributionControl: false,
-      renderWorldCopies: false, ...(view === "countries" ? { center: [20, 20], zoom: farZoom() }
+      renderWorldCopies: false, ...(view === "countries" ? { center: countries.middle(), zoom: farZoom() }
         : { bounds: unionBox(trips.map((t) => t.bbox)), fitBoundsOptions: { padding: 60 } }) };
     let m;
     try {
@@ -254,11 +235,12 @@ function tileFile(name) {
       return null;
     }
     byId("map").map = m;                     // the page's own tests look at it here
+    keepClear(m);
     credit();
     const press = (id, act) => byId(id).addEventListener("click", () => { globe.stop(); act(); });
     press("zoom-in", () => m.zoomIn());
     press("zoom-out", () => m.zoomOut());
-    press("globe", () => m.flyTo({ zoom: 1 }));
+    press("globe", () => m.flyTo({ zoom: farZoom() }));
     document.addEventListener("themechange", () => m.setStyle(style(), { diff: false }));
     for (const by of ["pointerdown", "wheel", "keydown"]) byId("map-box").addEventListener(by, () => { aim = null; }, { passive: true });
     // MapLibre watches its box too, but takes the first change for the start and ignores it: the
@@ -267,7 +249,10 @@ function tileFile(name) {
       const c = m.getCanvas(), box = byId("map");
       if (Math.abs(c.clientHeight - box.clientHeight) > 1 || Math.abs(c.clientWidth - box.clientWidth) > 1) m.resize();
     }).observe(byId("map"));
-    m.on("resize", () => { if (aim && view === "trips") fit(aim, false); });
+    m.on("resize", () => {
+      keepClear(m);
+      if (aim && view === "trips") fit(aim, false);
+    });
     m.on("style.load", () => { if (view === "countries") countries.paint(m); });
     for (const layer of ["moment", "place", "said", "route", "guess", "start", "country"]) {
       m.on("mouseenter", layer, () => { m.getCanvas().style.cursor = "pointer"; });
@@ -318,28 +303,96 @@ function tileFile(name) {
     return m;
   }
 
-  // A box of the earth, clear of the legend; again when the map changes its size, since that
-  // keeps only the middle.
+  // The globe stands in the middle of what is free; a trip is put there by fit().
+  function keepClear(m) {
+    if (view === "countries") m.setPadding(covered());
+  }
+
+  // How much of each edge of the map lies under a list or a sheet, in pixels. The camera looks at the middle of
+  // the rest. An open sheet does not count: whoever closes it finds the map as it was.
+  function covered() {
+    const room = byId("map").getBoundingClientRect(), pane = byId("pane").getBoundingClientRect();
+    if (isPhone()) {
+      const sheet = byId("map-sheet"), open = sheet.classList.contains("open");
+      if (open) sheet.classList.remove("open");
+      const top = sheet.getBoundingClientRect().top;
+      if (open) sheet.classList.add("open");
+      return { top: 56, left: 0, right: 0, bottom: Math.max(0, room.bottom - top) };
+    }
+    return { top: 0, left: pane.width ? pane.right - room.left : 0, right: 0, bottom: 0 };
+  }
+
+  // A box of the earth, clear of what lies on the map; again when the map changes its size, since that keeps only
+  // the middle. The library's own fitBounds is right on a flat map only when the edges are alike, and on the globe
+  // it leaves the setting of keepClear out.
   function fit(box, animate) {
-    const room = byId("map").getBoundingClientRect(), legend = byId("legend").getBoundingClientRect();
-    const bottom = legend.height ? Math.max(60, room.bottom - legend.top + 24) : 60;
-    map.fitBounds(box, { padding: { top: 60, left: 60, right: 60, bottom }, maxZoom: 13, duration: animate ? 1200 : 0 });
+    const el = byId("map"), room = el.getBoundingClientRect(), legend = byId("legend").getBoundingClientRect(), phone = isPhone(), under = covered();
+    // beside a dot at the edge its name needs room
+    const edges = { top: under.top + (phone ? 28 : 60), left: under.left + 60, right: phone ? 60 : 90,
+      bottom: under.bottom + (!phone && legend.height ? Math.max(60, room.bottom - legend.top + 24) : phone ? 32 : 60) };
+    const [a, b] = [[box[0], box[3]], [box[2], box[1]]].map((at) => maplibregl.MercatorCoordinate.fromLngLat(at));
+    const near = (free, part) => Math.log2(Math.max(free, 40) / 512 / Math.max(part, 1e-9));
+    const zoom = Math.min(13, near(el.clientWidth - edges.left - edges.right, b.x - a.x), near(el.clientHeight - edges.top - edges.bottom, b.y - a.y));
+    const center = new maplibregl.MercatorCoordinate((a.x + b.x) / 2, (a.y + b.y) / 2).toLngLat();
+    // away from the equator the same zoom draws a larger globe
+    const whole = farZoom() + Math.log2(Math.cos(center.lat * Math.PI / 180)) - (phone ? 0.25 : 0);
+    map.flyTo({ center, zoom: Math.max(zoom, whole), padding: edges, duration: animate ? 1200 : 0 });
     aim = box;
   }
 
   // Far enough out to see the whole globe, on a phone too.
   function farZoom() {
-    const box = byId("map");
-    return Math.max(0.4, Math.log2(Math.min(box.clientWidth, box.clientHeight) / 190));
+    const box = byId("map"), { top, left, right, bottom } = covered();
+    return Math.max(0.4, Math.log2(Math.min(box.clientWidth - left - right, box.clientHeight - top - bottom) / (isPhone() ? 165 : 148)));
+  }
+
+  // --- the sheet of a phone ------------------------------------------------------------
+
+  function isPhone() {
+    return matchMedia("(max-width: 700px)").matches;
+  }
+
+  // A press opens and closes it, and so does a finger that goes up or down on it. Returns pull(open).
+  function mountSheet() {
+    const sheet = byId("map-sheet"), button = byId("pull");
+    let from = null, moved = false;
+    const pull = (open) => {
+      sheet.classList.toggle("open", open);
+      button.setAttribute("aria-expanded", String(open));
+      byId("pull-hint").textContent = say(open ? "back to the map" : "pull up for the list");
+      if (open) byId("pane").scrollTop = 0;
+    };
+    button.addEventListener("pointerdown", (e) => {
+      from = e.clientY;
+      moved = false;
+      button.setPointerCapture(e.pointerId);
+    });
+    button.addEventListener("pointermove", (e) => {
+      if (from === null || Math.abs(e.clientY - from) < 20) return;
+      moved = true;
+      pull(e.clientY < from);
+      from = null;
+    });
+    for (const end of ["pointerup", "pointercancel"]) button.addEventListener(end, () => { from = null; });
+    button.addEventListener("click", () => { if (!moved) pull(!sheet.classList.contains("open")); moved = false; });
+    return pull;
+  }
+
+  // What the sheet says while it is closed: how many countries, how many trips, or which trip.
+  function tellPull() {
+    const line = elem("span"), of = trip && `${trip.title}${day ? `, ${say("Day {n}", { n: day })}` : ""}`;
+    line.append(...(view === "countries" ? countries.short() : [elem("b", "", of || fmtN(trips.length)), of ? "" : ` ${say(trips.length === 1 ? "trip" : "trips")}`]));
+    byId("pull-says").replaceChildren(line);
   }
 
   // --- Trips or Countries ------------------------------------------------------------
 
   function showParts() {
     const world = view === "countries";
-    byId("pills").hidden = world;
-    byId("legend").hidden = world || !map;
-    byId("country-legend").hidden = byId("years").hidden = !world || !map;
+    byId("legend").hidden = world || map === null;
+    byId("country-legend").hidden = byId("years").hidden = !world || map === null;
+    byId("globe").hidden = world;                     // "Turn the globe" shows the whole of it
+    document.body.classList.toggle("of-trips", !world);
     for (const b of byId("view").children) b.setAttribute("aria-pressed", String(b.dataset.to === view));
   }
 
@@ -357,8 +410,10 @@ function tileFile(name) {
         if (photo !== null) photo = wantsPhoto();
         paintBackground();
         showParts();
+        pullSheet(false);
         if (map) {
           credit();
+          keepClear(map);
           map.setStyle(style(), { diff: false });
         }
         if (view === "countries") openCountries();
@@ -376,6 +431,7 @@ function tileFile(name) {
   function openCountries() {
     countriesUrl(countries.year());
     countries.side();
+    tellPull();
     if (!map) return;
     if (map.getZoom() > farZoom() + 0.5) map.jumpTo({ zoom: farZoom() });
     if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) globe.start();
@@ -491,12 +547,11 @@ function tileFile(name) {
   async function open(t, d, animate = true) {
     const other = t !== trip || !words.asked() && query;
     [trip, day] = [t, d];
+    tellPull();
+    if (animate) pullSheet(false);           // somebody chose it, and wants to see it
     if (globe) globe.stop();
     address();
     if (popup) popup.remove();
-    for (const b of byId("pills").children) {
-      b.setAttribute("aria-pressed", String(b.dataset.trip === (trip ? trip.slug : "")));
-    }
     if (map) {
       const lines = day ? trip.days[day].flat() : null;
       const box = lines ? unionBox(lines.map(([x, y]) => [x, y, x, y]))
@@ -519,6 +574,7 @@ function tileFile(name) {
     if (trip) p.set("c", trip.slug);
     if (day) p.set("d", day);
     if (query) p.set("q", query);
+    if (!p.size && countries) p.set("v", "trips");
     history.replaceState(null, "", p.size ? `?${p}` : location.pathname);
   }
 
@@ -547,7 +603,7 @@ function tileFile(name) {
     const moments = only ? [only] : p.m;
     for (const [vid, t] of moments.slice(0, 4)) {
       const v = videos[vid] || {};
-      box.appendChild(elem("div", "place-video", [streamName(v).name, v.date].filter(Boolean).join(" - ")));
+      box.appendChild(elem("div", "place-video", [streamName(v).name, v.date && longDay(v.date)].filter(Boolean).join(" - ")));
       const links = elem("div", "place-links");
       links.append(videoLink(v, t, "", say("Open at {time}", { time: fmtTs(t) })), playButton(v, t, p.name, true));
       const words = elem("button", "link", say("Words said here"));
@@ -568,7 +624,8 @@ function tileFile(name) {
     }
     if (moments.length > 4) box.appendChild(elem("div", "place-video", say("and {n} more moments", { n: moments.length - 4 })));
     if (!p.m.length) box.appendChild(elem("div", "place-video", say("no video is tied to this place yet")));
-    const change = changeButton(say("Suggest a change"), { kind: "place", trip: trip.slug, of: p.name, at: [p.lat, p.lng], about: trip.title }, () => byId("place-change"));
+    const change = changeButton(say("Suggest a change"), { kind: "place", trip: trip.slug, of: p.name, at: [p.lat, p.lng], about: trip.title },
+      () => { pullSheet(true); return byId("place-change"); });              // on a phone the form is in the sheet
     if (change) box.append(change);
     popup = new maplibregl.Popup({ maxWidth: "320px", offset: 12 })
       .setLngLat([p.lng, p.lat]).setDOMContent(box).addTo(map);
@@ -581,9 +638,9 @@ function tileFile(name) {
   // On a phone the box is nearly as wide as the map: beside a place at the edge it would be cut.
   function showWhole() {
     if (!popup) return;
-    const box = popup.getElement().getBoundingClientRect(), room = byId("map").getBoundingClientRect();
+    const box = popup.getElement().getBoundingClientRect(), room = byId("map").getBoundingClientRect(), under = covered();
     const over = (from, to, start, end) => (from < start ? from - start - 8 : to > end ? to - end + 8 : 0);
-    const by = [over(box.left, box.right, room.left, room.right), over(box.top, box.bottom, room.top, room.bottom)];
+    const by = [over(box.left, box.right, room.left + under.left, room.right - under.right), over(box.top, box.bottom, room.top + under.top, room.bottom - under.bottom)];
     if (by[0] || by[1]) map.panBy(by);
   }
 
@@ -599,22 +656,14 @@ function tileFile(name) {
 
   // --- the pane beside the map -------------------------------------------------------
 
-  function buildPills() {
-    for (const t of [null, ...trips]) {
-      const b = elem("button", "pill", t ? t.title : say("All trips"));
-      b.type = "button";
-      b.dataset.trip = t ? t.slug : "";
-      b.addEventListener("click", () => open(t, null));
-      byId("pills").appendChild(b);
-    }
-  }
-
   function renderSide() {
-    const side = byId("days");
+    const side = byId("days"), pane = byId("pane");
     side.textContent = "";
-    side.scrollTop = 0;
+    pane.scrollTop = 0;
     if (!trip) {
-      side.appendChild(elem("h2", "", say("Trips")));
+      const head = elem("h2", "big-count");
+      head.append(elem("b", "", fmtN(trips.length)), elem("span", "", say(trips.length === 1 ? "trip" : "trips")));
+      side.append(head);
       for (const t of trips) side.appendChild(tripButton(t, false, () => open(t, null)));
       return;
     }
@@ -622,6 +671,12 @@ function tileFile(name) {
     form.id = "place-change";
     side.appendChild(form);
     const head = elem("div");
+    if (trips.length > 1) {
+      const back = elem("button", "link to-all", say("All trips"));
+      back.type = "button";
+      back.addEventListener("click", () => { open(null, null); pullSheet(true); });
+      head.append(back);
+    }
     const facts = elem("div", "side-meta");
     facts.append(elem("span", "", trip.facts.dates), elem("span", "", trip.facts.meta));
     head.append(elem("h2", "", trip.title), facts);
@@ -654,7 +709,7 @@ function tileFile(name) {
         (moments[d] || []).sort((a, b) => a[0] - b[0] || a[1] - b[1])));
     }
     const chosen = day && side.querySelector(`[data-day="${day}"]`);
-    if (chosen && !query) side.scrollTop = chosen.offsetTop - side.offsetTop;  // never scrolls the page; with a word its bars stay in sight
+    if (chosen && !query) pane.scrollTop = chosen.offsetTop - side.offsetTop;  // never scrolls the page; with a word its bars stay in sight
   }
 
   function dayBlock(d, ids, moments) {
@@ -691,6 +746,7 @@ function tileFile(name) {
         name.addEventListener("click", () => {
           const p = places.get(trip)[i];
           aim = null;
+          pullSheet(false);
           if (!map.getBounds().contains([p.lng, p.lat])) map.easeTo({ center: [p.lng, p.lat] });
           openPlace(i, [vid, t]);
         });

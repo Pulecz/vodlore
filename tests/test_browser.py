@@ -277,19 +277,16 @@ def altered(page, site, name, change):
     page.route(f"**/data/{name}.json", lambda route: route.fulfill(json=data))
 
 
-def assert_clean(page, allow_404_under=None):
-    """No JS errors, no failed requests (404 tolerated only under the given
-    prefix - the words page probes shard/page names by design), and every
+def assert_clean(page):
+    """No JS errors, no failed requests (a page asks for no file that is not there), and every
     request stays on the local host: the automated GDPR gate."""
-    def tolerated(entry):  # chromium also logs each 404 as a console error
-        return allow_404_under and allow_404_under in entry and "404" in entry
     # a blob: is memory of the page itself (the map library's worker), not a request
     hosts = {urlparse(u.removeprefix("blob:")).hostname for u in page.log["requests"]}
     assert hosts and hosts <= {"127.0.0.1", "localhost"}, f"third-party request(s): {hosts}"
     assert page.log["errors"] == [], page.log["errors"]
     twice = page.evaluate("[...document.querySelectorAll('[id]')].map((e) => e.id).filter((id, i, all) => all.indexOf(id) !== i)")
     assert twice == [], f"two elements with one id: {twice}"
-    bad = [e for e in page.log["console"] + page.log["failed"] if not tolerated(e)]
+    bad = [e for e in page.log["console"] + page.log["failed"]]
     assert bad == [], bad
 
 
@@ -354,7 +351,7 @@ def test_home_calendar_weeks_filter_and_collection_param(page, site):
     first = page.locator('.hm-cell[data-week="2024-8"]')  # Feb 26 to Mar 3: video A
     first.click()
     assert page.locator("#videos > li .when").all_inner_texts() == ["2024-03-01"]
-    assert page.inner_text("#f-count") == "1 of 3 videos, week from 2024-02-26"
+    assert page.inner_text("#f-count") == "1 of 3 videos, week from 26 February 2024"
     assert first.get_attribute("aria-pressed") == "true"
     page.keyboard.press("ArrowRight")
     page.keyboard.press("Enter")
@@ -404,9 +401,10 @@ def test_home_shows_a_picture_of_each_stream_when_it_comes_near(page, talk_site)
     browser gets the pictures that are near the screen, not all of them."""
     goto(page, talk_site, "index.html")
     rows = page.locator("#videos > li")
-    assert rows.count() == 48 and rows.locator(".pic").count() == 48 and rows.locator(".pic img").count() == 44
+    assert rows.count() == 47 and rows.locator(".pic").count() == 47 and rows.locator(".pic img").count() == 43
     first = rows.first.locator(".pic")
-    assert first.inner_text() == "1:00:00" and first.get_attribute("href").endswith("/T0000000044?t=0")
+    assert first.inner_text() == "1:00:00" and first.get_attribute("href").endswith("/T0000000043?t=0")
+    assert page.locator("#newest a[href*='/T0000000044?']").count() == 1, "the newest one stands above, not twice"
     page.wait_for_function("document.querySelector('.pic img').complete")
     asked = {u for u in page.log["requests"] if "/data/pictures/" in u}
     assert asked and len(asked) < 35
@@ -424,9 +422,10 @@ def test_home_on_a_phone_begins_with_the_streams(page, talk_site, told_site):
     rows = page.locator("#videos > li")
     assert rows.count() == 6 and page.locator("#to-trips").is_hidden()
     box = rows.first.bounding_box()
-    assert box["y"] + box["height"] < 560 and page.locator("#found").is_hidden(), "a whole stream on the first screen, and room for more"
+    newest = page.locator("#newest").bounding_box()
+    assert newest["y"] + newest["height"] < 420 and box["y"] + box["height"] < 800 and page.locator("#found").is_hidden(), "the newest one large, and the next one still on the first screen"
     assert page.get_attribute("#f-title", "placeholder") == "a title, or anything that was ever said"
-    page.get_by_role("button", name="Show 30 more of 42").click()
+    page.get_by_role("button", name="Show 30 more of 41").click()
     assert rows.count() == 36
     assert page.locator("#f-year").is_hidden()
     page.get_by_role("button", name="Filters").click()
@@ -441,7 +440,7 @@ def test_home_on_a_phone_begins_with_the_streams(page, talk_site, told_site):
 
     def top(where):
         return page.locator(where).bounding_box()["y"]
-    assert top("#f-title") < top("#this-year") < top("#jump") < top("#videos") < top("#newcomer") < top("#trips") < top("#heatmap")
+    assert top("#f-title") < top("#newest") < top("#doors") < top("#jump") < top("#videos") < top("#newcomer") < top("#trips") < top("#heatmap")
     assert page.evaluate("document.documentElement.scrollWidth") == 390
     assert page.evaluate("(() => { const h = document.getElementById('heatmap'); return h.scrollWidth - h.clientWidth; })()") == 0
     page.locator("#trips .trip").first.click()
@@ -488,7 +487,7 @@ def test_a_row_says_the_day_and_the_part_once(page, told_site):
     page.locator("#videos > li").first.wait_for()
     rows = {(r.locator(".name").inner_text(), r.locator(".nth").inner_text() if r.locator(".nth").count() else "")
             for r in page.locator("#videos > li").all()}
-    assert {("Loop", "part 1"), ("Loop", "part 2"), ("Back home", "")} <= rows
+    assert {("Loop", "part 1"), ("Loop", "part 2")} <= rows and page.locator("#newest").get_by_role("link", name="Back home", exact=True).count() == 1
     assert not [name for name, _ in rows if "Part" in name]
     for typed, n in (("[part 2]", 1), ("loop", 2), ("2025-04-20", 1), ("2025 04 20 back", 0)):
         page.fill("#f-title", typed)
@@ -497,7 +496,7 @@ def test_a_row_says_the_day_and_the_part_once(page, told_site):
     searched(page)
     meta = page.locator("#results .meta").all_inner_texts()
     assert "Looppart 1" in "".join(m.replace("\n", "") for m in meta) and "[Part" not in "".join(meta)
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_a_tablet_shows_the_streams_first(page, told_site):
@@ -508,7 +507,8 @@ def test_a_tablet_shows_the_streams_first(page, told_site):
     page.locator("#videos > li").first.wait_for()
     top = lambda sel: page.locator(sel).first.bounding_box()["y"]  # noqa: E731
     first = page.locator("#videos > li").first.bounding_box()
-    assert first["y"] + first["height"] < 790, "the first stream is whole on the first screen, below the way to the goal"
+    newest = page.locator("#newest").bounding_box()
+    assert newest["y"] + newest["height"] < first["y"] < 800, "the newest stream, the doors, and the list begins on the first screen"
     assert top("#videos") < top("#trips") < top("#heatmap")
     assert page.locator("#videos > li").count() == 6, "or the trips are far away"
     map_, trip = page.locator("#trips .minimap").bounding_box(), page.locator("#trips .trip").first.bounding_box()
@@ -523,21 +523,14 @@ def test_stats_name_streams_and_count_only_heard_hours(page, told_site):
     """T-082: the parts of a stream are one row, a year is measured by its hours with captions."""
     altered(page, told_site, "stats", lambda s: s | {"years": [["2023", 80, 3, 0, 0], ["2024", 100, 4, 50000, 25], ["2025", 40, 9, 100000, 40]]})
     altered(page, told_site, "videos", lambda v: {k: {**x, "dur": 6000 if x["title"] == "Back home" else x["dur"]} for k, x in v.items()})
-    goto(page, told_site, "stats.html")
+    goto(page, told_site, "year.html")
     longest = page.get_by_role("region", name="Longest streams").locator("li")
-    assert longest.first.inner_text().split("\n") == ["Loop", "2025-04-18, 2 parts", "3:00:00"]
+    assert longest.first.inner_text().split("\n") == ["Loop", "18 April 2025, 2 parts", "3:00:00"]
     week = page.get_by_role("region", name="Busiest weeks").locator("li a").first
     assert week.inner_text() == "Loop", "its parts together are longer than the 100 minutes of another stream"
     said = page.get_by_role("region", name="Words per hour").locator(".plot > *")
     assert said.all_inner_texts() == ["no captions", "", "2,500"]
     assert said.nth(1).get_attribute("title") == "2024: 2,000 words per hour, captions for 25 of 100 h"
-    routes = page.get_by_role("region", name="Trips").locator(".minimap")
-    assert routes.count() == 1 and routes.bounding_box()["height"] > 100
-    line = routes.locator(".hit")
-    line.scroll_into_view_if_needed()
-    at = line.evaluate("(p) => { const m = p.getPointAtLength(1).matrixTransform(p.getScreenCTM()); return [m.x, m.y]; }")
-    page.mouse.click(*at)
-    page.wait_for_url("**/trip.html?c=loop")
     assert_clean(page)
 
 
@@ -545,29 +538,30 @@ def test_words_page_before_a_search_offers_what_finds_something(page, told_site,
     """T-063: three examples from the archive itself and the words of each trip; each leads to
     the number of places that stands beside it."""
     goto(page, told_site, "words.html")
-    page.locator("#ways a").first.wait_for()
-    assert page.locator("#route").is_hidden() and page.locator("header .hint").is_hidden()
-    tall = page.locator("header").bounding_box()["height"]
-    page.set_viewport_size({"width": 900, "height": 800})
-    assert page.locator("header").bounding_box()["height"] == tall, "a tablet: the box leaves room for the buttons"
-    kinds = "[...document.querySelectorAll('#ways a')].map((a) => a.firstChild.textContent)"
-    assert page.evaluate(kinds) == ["a word", "either of two"], "no sentence comes twice here"
+    page.locator("#ways .ask-it").first.wait_for()
+    assert page.locator("#route, #play-row, #facets, #per-year").evaluate_all("(all) => all.every((e) => !e.checkVisibility())")
+    assert page.inner_text("#every-word") == "Every word said" and re.fullmatch(r"\d+ words, \d+ different ones", page.inner_text("#how-many"))
+    kinds = "[...document.querySelectorAll('.way-to-ask')].map((a) => a.firstChild.textContent)"
+    word, row, either = "one word", "words in a row, exactly like this", "one or the other: a line between them"
+    assert page.evaluate(kinds) == [word, either], "no sentence comes twice here"
     trips = page.get_by_role("region", name="The words of each trip")
     assert trips.locator("h3").all_inner_texts() == ["Island loop"], "a trip without words of its own is not there"
-    _, word, times = page.locator("#ways a").first.inner_text().split("\n")
-    page.locator("#ways a").first.click()
+    asked, times = page.locator(".ask-it").first.inner_text(), page.locator(".way-to-ask").first.locator("> .side-meta").last.inner_text()
+    page.locator(".ask-it").first.click()
     searched(page)
-    assert page.inner_text("#summary") == times and page.input_value("#q") == word
-    page.set_viewport_size({"width": 1440, "height": 900})          # narrower ones keep the header in one line instead
-    assert page.locator("#before").is_hidden() and page.locator("header .hint").is_visible()
+    assert page.inner_text("#summary") == times and page.input_value("#q") == asked
+    assert page.locator("#before, #every-word, #how-many").evaluate_all("(all) => all.every((e) => !e.checkVisibility())")
     for site, n in ((told_site, 1), (talk_site, 1), (talk_site, 2)):
         goto(page, site, "words.html")
-        page.locator("#ways a").nth(n).click()
+        page.locator(".ask-it").nth(n).click()
         searched(page)
         assert re.match(r"[1-9]\d* times? in ", page.inner_text("#summary")), page.url
     goto(page, talk_site, "words.html")
-    page.locator("#ways a").first.wait_for()
-    assert page.evaluate(kinds) == ["a word", "a sentence, word for word", "either of two"]
+    page.locator(".ask-it").first.wait_for()
+    assert page.evaluate(kinds) == [word, row, either]
+    first = page.locator(".way-to-ask").first
+    asked = first.locator(".ask-it").inner_text()
+    assert first.locator("mark").first.inner_text().lower() == asked.lower(), "the line where it was said"
     assert page.locator(".offer h2").all_inner_texts() == ["Said most"], "an archive without trips"
     goto(page, told_site, "words.html")
     trips.get_by_role("link", name="world 3").click()
@@ -576,8 +570,12 @@ def test_words_page_before_a_search_offers_what_finds_something(page, told_site,
     page.fill("#q", "")
     page.keyboard.press("Enter")
     page.locator("#before").wait_for()
-    assert page.locator("#ways a").count() == 2, "and it comes back once, not twice"
-    assert_clean(page, allow_404_under="/data/words/")
+    assert page.locator(".ask-it").count() == 2, "and it comes back once, not twice"
+    assert_clean(page)
+    page.route("**://*.youtube-nocookie.com/**", lambda r: r.fulfill(content_type="text/html", body="<p>player</p>"))
+    goto(page, talk_site, "words.html")
+    page.locator("button.play-pic").first.click()
+    assert re.search(r"embed/[\w-]{11}\?autoplay=1&start=\d+$", page.locator(".player iframe").get_attribute("src")), "its picture plays it"
 
 
 def test_home_edges_the_weeks_of_a_trip(page, site):
@@ -607,7 +605,7 @@ def test_words_counts_match_cli(page, site):
         assert page.inner_text("#summary").startswith(f"{n} time")
         assert set(page.locator("#results mark").all_inner_texts()) == {word}
         assert all("<mark>" in li for li in page.locator("#results li").evaluate_all("els => els.map((e) => e.innerHTML)"))
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_words_phrase_facets_and_permalink(page, site):
@@ -630,7 +628,7 @@ def test_words_phrase_facets_and_permalink(page, site):
     page.select_option("#f-col", "trip1")                # a filter searches by itself
     page.wait_for_function("document.getElementById('summary').textContent.startsWith('1 time')")
     assert "c=trip1" in page.url
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_words_language_facet_matches_cli_and_round_trips(page, site):
@@ -652,7 +650,7 @@ def test_words_language_facet_matches_cli_and_round_trips(page, site):
     # newest first; the bars count the same two moments, one a year
     assert page.locator("#results .when").all_inner_texts() == ["2024-03-05", "2023-06-01"]
     assert year_bars(page) == [["1", "2023"], ["1", "2024"]]
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def year_bars(page):
@@ -696,7 +694,7 @@ def test_a_sentence_is_found_wherever_it_was_said(page, talk_site):
     goto(page, talk_site, "words.html?q=road trip&y=2023")
     _in_all(page, report.search(talk_site["conn"], talk_site["cfg"], "road trip", year="2023"))
     assert set(page.locator("#results .when").all_inner_texts()) <= {f"2023-03-{d:02d}" for d in range(1, 16)}
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_a_sentence_of_very_common_words_is_looked_for_in_portions(page, talk_site):
@@ -711,7 +709,7 @@ def test_a_sentence_of_very_common_words_is_looked_for_in_portions(page, talk_si
     page.get_by_role("button", name="Look in 8 more videos").click()
     _in_all(page, n)
     assert page.locator("#results li").count() == n and page.locator("#per-year").is_visible()
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_a_very_frequent_sentence_asks_before_the_older_years(page, talk_site):
@@ -726,7 +724,7 @@ def test_a_very_frequent_sentence_asks_before_the_older_years(page, talk_site):
     page.get_by_role("button", name="Look in 2022 too").click()
     _in_all(page, n)
     assert "?" not in page.inner_text("#bars")
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_words_hot_word_loads_a_year_at_a_time(page, hot_site):
@@ -760,7 +758,7 @@ def test_words_hot_word_loads_a_year_at_a_time(page, hot_site):
     page.wait_for_function("document.getElementById('results').children.length === 100")
     assert page.inner_text("#summary") == "100 times in 1 video"
     assert page.inner_text("#more") == ""
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_words_finds_hangul_and_one_char_words_in_split_shards(page, split_site):
@@ -773,7 +771,28 @@ def test_words_finds_hangul_and_one_char_words_in_split_shards(page, split_site)
         searched(page)
         n = page.locator("#results li").count()
         assert n == report.search(split_site["conn"], split_site["cfg"], word) > 0, word
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
+
+
+def test_the_filters_of_a_phone_open_with_a_press(page, trip_site):
+    """And what stands beside the lines on a computer is below them, one press away."""
+    page.set_viewport_size({"width": 390, "height": 800})
+    goto(page, trip_site, "words.html?q=hello")
+    page.locator("#route .dot").first.wait_for()
+    button = page.get_by_role("button", name="Filters")
+    assert page.locator("#f-year").is_hidden() and button.get_attribute("aria-expanded") == "false"
+    button.click()
+    assert button.get_attribute("aria-expanded") == "true"
+    lines, year, route = (page.locator(w).bounding_box()["y"] for w in ("#results", "#per-year", "#route"))
+    assert lines < year < route
+    page.locator("#jump").get_by_role("link", name="On the route").click()
+    page.wait_for_function("(() => { const r = document.getElementById('route').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight; })()")
+    page.locator("#f-year").select_option("2024")
+    page.wait_for_url("**/words.html?q=hello&y=2024*")
+    goto(page, trip_site, "words.html?q=nothing")
+    searched(page)
+    assert page.locator("#jump a:visible").count() == 0, "no button leads to a box that is not there"
+    assert_clean(page)
 
 
 @pytest.mark.parametrize("width", [390, 900])
@@ -821,7 +840,7 @@ def test_words_on_the_route_places_the_moments(page, trip_site):
     page.wait_for_function("document.getElementById('summary').textContent.startsWith('not said')")
     assert page.locator("#route").is_hidden()
     assert not [u for u in page.log["requests"] if "/vendor/" in u or "routes.geojson" in u]
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_words_on_the_route_asks_before_a_very_common_word(page, hot_site):
@@ -836,7 +855,7 @@ def test_words_on_the_route_asks_before_a_very_common_word(page, hot_site):
     counts = page.locator("#route .dot title").all_text_contents()
     assert sum(int(c.split(": ")[1].split()[0].replace(",", "")) for c in counts) == 2000
     assert page.inner_text(".route-unplaced").startswith("100 more said on this trip")
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 @pytest.mark.parametrize("site_name, query, all_of_it, older", [("hot_site", "zebra", "2,100 times in 2 videos", "2,000 times in 1 video"),
@@ -857,7 +876,7 @@ def test_a_bar_chooses_its_year_and_the_others_stay(page, request, site_name, qu
     page.keyboard.press("Enter")
     page.wait_for_function("(t) => document.getElementById('summary').textContent === t", arg=all_of_it)
     assert page.input_value("#f-year") == "" and "y=" not in page.url
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_a_sentence_in_one_year_does_not_guess_the_others(page, talk_site):
@@ -910,7 +929,7 @@ def test_words_shows_translations_apart_and_agrees_with_the_command(page, transl
     page.wait_for_function("() => document.getElementById('summary').textContent.includes('time')")
     assert page.get_by_role("region", name="In translations").count() == 0, "the filters hold here too"
     assert page.locator("#to-translated").is_hidden()
-    assert_clean(page, allow_404_under="/data/")          # a word's index file may not exist
+    assert_clean(page)
 
 
 @pytest.fixture(scope="module")
@@ -929,8 +948,8 @@ def test_a_channel_without_trips_shows_nothing_about_them(page, german_site):
         shown = page.locator("body").inner_text().lower()
         assert not [w for w in ("trip", "route", "countr", "moment", "collection", "language", "on the globe",
                                 "undefined", "nan") if w in shown], (path, shown[:400])
-        assert page.locator("nav a:visible").all_inner_texts() == ["Streams", "Words", "Stats", "Years"], path
-        assert_clean(page, allow_404_under="/data/words/")
+        assert page.locator("nav a:visible").all_inner_texts() == ["Streams", "Words", "Years"], path
+        assert_clean(page)
     look("index.html")
     assert page.locator("#videos > li, .rows > li").count() == 13
     look("words.html")
@@ -944,7 +963,7 @@ def test_a_channel_without_trips_shows_nothing_about_them(page, german_site):
     assert page.locator("#results mark").first.inner_text() == "Tomaten m\u00f6gen"
     look("words.html?q=gro%C3%9Fe")
     assert page.locator("#summary").inner_text() == "8 times in 8 videos"
-    look("stats.html")
+    look("year.html")
     # typed by hand: the two pages nothing links to say that they are empty
     goto(page, german_site, "map.html")
     page.get_by_text("No trip has a route yet.").wait_for()
@@ -958,7 +977,7 @@ def test_words_stopword_only_is_honest(page, site):
     goto(page, site, "words.html?q=the")
     page.wait_for_function("document.getElementById('summary').textContent.length > 0")
     assert "too-common" in page.inner_text("#summary")
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 # --- map --------------------------------------------------------------------
@@ -1069,14 +1088,14 @@ def test_a_word_on_the_big_map(page, trip_site):
     page.keyboard.press("Enter")
     page.wait_for_function("location.search === '?c=trip1&d=1'")
     assert box.locator("b").count() == 0
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_a_word_on_the_map_that_has_pages_per_year(page, hot_site):
     goto(page, hot_site, "map.html?c=trip1&q=zebra")
     box = said_on(page)
     assert box.locator("b").inner_text() == "2,100 times on this trip" and "100 more said on this trip" in box.inner_text()
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 def test_map_far_out_the_moments_do_not_hide_the_route(page, trip_site):
@@ -1096,9 +1115,15 @@ def test_map_far_out_the_moments_do_not_hide_the_route(page, trip_site):
 
 
 def test_map_days_trips_and_permalink(page, trip_site):
+    trips = json.loads((trip_site["root"] / "site/data/trips.json").read_text())
+    trips["trips"]["2"] = trips["trips"]["1"] | {"bbox": [130.0, 35.0, 131.0, 36.0]}
+    page.route("**/data/trips.json", lambda r: r.fulfill(json=trips))
     goto(page, trip_site, "map.html")
     map_ready(page)
-    assert page.locator("#pills button").all_inner_texts() == ["All trips", "Trip One"]
+    assert page.locator("#days .trip-name").all_inner_texts() == ["Trip One", "Trip Two"] and page.locator("#days h2").inner_text() == "2\ntrips"
+    page.unroute("**/data/trips.json")
+    goto(page, trip_site, "map.html")
+    map_ready(page)
     assert page.locator("#days .trip-meta").all_inner_texts() == ["2 days - 2 videos - 37 km"]
     page.click("#days .trip")
     page.wait_for_selector("#days .day")
@@ -1116,8 +1141,11 @@ def test_map_days_trips_and_permalink(page, trip_site):
     assert page.locator('#days .badge[aria-pressed="true"]').inner_text() == "Day 2"
     page.get_by_role("button", name="Camp", exact=True).click()          # a name in the list shows it
     page.locator(".place-name", has_text="Camp").wait_for()
-    page.click("#pills button >> nth=0")
+    page.route("**/data/trips.json", lambda r: r.fulfill(json=trips))
+    goto(page, trip_site, "map.html?c=trip1")
+    page.get_by_role("button", name="All trips").click()
     page.wait_for_function("location.search === ''")
+    assert page.locator("#days .trip").count() == 2
     assert_clean(page)
 
 
@@ -1151,31 +1179,92 @@ def test_map_on_a_phone_cuts_no_name_and_covers_no_credit(page, trip_site):
       [[from, 0], [from + 2000, 2000]], {layers: ['names']}).map((f) => f.properties.name))].sort()"""
     assert page.evaluate(named, 0) == ["Trip One", "Trip Two and back"]
     assert page.evaluate(named, 390) == [], "no name reaches over the edge"
-    legend, credit = page.locator("#legend").bounding_box(), page.locator("#credit").bounding_box()
-    assert legend["y"] + legend["height"] <= credit["y"] and legend["x"] + legend["width"] <= 374, "as far from the right edge as from the left"
+    sheet, credit = page.locator("#map-sheet").bounding_box(), page.locator("#credit").bounding_box()
+    assert credit["y"] + credit["height"] <= sheet["y"] and (sheet["x"], sheet["x"] + sheet["width"]) == (12, 378), "as far from the right edge as from the left"
+    assert page.locator("#days").is_hidden() and page.locator("#legend").is_hidden() and page.inner_text("#pull-says") == "2 trips"
+    assert_clean(page)
+
+
+def test_the_sheet_of_a_phone_opens_from_below(page, world_trip_site):
+    """The map has the whole screen; its lists come with a press or with a finger that goes up."""
+    page.emulate_media(reduced_motion="reduce")
+    page.set_viewport_size({"width": 390, "height": 844})
+    goto(page, world_trip_site, "map.html")
+    map_ready(page)
+    pull, days = page.locator("#pull"), page.locator("#days")
+    assert page.inner_text("#pull-says") == "3 countries, 233 to go" and days.is_hidden() and pull.get_attribute("aria-expanded") == "false"
+    assert page.evaluate("[document.documentElement.scrollWidth, document.documentElement.scrollHeight]") == [390, 844], "nothing to scroll"
+    globe = on_screen(page, *page.evaluate("document.getElementById('map').map.getCenter().toArray()"))
+    assert abs(globe[1] - (138 + page.locator("#map-sheet").bounding_box()["y"]) / 2) < 3, "in the middle of what is free"
+    pull.click()
+    assert days.is_visible() and pull.get_attribute("aria-expanded") == "true" and "back to the map" in pull.inner_text()
+    page.locator("#ahead").click()
+    page.get_by_text("still to go").first.wait_for()
+    box = pull.bounding_box()
+    page.mouse.move(box["x"] + 60, box["y"] + 20)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 60, box["y"] + 70, steps=4)
+    page.mouse.up()
+    assert days.is_hidden(), "a finger that goes down closes it"
+    box = pull.bounding_box()
+    page.mouse.move(box["x"] + 60, box["y"] + 20)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 60, box["y"] - 40, steps=4)
+    page.mouse.up()
+    assert days.is_visible(), "and one that goes up opens it"
+    page.locator("#year").fill("0")
+    assert page.inner_text("#pull-says") == "1 country, 236 to go"
+    page.get_by_role("button", name="Trips").click()
+    page.wait_for_function("document.getElementById('map').map.getLayer('route')")
+    assert days.is_hidden() and page.inner_text("#pull-says") == "1 trip" and "v=trips" in page.url
+    pull.click()
+    page.locator("#days .trip").click()
+    page.wait_for_function("document.getElementById('pull-says').textContent === 'Trip One'")
+    assert days.is_hidden(), "whoever chose a trip wants to see it"
+    pull.click()
+    page.locator("#days .badge").nth(1).click()
+    page.wait_for_function("document.getElementById('pull-says').textContent === 'Trip One, Day 2'")
+    map_ready(page)
+    line = json.loads((world_trip_site["root"] / "site/data/trips.json").read_text())["trips"]["1"]["days"]["2"][0]      # cut at both ends (D-107)
+    ends, sheet = [on_screen(page, *p[:2]) for p in (line[0], line[-1])], page.locator("#map-sheet").bounding_box()
+    assert all(138 < y < sheet["y"] and 0 < x < 390 for x, y in ends), "the day is drawn on what is free of the map"
+    assert_clean(page)
+
+
+def test_the_map_opens_with_the_countries_and_old_links_with_a_trip(page, world_trip_site):
+    page.emulate_media(reduced_motion="reduce")
+    page.set_viewport_size({"width": 1280, "height": 760})
+    for path, on in (("map.html", "Countries"), ("map.html?v=countries", "Countries"), ("map.html?v=countries&y=2023", "Countries"),
+                     ("map.html?v=trips", "Trips"), ("map.html?c=trip1", "Trips"), ("map.html?c=trip1&d=2", "Trips")):
+        goto(page, world_trip_site, path)
+        map_ready(page)
+        assert page.locator('#view [aria-pressed="true"]').inner_text() == on, path
+        assert path == "map.html" or page.url.endswith(path), "the address stays"
+    pane, map_ = page.locator("#pane").bounding_box(), page.locator("#map").bounding_box()
+    assert (map_["x"], map_["width"]) == (0, 1280) and pane["x"] == 24, "the list lies on the map"
+    line = json.loads((world_trip_site["root"] / "site/data/trips.json").read_text())["trips"]["1"]["days"]["2"][0]      # cut at both ends (D-107)
+    assert all(on_screen(page, *p[:2])[0] > pane["x"] + pane["width"] for p in (line[0], line[-1])), "and the day is beside it"
     assert_clean(page)
 
 
 @pytest.mark.parametrize("width", [390, 1024])
 def test_the_whole_route_stands_clear_of_the_legend(page, trip_site, width):
     page.set_viewport_size({"width": width, "height": 844})
-    page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
-      const s = document.createElement('style');
-      s.textContent = '#pills button { min-width: 420px }';          // the trips take a second line, as they do with four of them
-      document.head.append(s); })""")
     goto(page, trip_site, "map.html?c=trip1")
     map_ready(page)
     page.wait_for_function("""() => {
       const el = document.getElementById('map');
       return Math.abs(el.map.getCanvas().clientHeight - el.clientHeight) <= 1; }""")
-    clear = "document.getElementById('legend').getBoundingClientRect().top > %f"
+    lies = "map-sheet" if width == 390 else "legend"
+    clear = f"document.getElementById('{lies}').getBoundingClientRect().top > %f"
     assert page.evaluate(clear % (on_screen(page, 16.0, 48.0)[1] + 10)), "the first day begins at the lower end"
     page.evaluate("document.querySelector('header').style.paddingBottom = '140px'")      # a line more in the header
     page.wait_for_function("() => document.getElementById('map').getBoundingClientRect().top > 170")
-    page.wait_for_function("""() => {
+    page.wait_for_function("""(lies) => {
       const el = document.getElementById('map');
-      return el.getBoundingClientRect().top + el.map.project([16, 48]).y + 10 < document.getElementById('legend').getBoundingClientRect().top; }""")
-    page.click("#zoom-in")
+      return el.getBoundingClientRect().top + el.map.project([16, 48]).y + 10 < document.getElementById(lies).getBoundingClientRect().top; }""", arg=lies)
+    page.locator("#zoom-in").dispatch_event("click")                # a phone does it with two fingers
+    page.locator("#map").dispatch_event("wheel")
     zoom = "document.getElementById('map').map.getZoom()"
     page.wait_for_function("() => !document.getElementById('map').map.isMoving()")
     near = page.evaluate(zoom)
@@ -1215,7 +1304,7 @@ def test_map_switches_to_the_satellite_picture(page, photo_site):
     map_ready(page)
     assert page.locator('#background [aria-pressed="true"]').inner_text() == "Satellite"
     assert pixel(page, *ground) == (20, 140, 60)
-    page.get_by_role("button", name="Map", exact=True).click()
+    page.get_by_role("button", name="Drawn").click()
     page.wait_for_function("!document.getElementById('map').map.getLayer('photo')")
     map_ready(page)
     assert pixel(page, *ground) == (0xff, 0xff, 0xff)
@@ -1301,10 +1390,11 @@ def test_countries_light_up_in_the_order_of_their_dates(page, world_site):
     map_ready(page)
     assert page.locator("#nav-map").is_visible() and page.locator("#view").is_hidden()
     assert page.locator("#turn").get_attribute("aria-pressed") == "false"   # reduced motion
-    assert page.inner_text("#days .big-count") == "3\nof 237 countries and territories"
-    assert "3 of the 193 UN members - passed through: 1" in page.inner_text("#days")
-    assert [t.split("\n") for t in page.locator(".first-visits a").all_inner_texts()] == [
-        ["2023", "South Korea", "1"], ["2024", "Japan", "1"], ["2025", "Germany", "1"]]
+    assert page.inner_text("#days .land-head").split("\n") == ["3", "countries", "233 to go"], "the one only passed through is neither"
+    assert [t.split("\n") for t in page.locator(".lands a").all_inner_texts()] == [["Germany", "1 stream"], ["Japan", "1 stream"], ["South Korea", "1 stream"]]
+    assert page.locator(".lands a").last.get_attribute("title") == "1 stream, first 1 June 2023"
+    page.get_by_text("In numbers").click()
+    assert "3 of the 193 UN members - passed through: 1" in page.inner_text("#days") and page.locator(".continent").count() == 7
     assert "No country is noted yet" not in page.inner_text("#days"), "the first video has one"
     page.evaluate("""(lit) => { window.seen = [];
       new MutationObserver(() => window.seen.push([document.getElementById('year-said').textContent,
@@ -1312,6 +1402,8 @@ def test_countries_light_up_in_the_order_of_their_dates(page, world_site):
     page.get_by_role("button", name="Play the years").click()
     page.wait_for_function("window.seen.some(([text]) => text.startsWith('3 '))")
     page.get_by_role("button", name="Play the years").wait_for()     # it ends by itself
+    assert page.inner_text("#year-said") == "country by country, in the order of the first visit" and page.inner_text("#year-at") == "2025"
+    page.evaluate("window.seen.pop()")
     seen = [s for i, s in enumerate(page.evaluate("window.seen")) if s not in page.evaluate("window.seen")[:i]]
     assert seen == [["1 country by the end of 2023", "KR"], ["2 countries by the end of 2024", "JP KR"],
                     ["3 countries by the end of 2025", "DE JP KR"]]
@@ -1335,14 +1427,16 @@ def test_the_own_count_stands_above_what_was_found(page, tmp_path):
     with _served(root, conn, cfg) as site:
         goto(page, site, "map.html")
         map_ready(page)
-        assert page.inner_text("#days .big-count") == "5\nof 100 countries, the goal"
-        said = page.get_by_role("link", name="the streamer's own count, 2024-03-05")
+        assert page.inner_text("#days .land-head").split("\n") == ["5", "countries", "95 to go"]
+        said = page.get_by_role("link", name="the streamer's own count, 5 March 2024")
         assert said.get_attribute("href") == f"https://youtu.be/{B}?t=3"
+        page.get_by_text("In numbers").click()
+        assert "5 of 100 countries, the goal" in page.inner_text("#days")
         text = page.inner_text("#days")
         assert "2 of them are found in the streams so far" in text and "2 of the 193 UN members" in text
-        assert page.inner_text("#year-said") == "2 countries found by the end of 2024"
         page.locator("#year").fill("0")
-        assert page.inner_text("#days .big-count") == "1\nof 100 countries, the goal" and not said.is_visible(), "said later than 2023"
+        assert page.inner_text("#days .land-head").split("\n") == ["1", "country", "99 to go"] and not said.is_visible(), "said later than 2023"
+        assert page.inner_text("#year-said") == "1 country by the end of 2023"
         page.evaluate("localStorage.setItem('language', 'ko')")
         goto(page, site, "map.html")
         page.get_by_text("\uc2a4\ud2b8\ub9ac\uba38\uac00 \uc9c1\uc811 \uc13c \uc218").wait_for()
@@ -1355,20 +1449,21 @@ def test_countries_say_from_which_year_they_are_known(page, tmp_path):
     export.export(conn, cfg, root)
     with _served(root, conn, cfg) as site:
         goto(page, site, "map.html")
+        page.get_by_text("In numbers").click()
         page.get_by_text("No country is noted yet for the 1 video before 2024.").wait_for()
 
 
 def test_countries_beside_trips_and_a_press_opens_the_streams(page, world_trip_site):
     page.emulate_media(reduced_motion="reduce")
     page.set_viewport_size(SMALL)
-    goto(page, world_trip_site, "map.html")
+    goto(page, world_trip_site, "map.html?v=trips")
     map_ready(page)
-    assert page.locator('#background [aria-pressed="true"]').inner_text() == "Map"
-    assert page.locator("#years").is_hidden() and page.locator("#pills").is_visible()
+    assert page.locator('#background [aria-pressed="true"]').inner_text() == "Drawn"
+    assert page.locator("#years").is_hidden() and page.locator("#days .trip").is_visible()
     page.get_by_role("button", name="Countries").click()
     page.wait_for_function("document.getElementById('map').map.getLayer('country')")
     map_ready(page)
-    assert "v=countries" in page.url and page.locator("#pills").is_hidden()
+    assert "v=countries" in page.url and page.locator("#days .trip").count() == 0
     assert page.locator('#background [aria-pressed="true"]').inner_text() == "Satellite"
     page.evaluate("document.getElementById('map').map.jumpTo({ center: [114, 37], zoom: 3 })")
     map_ready(page)
@@ -1452,36 +1547,28 @@ def test_the_map_tab_needs_a_route(page, site, trip_site):
     assert page.inner_text("#map-note") == "No trip has a route yet."
 
 
-# --- stats ------------------------------------------------------------------
-
-def test_stats_page_shows_the_counted_numbers_and_links_to_the_streams(page, world_site):
-    """The seed's three videos of 100 s; the numbers themselves are tested in test_stats.py."""
-    goto(page, world_site, "stats.html")
+def test_the_numbers_of_everything_lead_to_the_streams(page, world_site):
+    """The seed's three videos of 100 s; the numbers themselves are tested in test_stats.py. An old link to the
+    page Stats leads to them (D-208)."""
+    page.goto(world_site["url"] + "/stats.html")
+    page.wait_for_url("**/year.html")
     page.locator(".records li").first.wait_for()
     counted = json.loads((world_site["root"] / "site/data/stats.json").read_text())
-    tiles = {t.split("\n")[0]: t.split("\n")[1:] for t in page.locator(".stat-tile").all_inner_texts()}
-    assert tiles["Streams"] == ["3", "since 2023-06-01"]
-    assert tiles["Words said"] == [str(counted["words"]), f"{counted['different']} different ones"]
-    assert tiles["Countries"] == ["3", "of 237 - on the globe"] and "Travelled on trips" not in tiles
+    strip = [t.split("\n") for t in page.locator(".strip > div").all_inner_texts()]
+    assert strip[0] == ["3 streams", "since 1 June 2023"] and strip[2] == ["3 countries", "on the globe"]
+    assert strip[3] == [f"{counted['words']} words said", f"{counted['different']} different ones"] and len(strip) == 4, "no trip, no kilometres"
     ahead = page.get_by_role("region", name="Still ahead").locator(".continent")
     assert ahead.count() == 12 and ahead.first.inner_text().split("\n") == ["10 countries", "3 of 10"]
     assert [a.is_visible() for a in ahead.all()] == [True] * 3 + [False] * 9, "the nearest; the rest on a press"
     page.get_by_text("9 more", exact=True).click()
-    assert ahead.last.is_visible()
-    assert page.get_by_role("region", name="Achievements").count() == 0          # none reached
+    assert ahead.last.is_visible() and page.locator(".reached").count() == 0
     years = page.get_by_role("region", name="Hours live per year").locator(".plot a")
-    assert [a.split(":")[0] for a in years.evaluate_all("(all) => all.map((a) => a.title)")] == [
-        "2023", "2024", "2025"]
-    assert page.locator("#month-year option").all_inner_texts() == ["2025", "2024", "2023"]
-    page.locator("#month-year").select_option("2023")
-    june = page.get_by_role("link", name="Jun:")
-    assert june.get_attribute("href") == "index.html?y=2023-06"
-    june.click()
+    assert [a.split(":")[0] for a in years.evaluate_all("(all) => all.map((a) => a.title)")] == ["2023", "2024", "2025"]
+    assert years.first.get_attribute("href") == "year.html?y=2023"
+    goto(page, world_site, "index.html?y=2023-06")
     page.wait_for_function("document.querySelectorAll('#videos > li').length === 1")
     assert page.locator("#f-year option:checked").inner_text() == "June 2023"
-    page.reload()
-    page.wait_for_function("document.querySelectorAll('#videos > li').length === 1")
-    page.get_by_role("link", name="Stats").click()
+    goto(page, world_site, "year.html")
     weeks = page.get_by_role("region", name="Busiest weeks").locator("li a")
     week = weeks.first.get_attribute("href").split("w=")[1]
     weeks.first.click()
@@ -1513,13 +1600,12 @@ def test_moments_page_filters_by_tag_and_trip(page, moment_site):
     assert page.locator("#start-cards h3").all_inner_texts() == ["Fish market"]
     assert cards.all_inner_texts() == ["The wrong bus", "Breakfast"], "what stands above is not repeated"
     assert page.inner_text("#all-title") == "More moments"
-    assert page.locator("#start-cards .side-meta").inner_text() == "Trip One, day 1 - 2024-03-01 - food"
-    assert page.locator("#start-cards .card-foot a").get_attribute("href") == f"https://youtu.be/{A}?t=65"
-    picture = page.locator("#start-cards .pic")            # it leads to the moment, not to the beginning
-    assert picture.get_attribute("href") == f"https://youtu.be/{A}?t=65" and picture.inner_text() == ""
-    assert picture.locator("img").get_attribute("src") == "data/pictures/1.jpg" and picture.bounding_box()["width"] == 200
-    assert page.locator("#cards .card").nth(0).locator(".pic").count() == 1
-    assert page.locator("#cards .card").nth(1).locator(".pic").count() == 0, "a stream without a picture"
+    assert page.locator("#start-cards .side-meta").inner_text() == "1 March 2024, Trip One, day 1"
+    picture = page.locator("#start-cards .play-pic")
+    assert picture.locator("img").get_attribute("src") == "data/pictures/1.jpg" and picture.inner_text() == "0:01:05", "where in the stream"
+    assert picture.bounding_box()["width"] >= 290 and page.locator("#start-cards .card button").count() == 3, "the picture, and two small signs"
+    assert page.locator("#cards .card").nth(0).locator(".play-pic img").count() == 1
+    assert page.locator("#cards .card").nth(1).locator(".play-pic").count() == 1 and page.locator("#cards .card").nth(1).locator("img").count() == 0, "a stream without a picture"
     assert page.locator("#tags button").all_inner_texts() == ["all 3", "food 3", "fails 2"]
     page.get_by_role("button", name="fails 2").click()
     assert cards.all_inner_texts() == ["The wrong bus", "Breakfast"]
@@ -1539,14 +1625,40 @@ def test_moments_page_filters_by_tag_and_trip(page, moment_site):
     assert_clean(page)
 
 
-def test_moments_on_a_phone_are_a_list(page, moment_site):
+def test_a_moment_plays_from_its_picture(page, moment_site):
+    """D-209: the press asks YouTube for that second, on a phone as well, where the picture has the whole width."""
+    page.route("**://*.youtube-nocookie.com/**", lambda r: r.fulfill(content_type="text/html", body="<title>player</title>"))
     page.set_viewport_size({"width": 390, "height": 800})
     goto(page, moment_site, "moments.html")
     page.locator("#cards .card").first.wait_for()
-    picture, text = (page.locator(f"#cards .card >> nth=0 >> {w}").bounding_box() for w in (".pic", ".card-text"))
-    assert picture["width"] == 124 and text["x"] > picture["x"] + 124 and abs(text["y"] - picture["y"]) < 2
-    assert page.locator("#cards .play:visible").count() == 0 and page.locator("#start-cards .play:visible").count() == 1
+    picture, text, signs = (page.locator(f"#cards .card >> nth=0 >> {w}").bounding_box() for w in (".play-pic", ".card-text", ".card-signs"))
+    assert picture["width"] > 350 and text["y"] >= picture["y"] + picture["height"] and signs["x"] >= text["x"] + text["width"] - 1
     assert page.evaluate("document.documentElement.scrollWidth") == 390
+    assert_clean(page)
+    page.get_by_role("button", name="Play here: The wrong bus, 0:00:03").click()
+    assert re.search(rf"embed/{B}\?autoplay=1&start=3$", page.locator(".player iframe").get_attribute("src"))
+    assert page.locator(".player").get_by_role("link", name="Open in a new tab").get_attribute("href") == f"https://youtu.be/{B}?t=3"
+    assert page.locator(".player").get_by_role("button", name="Suggest this moment").count() == 0, "it is chosen already"
+    page.keyboard.press("Escape")
+    altered(page, moment_site, "meta", lambda m: m | {"features": {"play_here": False}})
+    goto(page, moment_site, "moments.html")
+    page.locator("#cards .card").first.wait_for()
+    link = page.locator("#cards a.play-pic").first
+    assert link.get_attribute("href") == f"https://youtu.be/{B}?t=3" and "plays here" not in page.inner_text("#how-it-plays")
+    assert page.log["errors"] == []
+
+
+def test_a_moment_names_its_country(page, world_site):
+    """Where no trip says where it was: from the countries of its stream."""
+    page.route("**/data/moments.json", lambda r: r.fulfill(json=[{"v": 1, "t": 5, "title": "By the river", "len": 20}, {"v": 2, "t": 5, "title": "Up the hill", "len": 20}]))
+    altered(page, world_site, "meta", lambda m: m | {"moments": 2})
+    lands = json.loads((world_site["root"] / "site/data/places.json").read_text())["countries"]
+    goto(page, world_site, "moments.html")
+    page.locator("#cards .card").nth(1).wait_for()
+    for n, vid in enumerate((1, 2)):
+        named = [c[1] for c in lands if vid in c[4]]
+        assert named and page.locator("#cards .side-meta").nth(n).inner_text().split(", ")[1:] == named
+    assert_clean(page)
 
 
 # --- one trip ---------------------------------------------------------------
@@ -1611,31 +1723,27 @@ def told_site(tmp_path_factory):
         yield s
 
 
-def _tiles(page):
-    return {t.split("\n")[0]: t.split("\n")[1:] for t in page.locator(".stat-tile").all_inner_texts()}
-
-
 def test_trip_page_tells_one_trip(page, told_site):
-    goto(page, told_site, "stats.html")
+    goto(page, told_site, "year.html")
     page.locator("nav").get_by_role("link", name="Trips").click()
+    page.get_by_role("link", name="Island loop").click()
     page.locator("#trip-cards .card").first.wait_for()
     assert page.locator("#trip-title").inner_text() == "Island loop" and page.title().startswith("Island loop")
-    assert page.locator("#trip-when").inner_text() == "18-20 Apr 2025"
+    assert page.locator("#trip-when").inner_text() == "18-20 Apr 2025, South Korea, number 2 in this archive"
     km = json.loads((told_site["root"] / "site/data/trips.json").read_text())["trips"]["2"]["km"]
-    assert _tiles(page) == {
-        "Live": ["4 h", "2 days, 2 streams"], "Travelled": [f"{km} km", "the map leaves out the nights"],
-        "Country": ["1", "South Korea, number 2 in this archive"], "Words said": ["15", "2 different ones"],
-        "Challenges": ["3 of 6", "one failed, 2 not finished"]}
+    assert page.locator("#trip-sums").inner_text().split(".")[0] == f"4 hours live, 2 streams, {km} km, 15 words"
     assert page.get_by_role("link", name="Open the map").get_attribute("href") == "map.html?c=loop"
+    assert page.get_by_role("region", name="Route").locator(".hint").first.inner_text() == "The map leaves out the nights."
+    box = page.get_by_role("region", name="Challenges")
+    assert box.locator(".side-head .side-meta").inner_text() == "3 of 6, one failed, 2 not finished"
     rows = page.locator(".challenge")
     assert rows.count() == 5 and rows.nth(0).locator(".side-meta").inner_text() == "Day 1. The keeper said yes."
     assert rows.nth(0).get_by_role("link", name="Open at 0:20:00").get_attribute("href").endswith("/loop0000001?t=1200")
-    assert page.locator("#tiles .stat-tile").count() == 5 and page.locator("#tiles-rest").is_hidden()
     assert [r.split("\n")[1] for r in rows.all_inner_texts()[:3]] == ["done", "not finished", "failed"]
     assert "470 of 500 km" in rows.nth(1).inner_text()
     share = rows.nth(1).locator(".part-bar").evaluate("(e) => e.firstChild.offsetWidth / e.offsetWidth")
     assert 0.92 < share < 0.96
-    page.get_by_role("region", name="Challenges").get_by_role("button", name="Show 1 more").click()
+    box.get_by_role("button", name="Show 1 more").click()
     assert rows.count() == 6
     chips = page.get_by_role("region", name="The words of this trip").locator("a")
     assert chips.all_inner_texts() == ["ferry 12", "world 3"]
@@ -1646,18 +1754,16 @@ def test_trip_page_tells_one_trip(page, told_site):
 
 
 def test_trip_page_opens_on_the_first_day_and_steps_through_the_others(page, told_site):
-    """T-059: a press on a bar shows what happened that day. Never the last day first, and never a
+    """T-059, D-208: a press on a picture shows what happened that day. Never the last day first, and never a
     chapter that does not come up by chance (D-114)."""
     goto(page, told_site, "trip.html?c=loop")
-    day, days = page.locator(".box-day"), page.get_by_role("region", name="Hours live per day")
+    day, days = page.locator(".box-day"), page.get_by_role("tablist", name="the days")
     day.locator(".day-part").first.wait_for()
     assert day.locator("h2").inner_text() == "Day 1" and "d=" not in page.url
-    assert re.fullmatch(r"18 Apr 2025 - 3\.0 h live - \d+ km drawn", day.locator(".side-head .side-meta").inner_text())
-    assert days.locator(".plot > *").all_inner_texts() == ["3.0 h", "off", ""]
-    assert days.locator(".plot-names span").all_inner_texts() == ["Day 1", "19 Apr", "Day 3"]
-    assert days.locator(".plot button").first.get_attribute("title") == "Fri, 18 April 2025: 3.0 h, 1 stream"
-    assert [t.split("\n") for t in day.locator(".day-side .side-meta").all_inner_texts()] == [["Part 1", "9 chapters"], ["Part 2", "1 chapter"]]
-    assert [i.get_attribute("src") for i in day.locator(".pic img").all()] == ["data/pictures/4.jpg", "data/pictures/5.jpg"]
+    assert re.fullmatch(r"18 April 2025, South Korea, 3\.0 h live, \d+ km drawn", day.locator(".side-head .side-meta").inner_text())
+    assert [t.split("\n") for t in days.locator("> *").all_inner_texts()] == [["3.0 h", "Day 1 18 Apr", "South Korea"], ["no stream", "19 Apr"], ["0.5 h", "Day 3 20 Apr"]], "nobody knows where the last one was"
+    assert [i.get_attribute("src") for i in days.locator("img").all()] == ["data/pictures/4.jpg"], "of the longest part; the last day has none"
+    assert [t.split(", ")[::2] for t in day.locator(".day-part > p").all_inner_texts()] == [["Part 1", "9 chapters"], ["Part 2", "1 chapter"]]
     one = day.locator(".day-part").first
     assert one.locator(".chapter").count() == 8
     one.get_by_role("button", name="Show 1 more").click()
@@ -1673,14 +1779,18 @@ def test_trip_page_opens_on_the_first_day_and_steps_through_the_others(page, tol
     day.get_by_role("button", name="the day after").click()
     assert day.locator("h2").inner_text() == "Day 3" and page.url.endswith("trip.html?c=loop&d=2025-04-20")
     assert page.evaluate("document.activeElement.getAttribute('aria-label')") == "the day before", "the last day: the other button"
-    assert days.locator('[aria-pressed="true"]').inner_text() == "0.5 h" and days.locator(".plot-names .on").inner_text() == "Day 3"
-    assert day.locator(".side-meta").all_inner_texts() == ["20 Apr 2025 - 0.5 h live", "no chapters"]
+    assert days.locator('[aria-selected="true"]').get_attribute("data-day") == "2025-04-20"
+    assert day.locator(".side-meta").all_inner_texts() == ["20 April 2025, 0.5 h live"]
     assert day.locator(".chapter").all_inner_texts() == ["Back home"], "its title, when nobody wrote chapters"
     assert not bright.get_attribute("d") and page.locator(".minimap .way.faint").count() == 0, "a day without a route"
     page.reload()
     page.wait_for_function("document.querySelector('.box-day h2')?.textContent === 'Day 3'")
-    days.locator(".plot button").first.click()
+    days.get_by_role("tab").first.click()
     assert day.locator("h2").inner_text() == "Day 1"
+    page.keyboard.press("ArrowRight")
+    assert day.locator("h2").inner_text() == "Day 3" and page.evaluate("document.activeElement.dataset.day") == "2025-04-20"
+    page.keyboard.press("ArrowRight")
+    assert day.locator("h2").inner_text() == "Day 3", "there is no other"
     goto(page, told_site, "trip.html?c=loop&d=1999-01-01")
     page.wait_for_function("document.querySelector('.box-day h2')?.textContent === 'Day 1'")
     assert_clean(page)
@@ -1691,20 +1801,20 @@ def test_a_day_pressed_before_its_chapters_are_here_stays_open(page, told_site):
     page.route("**/data/chapters/2.json", lambda r: held.append(r))
     with page.expect_request("**/data/chapters/2.json"):
         goto(page, told_site, "trip.html?c=loop")
-    page.locator(".box-hours button").last.click()
+    page.locator(".day-tab").last.click()
     held.pop().continue_()
     page.wait_for_function("document.querySelector('.box-day h2')?.textContent === 'Day 3' && !document.querySelector('.box-day').hidden")
     assert page.url.endswith("&d=2025-04-20")
 
 
-def test_trip_page_of_one_day_has_no_bars_and_no_steps(page, told_site):
+def test_trip_page_of_one_day_has_no_row_and_no_steps(page, told_site):
     recaps = json.loads((told_site["root"] / "site/data/recap.json").read_text())
     recaps["2"]["days"] = recaps["2"]["days"][:1]
     page.route("**/data/recap.json", lambda r: r.fulfill(json=recaps))
     goto(page, told_site, "trip.html?c=loop")
     page.locator(".box-day .day-part").first.wait_for()
     assert page.locator(".box-day h2").inner_text() == "Day 1"
-    assert page.locator(".box-hours").count() == 0 and page.locator(".steps").count() == 0
+    assert page.locator(".day-row").count() == 0 and page.locator(".steps").count() == 0
     assert_clean(page)
 
 
@@ -1715,31 +1825,61 @@ def test_trip_page_days_and_words_open_their_streams(page, told_site):
     assert page.locator("#f-year option:checked").inner_text() == "18 April 2025"
     page.reload()
     page.wait_for_function("document.querySelectorAll('#videos > li').length === 2")
-    page.locator(".on-trip").first.click()                 # and back to that day
+    page.locator("#videos .on-trip").first.click()         # and back to that day
     page.wait_for_url("**/trip.html?c=loop&d=2025-04-18")
     page.get_by_role("link", name="world 3").click()
     searched(page)
     assert page.locator("#summary").inner_text() == "3 times in 3 videos"
 
 
-def test_trip_page_changes_to_another_trip(page, told_site):
-    """Newest trip first, a series that is no trip last; a long one is drawn by month; what a
-    trip does not have is not there."""
+def test_every_trip_on_one_page_and_from_one_to_the_next(page, told_site):
+    """D-208: no drop-down. The newest trip first, series that are no trips below; a long one is drawn by month;
+    what a trip does not have is not there; the arrows of the page and of the browser go from one to the other."""
     goto(page, told_site, "trip.html")
-    page.locator("#f-trip").wait_for()
-    assert page.locator("#f-trip option").all_inner_texts() == ["Island loop", "Trip One", "Cooking"]
-    page.locator("#f-trip").select_option("trip1")
+    cards = page.locator(".trip-card")
+    cards.first.wait_for()
+    assert page.inner_text("#trips-title") == "2 trips" and page.locator("#trips-cards h3").inner_text() == "Series" and page.locator("select").count() == 0
+    assert page.locator(".trip-card > a").all_inner_texts() == ["Island loop", "Trip One", "Cooking"]
+    km = json.loads((told_site["root"] / "site/data/trips.json").read_text())["trips"]["2"]["km"]
+    assert cards.first.inner_text().split("\n") == ["Island loop", "18-20 Apr 2025", "South Korea", f"2 days, 2 streams, {km} km"]
+    assert page.locator(".way-chip").count() == 1 and page.inner_text("#trips-sum").endswith("One has its route drawn.")
+    assert page.locator("#trips-hint a").get_attribute("href") == "map.html?v=trips"
+    years = page.locator("#trips-years button")
+    assert years.all_inner_texts() == ["All", "2025", "2024", "2023"]
+    years.nth(2).click()
+    assert "Island loop" not in page.locator(".trip-card > a").all_inner_texts() and page.url.endswith("trip.html?y=2024")
+    assert page.evaluate("document.activeElement.textContent") == "2024"
+    page.reload()
+    page.locator('#trips-years [aria-pressed="true"]').get_by_text("2024").wait_for()
+    years.first.click()
+    assert cards.count() == 3 and page.url.endswith("trip.html")
+
+    page.get_by_role("link", name="Trip One").click()
     months = page.get_by_role("region", name="Hours live per month")
     months.wait_for()
     assert page.url.endswith("trip.html?c=trip1") and months.locator(".plot > *").count() == 10
+    assert page.evaluate("document.activeElement.id") == "trip-title", "a screen reader goes on at the new heading"
     assert months.locator(".plot a").last.get_attribute("href") == "index.html?c=trip1&y=2024-03"
-    assert page.locator(".challenge, .minimap, #trip-cards .card").count() == 0
-    assert list(_tiles(page)) == ["Live", "Words said"]
-    page.locator("#f-trip").select_option("cooking")
-    assert page.locator("#trip-title").inner_text() == "Cooking"
-    assert page.locator("#trip-cards h3").all_inner_texts() == ["Elsewhere"]
+    assert page.locator(".challenge, #trip-one .minimap, #trip-cards .card, .day-row").count() == 0
+    assert page.inner_text("#trip-before") == "the first trip"
+    page.get_by_role("link", name="the next trip Island loop").click()
+    page.locator(".box-day .day-part").first.wait_for()
+    assert page.url.endswith("trip.html?c=loop") and page.inner_text("#trip-after") == "the newest trip"
+    page.locator(".day-tab").last.click()
+    page.go_back()
+    page.wait_for_function("document.getElementById('trip-title').textContent === 'Trip One'")
+    page.go_forward()
+    page.wait_for_function("document.querySelector('.box-day h2')?.textContent === 'Day 3'")
+    page.get_by_role("link", name="All trips").click()
+    page.locator(".trip-card").first.wait_for()
+    assert page.locator("#trip-one").is_hidden() and page.url.endswith("trip.html") and page.title().startswith("Trips")
+    page.get_by_role("link", name="Cooking").click()
+    page.wait_for_function("document.getElementById('trip-title').textContent === 'Cooking'")
+    assert page.locator("#trip-cards h3").all_inner_texts() == ["Elsewhere"] and page.locator(".neighbour").count() == 0, "the only series"
     page.reload()
     page.wait_for_function("document.getElementById('trip-title').textContent === 'Cooking'")
+    goto(page, told_site, "trip.html?c=gone")
+    page.locator(".trip-card").first.wait_for()
     assert_clean(page)
 
 
@@ -1749,70 +1889,69 @@ def test_trip_page_gives_no_number_of_failures_when_told_so(page, told_site):
         body = json.loads((told_site["root"] / "site/data/meta.json").read_text(encoding="utf-8"))
         route.fulfill(json={**body, "features": {"count_failed": False}})
     page.route("**/data/meta.json", answer)
-    goto(page, told_site, "trip.html")
+    goto(page, told_site, "trip.html?c=loop")
     page.locator(".challenge").first.wait_for()
-    assert _tiles(page)["Challenges"] == ["3 done"]
+    assert page.get_by_role("region", name="Challenges").locator(".side-head .side-meta").inner_text() == "3 done"
     assert page.locator(".is.failed").count() == 1
 
 
-def test_trip_page_of_two_months_cuts_no_number(page, told_site):
-    """Bars narrower than their numbers: that of the first and of the last grow into the chart."""
+def test_a_long_trip_scrolls_to_its_day(page, told_site):
+    """The row goes on to the right; the day that was asked for is in sight, and the page does not move sideways."""
     recaps = json.loads((told_site["root"] / "site/data/recap.json").read_text(encoding="utf-8"))
-    recaps["2"]["days"] = [[f"2025-{4 + n // 30:02}-{n % 30 + 1:02}", 16 if n in (0, 57) else 9, 1] for n in range(58)]
+    recaps["2"]["days"] = [[f"2025-{4 + n // 30:02}-{n % 30 + 1:02}", 9, 1] for n in range(58) if n not in (20, 21, 22)]
     page.route("**/data/recap.json", lambda r: r.fulfill(json=recaps))
-    chart = page.locator(".dense")
-
-    def on(date):
-        goto(page, told_site, f"trip.html?c=loop&d={date}")
-        chart.locator('[aria-pressed="true"]').wait_for()
-    cut = """(box) => { const b = box.getBoundingClientRect(), r = document.createRange();
-      return [box.scrollWidth - box.clientWidth, ...[...box.querySelectorAll('.plot > *')].filter((e) => e.innerText.trim())
-        .map((e) => { r.selectNodeContents(e); const t = r.getBoundingClientRect(); return t.left >= b.left - 1 && t.right <= b.right + 1; })]; }"""
-    for date in ("2025-04-01", "2025-05-28"):
-        on(date)
-        assert chart.evaluate(cut) == [0, True, True], date        # both are the highest
-    page.set_viewport_size({"width": 390, "height": 800})
-    on("2025-05-28")                                       # the day that was asked for is in sight
-    assert chart.evaluate(cut)[2:] == [True]
-    page.wait_for_function("(() => { const d = document.querySelector('.dense'); return d.scrollWidth > d.clientWidth + 100; })()")
-    assert page.evaluate("document.documentElement.scrollWidth") == 390
+    row, on = page.locator(".day-row"), page.locator('.day-tab[aria-selected="true"]')
+    for width in (1280, 390):
+        page.set_viewport_size({"width": width, "height": 800})
+        for date in ("2025-04-01", "2025-04-30", "2025-05-28"):
+            goto(page, told_site, f"trip.html?c=loop&d={date}")
+            on.wait_for()
+            box, at = row.bounding_box(), on.bounding_box()
+            assert on.get_attribute("data-day") == date and at["x"] >= box["x"] - 1 and at["x"] + at["width"] <= box["x"] + box["width"] + 1, (width, date)
+        assert row.evaluate("(r) => r.scrollWidth > r.clientWidth + 100") and page.evaluate("document.documentElement.scrollWidth") == width
+        assert row.locator(".day-off").all_inner_texts() == ["3 days without a stream\n21 Apr - 23 Apr"], "one box for all of them"
 
 
-def test_trip_page_with_nothing_told_puts_the_day_beside_the_map(page, told_site):
+def test_trip_page_has_the_day_beside_its_route(page, told_site):
+    goto(page, told_site, "trip.html?c=loop")
+    page.locator(".box-day .day-part").first.wait_for()
+    route, days, day = (page.locator(w).bounding_box() for w in (".box-route", ".day-row", ".box-day"))
+    assert route["x"] > day["x"] + day["width"] and route["y"] == day["y"] > days["y"] + days["height"]
     recaps = json.loads((told_site["root"] / "site/data/recap.json").read_text(encoding="utf-8"))
     for key in ("challenges", "said"):
         del recaps["2"][key]
     page.route("**/data/recap.json", lambda r: r.fulfill(json=recaps))
-    goto(page, told_site, "trip.html")
-    page.locator("#right .day-part").first.wait_for()
-    route, hours, day = (page.locator(w).bounding_box() for w in ("#left .minimap", "#left .plot", "#right .box-day"))
-    assert route["width"] < 640 and day["x"] > route["x"] + route["width"] and hours["y"] < route["y"]
+    goto(page, told_site, "trip.html?c=loop")
+    page.locator(".box-day .day-part").first.wait_for()
+    assert page.locator("#trip-told > *").count() == 0
 
 
 def test_trip_page_on_a_phone(page, told_site):
-    """The moments come first, the seven tabs stay in one line, nothing leaves the screen."""
+    """The days, what happened, the way, the moments; the tabs stay in one line, nothing leaves the screen."""
     page.set_viewport_size({"width": 390, "height": 800})
-    goto(page, told_site, "trip.html")
+    goto(page, told_site, "trip.html?c=loop")
     page.locator("#trip-cards .card").first.wait_for()
 
     def top(where):
         return page.locator(where).bounding_box()["y"]
     page.locator(".box-day .day-part").first.wait_for()
-    words = '[aria-label="The words of this trip"]'
-    places = ["#trip-moments", "#tiles", ".box-hours", ".box-day", ".box-route", words, "#tiles-rest"]
+    places = [".trip-head", ".day-row", ".box-day", ".box-route", "#trip-moments", '[aria-label="The words of this trip"]']
     assert sorted(places, key=top) == places
-    assert page.locator("#tiles .stat-tile").count() == 2 and page.locator("#tiles-rest .stat-tile").count() == 3
     tabs = page.locator("nav a:visible")
-    assert tabs.all_inner_texts() == ["Streams", "Words", "Map", "Stats", "Years", "Trips", "Moments"]
+    assert tabs.all_inner_texts()[:6] == ["Streams", "Words", "Map", "Years", "Trips", "Moments"]
     assert len({round(t.bounding_box()["y"]) for t in tabs.all()}) == 1
     assert page.evaluate("document.documentElement.scrollWidth") == 390
-    page.set_viewport_size({"width": 1280, "height": 800})
-    page.wait_for_function("document.getElementById('trip-moments').previousElementSibling.id === 'trip-counted'")
-    assert page.locator("#tiles .stat-tile").count() == 5
+    arrow = page.get_by_role("link", name="the trip before Trip One").bounding_box()
+    assert arrow["width"] == arrow["height"] == 44
+    goto(page, told_site, "trip.html")
+    card = page.locator(".trip-card").first
+    card.wait_for()
+    picture, name = card.locator("img, .no-pic").bounding_box(), card.locator("a").bounding_box()
+    assert name["x"] >= picture["x"] + picture["width"] and card.bounding_box()["height"] < 140, "the picture stands beside its words"
 
 
 def test_trip_page_is_linked_and_named_after_what_there_is(page, told_site):
-    goto(page, told_site, "stats.html")
+    goto(page, told_site, "year.html?y=2025")
     page.get_by_role("region", name="Trips").get_by_role("link", name="Island loop").click()
     page.wait_for_url("**/trip.html?c=loop")
     goto(page, told_site, "map.html?c=loop")
@@ -1822,8 +1961,11 @@ def test_trip_page_is_linked_and_named_after_what_there_is(page, told_site):
     page.route("**/data/collections.json", lambda r: r.fulfill(json={k: {**c, "kind": "tag"} for k, c in kinds.items()}))
     goto(page, told_site, "trip.html")
     page.locator("nav").get_by_role("link", name="Series").wait_for()
-    assert page.locator("#f-trip-box").inner_text().startswith("Another series")
+    page.locator(".trip-card").first.wait_for()
+    assert page.inner_text("#trips-title") == "3 series" and page.locator("#trips-cards h3").count() == 0
+    page.get_by_role("link", name="Island loop").click()
     page.get_by_role("region", name="The words of this series").wait_for()
+    assert page.inner_text("#trip-after") == "the newest series"
 
 
 @pytest.fixture(scope="module")
@@ -1903,18 +2045,19 @@ def test_random_moment_shows_a_card_first_and_suggest_copies_a_line(browser, mom
     pg.set_default_timeout(TIMEOUT_MS)
     _youtube_stub(pg)
     pg.add_init_script("window.rolls = [0, 0]; Math.random = () => (window.rolls.length ? window.rolls.shift() : 0.99);")
-    pg.goto(moment_site["url"] + "/stats.html")
+    pg.goto(moment_site["url"] + "/year.html")
     pg.get_by_role("button", name="Random moment").click()
     box = pg.locator(".player")
-    box.locator("h3").wait_for()
-    assert box.locator("h3").inner_text() == "The wrong bus" and pg.locator("iframe").count() == 0
+    title = ":is(h3, .best-one strong)"                              # with a picture the title lies on it
+    box.locator(title).wait_for()
+    assert box.locator(title).inner_text() == "The wrong bus" and pg.locator("iframe").count() == 0
     pg.evaluate("window.rolls = [0.9, 0, 0]")                        # few are chosen: a chapter
     box.get_by_role("button", name="Another one").click()
-    pg.locator(".player h3", has_text="intro").wait_for()
+    pg.locator(f".player {title}", has_text="intro").wait_for()
     pg.get_by_role("button", name="Suggest this moment").click()
     pg.locator(".suggest", has_text="Copied").wait_for()
     assert pg.evaluate("navigator.clipboard.readText()") == f"https://youtu.be/{A}?t=5 intro"
-    box.get_by_role("button", name="Play here").click()
+    box.locator(":is(.play, button.best-one)").click()
     pg.frame_locator(".player iframe").get_by_text("player").wait_for()
     assert pg.locator(".player").count() == 1
     pg.keyboard.press("Escape")
@@ -1935,7 +2078,7 @@ def test_random_moment_shows_a_card_first_and_suggest_copies_a_line(browser, mom
 def test_no_moments_no_tab_and_switches_take_the_buttons_away(page, site):
     goto(page, site, "index.html")
     assert page.locator("#nav-moments").is_hidden() and page.locator("#newcomer").is_hidden()
-    assert page.locator("#this-year").is_visible(), "the year is offered without chosen moments too"
+    assert page.locator(".door", has_text="Show it").is_visible(), "the year is offered without chosen moments too"
     page.get_by_role("button", name="Random moment").wait_for()          # from the chapters
     goto(page, site, "moments.html")
     page.locator("#moments-note", has_text="No moments chosen yet.").wait_for()
@@ -1969,8 +2112,8 @@ def test_every_control_fits_at_the_house_widths(browser, hot_site):
         pg = ctx.new_page()
         pg.set_default_timeout(TIMEOUT_MS)
         for path, box in (("index.html", ".rows"), ("words.html?q=zebra", ".rows"),
-                          ("map.html?c=trip1", "#days"), ("stats.html", ".records"), ("moments.html", "#cards"),
-                          ("trip.html", "#trip-cols")):
+                          ("map.html?c=trip1", "#days"), ("year.html", ".records"), ("moments.html", "#cards"),
+                          ("trip.html", ".trip-card"), ("trip.html?c=trip1", "#trip-page")):
             pg.goto(hot_site["url"] + "/" + path)
             pg.wait_for_selector(f"{box} > * >> nth=1")
             assert LONG in pg.inner_text(box)
@@ -2059,7 +2202,7 @@ def test_play_here_asks_youtube_only_after_the_press(page, trip_site):
     searched(page)
     buttons = page.locator("#results .play")
     assert buttons.count() == 2 and page.locator("iframe").count() == 0 and asked == []
-    assert_clean(page, allow_404_under="/data/words/")     # every request stayed on this host
+    assert_clean(page)     # every request stayed on this host
     buttons.first.click()
     page.frame_locator(".player iframe").get_by_text("player").wait_for()
     assert len(asked) == 1 and asked[0][0].startswith(YOUTUBE) and "start=" in asked[0][0]
@@ -2084,8 +2227,8 @@ def test_play_here_on_the_map_and_the_streams_page(page, trip_site):
     goto(page, trip_site, "map.html?c=trip1")
     page.locator("#days .moments .play").first.click()
     page.frame_locator(".player iframe").get_by_text("player").wait_for()
-    box, pane = page.locator(".player").bounding_box(), page.locator("#days").bounding_box()
-    assert box["x"] + box["width"] <= pane["x"], "the player covers the list it was opened from"
+    box, pane = page.locator(".player").bounding_box(), page.locator("#pane").bounding_box()
+    assert pane["x"] + pane["width"] <= box["x"], "the player covers the list it was opened from"
     page.get_by_role("button", name="Make the player big").click()
     assert _whole_in_window(page) == 720
     page.get_by_role("button", name="Close the player").click()
@@ -2152,7 +2295,7 @@ def test_served_files_carry_no_vendor_string(page, site):
     page.click("#theme-toggle")
     goto(page, site, "words.html?q=bear")
     page.wait_for_selector("#results li")
-    goto(page, site, "stats.html")
+    goto(page, site, "year.html")
     page.wait_for_selector(".records li")
     assert len(bodies) > 8, list(bodies)                 # shell + data actually captured
     for url, body in bodies.items():
@@ -2160,7 +2303,7 @@ def test_served_files_carry_no_vendor_string(page, site):
             assert v not in body.lower(), f"{v!r} in {url}"
     keys = page.evaluate("Object.keys(localStorage)")
     assert keys and not any(v in k.lower() for k in keys for v in VENDOR), keys
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 # --- the setup wizard (D-111) ------------------------------------------------
@@ -2255,6 +2398,11 @@ def test_setup_walks_the_six_steps(page, wizard):
     heading(page, "How does it look?")
     previews = page.locator(".preview")
     page.get_by_label("Name of the site").fill("My <b>Trail</b>")
+    page.get_by_label("Their own page").fill("example.org/mara")
+    page.get_by_role("button", name="Save and next").click()
+    page.get_by_text("An address begins with https://.").wait_for()
+    page.get_by_label("Their own page").fill("https://example.org/mara")
+    page.get_by_label("Name of the streamer").fill("Mara")
     assert [previews.nth(i).locator("strong").inner_text() for i in (0, 1)] == ["My <b>Trail</b>"] * 2
     tone = "e => getComputedStyle(e.querySelector('.linked')).color"
     page.get_by_role("button", name="amber").click()
@@ -2316,7 +2464,7 @@ def test_setup_walks_the_six_steps(page, wizard):
         "channel": {"urls": ["https://www.youtube.com/@one/streams", "https://www.youtube.com/@three/streams"], "title_date": True},
         "private": {"place_delay_days": 30, "hide_nights": False, "hold_minutes": True, "hold_returns": True, "hold_days": 14, "keep_removed": True,
                     "blocked_words": ["Jane Doe", "Elm Street", "Harbour"]},
-        "looks": {"title": "My <b>Trail</b>", "footer": "", "accent": "#e0a030"},
+        "looks": {"title": "My <b>Trail</b>", "streamer": "Mara", "streamer_page": "https://example.org/mara", "footer": "", "accent": "#e0a030"},
         "visitors": {"play_here": False, "random": True, "never_random": [*setup.takeout.NEVER_RANDOM, "storm"],
                      "suggest": True, "on_page": False, "my_list": True, "suggest_changes": False},
         "trips": {"count_failed": False}, "translation": {"languages": [{"lang": "ko", "trips": ["trip1"]}]}}

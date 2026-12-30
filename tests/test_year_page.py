@@ -69,7 +69,7 @@ def opened(page, site, path, today="2025-12-28"):  # noqa: F811
 
 
 def sums(page):  # noqa: F811
-    return {d.locator("span").inner_text(): d.locator("strong").inner_text() for d in page.locator("#year-sums > div").all()}
+    return page.inner_text("#year-sums")
 
 
 LIT = "() => [...document.querySelectorAll('.world path')].filter((p) => p.dataset.name && p.getAttribute('class') !== 'dim').map((p) => `${p.dataset.name} ${p.getAttribute('class')}`).sort()"
@@ -79,7 +79,7 @@ def test_the_page_tells_the_year(page, year_site):  # noqa: F811
     opened(page, year_site, "year.html?y=2025")
     assert page.inner_text("#year-title") == "2025" and page.inner_text("#year-when") == "so far, until 24 December"
     assert page.title() == "2025 \u2014 The Slow Road"
-    assert sums(page) == {"Days live": "5", "Live": "55 h", "Countries, 2 new": "3", "Streams": "5", "Words said": "18"}
+    assert sums(page) == "5 days live, 55 hours, 3 countries, 2 of them new, 5 streams, 18 words"
     box = page.get_by_role("region", name="Every day of the year")
     assert "3 days in a row: 4-6 Mar. The longest stream: 21 hours, on 1 May." in box.inner_text()
     assert box.get_by_role("region", name="Hours live per month").is_visible()
@@ -122,20 +122,73 @@ def test_the_page_tells_the_year(page, year_site):  # noqa: F811
 def test_a_year_that_is_over_and_one_without_much(page, year_site):  # noqa: F811
     opened(page, year_site, "year.html?y=2025", today="2026-01-02")
     assert page.inner_text("#year-when") == "4 Mar - 24 Dec 2025", "over: no more \"so far\""
-    page.locator("#f-year").select_option("2023")
+    page.get_by_role("navigation", name="the years").get_by_role("link", name="2023").click()
     page.wait_for_function("document.getElementById('year-title').textContent === '2023'")
     assert "y=2023" in page.url and page.locator(".month").count() == 1
-    assert "Live" in sums(page) and page.locator("#year-best > *").count() == 0 and page.get_by_role("region", name="Trips").count() == 0 and page.get_by_role("region", name="Challenges").count() == 0
-    page.locator("#f-year").select_option("2024")                    # nobody knows a country, nothing was chosen
+    assert "1 day live" in sums(page) and page.locator("#year-best > *").count() == 0 and page.get_by_role("region", name="Trips").count() == 0 and page.get_by_role("region", name="Challenges").count() == 0
+    page.get_by_role("link", name="the year after").click()                    # nobody knows a country, nothing was chosen
     assert page.locator(".world-box").count() == 0 and page.locator(".month").count() == 1 and page.locator(".month-land").count() == 0
     page.locator("#show-it").click()
     page.keyboard.press("End")
     page.get_by_text("That was 2024.", exact=True).wait_for()
     page.keyboard.press("Escape")
     goto(page, year_site, "year.html?y=1999")
-    page.locator("#show-it").wait_for()
-    assert page.inner_text("#year-title") == "2025", "the newest, for a year that is not there"
+    page.locator(".year-card").first.wait_for()
+    assert page.locator("#year-one").is_hidden(), "all of them, for a year that is not there"
     assert_clean(page)
+
+
+def test_every_year_on_one_page(page, year_site):  # noqa: F811
+    """D-208: the years as pictures, the newest first; a press opens one, "Show it" plays it from here."""
+    page.clock.set_fixed_time("2025-12-28T12:00:00Z")
+    goto(page, year_site, "year.html")
+    cards = page.locator(".year-card")
+    cards.nth(2).wait_for()
+    assert page.title() == "Years \u2014 The Slow Road" and page.locator("select").count() == 0
+    said = [c.split("\n") for c in cards.all_inner_texts()]
+    assert page.inner_text("#years-title") == "3 years" and [s[0] for s in said] == ["2025", "2024", "2023"]
+    assert said[0][1:] == ["5 days live, 3 countries, so far", "Show it"] and said[1][1] == "2 days live" and ", from " in said[2][1]
+    assert cards.first.locator("img").count() == 1 and cards.nth(1).locator("img").count() == 0
+    page.locator(".strip > div").first.wait_for()
+    page.get_by_role("button", name="Show it: 2024").click()
+    page.locator("#show").wait_for()
+    page.keyboard.press("End")
+    page.get_by_text("That was 2024.", exact=True).wait_for()
+    page.keyboard.press("Escape")
+    page.wait_for_function("!document.getElementById('show')")
+    assert page.evaluate("document.activeElement.getAttribute('aria-label')") == "Show it: 2024" and page.url.endswith("year.html")
+
+    box = cards.first.bounding_box()
+    page.mouse.click(box["x"] + 40, box["y"] + 20)                        # the whole picture is the link
+    page.wait_for_function("document.getElementById('year-title').textContent === '2025'")
+    assert page.url.endswith("year.html?y=2025") and page.locator("#years-all").is_hidden()
+    row = page.get_by_role("navigation", name="the years")
+    assert row.locator(".year-tile").all_inner_texts() == ["2023", "2024", "2025"] and row.locator("[aria-current]").inner_text() == "2025"
+    assert row.get_by_role("link", name="the year after").count() == 0
+    row.get_by_role("link", name="the year before").click()
+    page.wait_for_function("document.getElementById('year-title').textContent === '2024'")
+    page.go_back()
+    page.wait_for_function("document.getElementById('year-title').textContent === '2025'")
+    page.get_by_role("link", name="All years").click()
+    cards.first.wait_for()
+    assert page.locator("#year-one").is_hidden() and page.locator("#year-note").inner_text().startswith("Counted when")
+    assert_clean(page)
+
+
+def test_a_show_without_a_year_is_the_newest(page, year_site):  # noqa: F811
+    page.clock.set_fixed_time("2025-12-28T12:00:00Z")
+    goto(page, year_site, "year.html?show=1")
+    page.locator("#show").wait_for()
+    assert page.locator("#year-title").text_content() == "2025"
+
+
+@pytest.mark.parametrize("width", [390, 1000, 3100])
+def test_the_page_with_all_years_fits(page, year_site, width):  # noqa: F811
+    page.set_viewport_size({"width": width, "height": 900})
+    goto(page, year_site, "year.html")
+    page.locator(".number-boxes > section").first.wait_for()
+    box = page.locator("#years-all").bounding_box()
+    assert page.evaluate("document.documentElement.scrollWidth") == width and box["width"] <= 1600 and abs(box["x"] * 2 + box["width"] - width) <= 1
 
 
 def on_land(pg, name):
@@ -355,18 +408,18 @@ def test_the_first_page_offers_the_year(page, browser, year_site):  # noqa: F811
     """One press from the first page, whatever the filters say, with the number of the page itself."""
     page.clock.set_fixed_time("2025-12-28T12:00:00Z")
     goto(page, year_site, "index.html")
-    line = page.locator("#this-year")
+    line = page.locator(".door", has_text="Show it")
     line.wait_for()
     told = lambda: line.inner_text().split("\n")  # noqa: E731
-    assert told() == ["2025", "5 days live, 3 countries, so far", "Show it", "Open the year"]
-    line.get_by_role("link", name="Open the year").click()
+    assert told() == ["2025", "5 days live, 3 countries. Show it"]
+    line.get_by_role("link", name="2025").click()
     page.wait_for_url("**/year.html?y=2025")
     page.locator("#show-it").wait_for()
-    assert sums(page)["Days live"] == "5"
+    assert sums(page).startswith("5 days live")
     page.clock.set_fixed_time("2026-02-01T12:00:00Z")
     goto(page, year_site, "index.html")
     line.wait_for()
-    assert told()[1] == "5 days live, 3 countries"
+    assert told()[0] == "2025", "in January the year before"
     line.get_by_role("link", name="Show it").click()
     page.locator("#show").wait_for()
     assert_clean(page)
@@ -376,9 +429,9 @@ def test_the_first_page_offers_the_year(page, browser, year_site):  # noqa: F811
     pg.goto(year_site["url"] + "/index.html")
     pg.locator("#videos > li").first.wait_for()
     ko = json.loads(Path("site/lang/ko.json").read_text())
-    told = pg.inner_text("#this-year")
-    assert "2025" in told and ko["{n} days live"].replace("{n}", "5") in told and ko["so far"] in told
-    box = pg.locator("#videos > li").first.bounding_box()
+    told = pg.locator(".door").first.inner_text()
+    assert "2025" in told and ko["Show it"] in told
+    box = pg.locator(".door").first.bounding_box()
     assert box["y"] + box["height"] < 844 and pg.evaluate("document.documentElement.scrollWidth") <= 390
     ctx.close()
 
@@ -390,10 +443,10 @@ def test_it_is_reached_from_the_first_page_and_from_stats(page, year_site):  # n
     page.locator("#f-year").select_option("2025")
     page.locator("#to-year", has_text="2025 on one page").click()
     page.wait_for_url("**/year.html?y=2025")
-    page.get_by_role("link", name="Stats").click()
-    page.get_by_role("link", name="2025 on one page").wait_for()
-    page.locator("#month-year").select_option("2023")
-    assert page.get_by_role("link", name="2023 on one page").get_attribute("href") == "year.html?y=2023"
+    assert page.locator("#nav-stats").is_hidden(), "the years have its numbers"
+    goto(page, year_site, "stats.html")
+    page.wait_for_url("**/year.html")
+    page.locator(".year-card").first.wait_for()
 
 
 def test_a_full_year_asks_for_at_most_sixty_pictures(page, tmp_path):  # noqa: F811
@@ -415,7 +468,7 @@ def test_a_full_year_asks_for_at_most_sixty_pictures(page, tmp_path):  # noqa: F
         for m in page.locator(".month").all():
             m.scroll_into_view_if_needed()
         page.wait_for_load_state("networkidle")
-        assert page.locator("#year-page img").count() == 13 and 0 < len(asked()) <= 13, "twelve months and one moment"
+        assert page.locator("#year-page img").count() == 14 and 0 < len(asked()) <= 13, "twelve months, one moment, and that one small in the row of the years"
         page.log["requests"].clear()
         page.locator("#show-it").click()
         page.wait_for_load_state("networkidle")

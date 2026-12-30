@@ -38,6 +38,9 @@ def test_a_reader_gets_title_date_and_link_and_nothing_else(arch):
                        "link": f"{HERE}/index.html?y=2024-03-05", "n": 4}
     assert top.findtext("a:title", None, NS) == "Goats & <more>" and top.findtext("a:updated", None, NS) == rows[0]["day"]
     assert "bear" not in (root / "site/feed.xml").read_text(), "no word that was said"
+    author = "a:author/a:name"
+    assert top.findtext(author, None, NS) == "Goats & <more>"
+    assert ET.fromstring(feed.atom(cfg.site | {"streamer": "Mara & <co>"}, {}, None)).findtext(author, None, NS) == "Mara & <co>"
     home = (root / "site/index.html").read_text()
     assert "application/atom+xml" in home and "application/atom+xml" not in (root / "site/words.html").read_text()
     meta = (root / "site/data/meta.json").read_text()

@@ -1,6 +1,8 @@
-"""`[[site.links]]` (D-147): the operator's own links behind the tabs of every page."""
+"""`[[site.links]]` (D-147, D-206): the operator's own links, at the bottom of every page or as a card on the first one."""
 
+import json
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -10,6 +12,7 @@ from vodlore import archive, export, preview, report
 
 GUIDE = {"title": "Making <b>games</b> & more", "href": "extra/guide/index.html"}
 AWAY = {"title": "Shop", "href": "https://shop.example/a?b=1&c=2"}
+DOOR = {"title": "Ride along", "href": "extra/ride/index.html", "picture": "extra/ride/card.jpg", "text": "watch and pedal"}
 
 
 @pytest.fixture
@@ -30,18 +33,36 @@ def test_every_page_has_them_in_order_and_none_without_the_setting(seeded, capsy
     assert len(before) >= 7
     cfg.site = cfg.site | {"links": [GUIDE, AWAY]}
     export.export(conn, cfg, root)
-    assert "the menu leads to extra/guide/index.html" in capsys.readouterr().out
-    added = ('  <nav id="elsewhere" aria-label="elsewhere"><a href="extra/guide/index.html">Making &lt;b&gt;games&lt;/b&gt; &amp; more</a>'
-             ' <a href="https://shop.example/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">Shop</a></nav>\n')
-    assert {n: t.replace(added, "") for n, t in pages(root).items()} == before and all(added in t for t in pages(root).values())
+    assert "export: the link of 'Making <b>games</b> & more' is extra/guide/index.html, which is not in site/ yet" in capsys.readouterr().out
+    added = ('<footer id="site-footer"><nav id="elsewhere" aria-label="elsewhere"><a href="extra/guide/index.html">Making &lt;b&gt;games&lt;/b&gt; &amp; more</a>'
+             ' <a href="https://shop.example/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">Shop</a></nav></footer>')
+    assert {n: t.replace(added, preview.FOOTER) for n, t in pages(root).items()} == before and all(added in t for t in pages(root).values())
     assert (root / "site/data/meta.json").read_bytes() == meta, "they stand in the pages and nowhere else"
     (root / "site/extra/guide").mkdir(parents=True)
     (root / "site/extra/guide/index.html").write_text("<p>guide</p>", encoding="utf-8")
     export.export(conn, cfg, root)
-    assert "the menu leads" not in capsys.readouterr().out and (root / "site/extra/guide/index.html").exists()
+    assert "not in site/ yet" not in capsys.readouterr().out and (root / "site/extra/guide/index.html").exists()
     cfg.site = {k: v for k, v in cfg.site.items() if k != "links"}
     export.export(conn, cfg, root)
     assert pages(root) == before
+
+
+def test_one_with_a_picture_is_a_card_of_the_first_page_and_nowhere_else(seeded, capsys):
+    root, cfg, conn = seeded
+    cfg.site = cfg.site | {"links": [DOOR, GUIDE]}
+    export.export(conn, cfg, root)
+    out = capsys.readouterr().out
+    assert "the picture of 'Ride along' is extra/ride/card.jpg, which is not in site/ yet" in out and "the link of 'Ride along'" in out
+    assert json.loads((root / "site/data/meta.json").read_text())["doors"] == [DOOR]
+    assert all("Making" in t and "Ride along" not in t for t in pages(root).values())
+    assert preview.doors({"links": [{k: v for k, v in DOOR.items() if k != "text"}]})[0]["text"] == ""
+
+
+@pytest.mark.parametrize("more, says", [({"picture": "https://x.example/a.jpg"}, "inside the site"), ({"picture": "../a.jpg"}, "inside the site"), ({"picture": "extra/a.svg"}, r"\.jpg"), ({"picture": 5}, "picture = 5"),
+                                        ({"text": " "}, "text is the line"), ({"text": "a\nb"}, "text is the line"), ({"picture": None}, "needs a picture")])
+def test_what_is_wrong_with_a_card_is_said(more, says):
+    with pytest.raises(SystemExit, match=says):
+        preview.doors({"links": [{k: v for k, v in (DOOR | more).items() if v is not None}]})
 
 
 @pytest.mark.parametrize("href", ["/etc/passwd", "../other/", "extra/../../x", "extra/.git/config", "http://plain.example", "https://", "https:///x", "javascript:alert(1)",
@@ -82,10 +103,12 @@ def test_the_block_may_stand_at_the_end_of_the_file(tmp_path):
 
 @pytest.mark.browser
 @pytest.mark.parametrize("width", [390, 700, 900, 1280])
-def test_the_menu_has_room_for_it(page, seeded, width):  # noqa: F811
+def test_the_bottom_of_every_page_leads_there(page, seeded, width):  # noqa: F811
     root, cfg, conn = seeded
-    cfg.site = cfg.site | {"links": [{"title": "Baking bread", "href": "extra/guide/index.html"}]}
+    cfg.site = cfg.site | {"footer": "Hello", "links": [{"title": "Baking bread", "href": "extra/guide/index.html"}, DOOR]}
     (root / "site/extra/guide").mkdir(parents=True)
+    (root / "site/extra/ride").mkdir(parents=True)
+    (root / "site/extra/ride/card.jpg").write_bytes((Path(__file__).parents[1] / "site/globe.jpg").read_bytes())
     (root / "site/extra/guide/index.html").write_text("<!doctype html><title>Guide</title><h1>The guide</h1>", encoding="utf-8")
     export.export(conn, cfg, root)
     page.set_viewport_size({"width": width, "height": 800})
@@ -98,8 +121,15 @@ def test_the_menu_has_room_for_it(page, seeded, width):  # noqa: F811
             box = link.bounding_box()
             assert box["x"] >= 0 and box["x"] + box["width"] <= width and box["height"] < 40, name
             top = page.locator("#theme-toggle").bounding_box()
-            assert abs(top["y"] + top["height"] / 2 - page.locator("#language").bounding_box()["y"] - 14) < 6 and top["x"] + top["width"] > width - 40, "the round button is the last of the first line"
+            assert box["y"] > top["y"] + 100 and page.locator("#site-footer").inner_text().startswith("Hello"), "below the page"
         assert_clean(page)
+        goto(page, site, "index.html")
+        door = page.locator(".door", has_text="Ride along")
+        door.wait_for()
+        assert door.locator("img").get_attribute("src") == DOOR["picture"] and door.locator(".side-meta").inner_text() == DOOR["text"]
+        assert door.locator("a").get_attribute("href") == DOOR["href"] and door.locator("a").get_attribute("target") is None
+        goto(page, site, "moments.html")
+        link = page.get_by_role("link", name="Baking bread")
         link.click()
         page.get_by_role("heading", name="The guide").wait_for()
 

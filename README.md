@@ -30,12 +30,12 @@ condition (`LICENSE-EXCEPTION`). The design and every decision: `DESIGN.md`. Sou
   a stream named, each with a picture of that second, and what to do there the next
   time. A person says where each stay was, a whole year on one sheet.
 - **Moments.** Visitors keep moments in a list and send it as a link; `vodlore super` cuts
-  the same list, or every time a word was said, into one video.
+  the same list, or every time a word was said, into one video or a timeline for an editor.
 - **A year on one page.** Its days, countries, months and chosen moments, and a show of it
   over the whole screen for a stream: one thing at a time, by key, click or swipe. The
   browser saves the year as one picture to post.
-- **Which country is this?** A game for a chat: ten pictures of streams a day, the same for
-  everybody.
+- **Which country is this?** A game for a chat: ten places a day, the same for everybody, to
+  be found on a globe.
 - **Counters.** Count what you like: how often a phrase falls, or how often something
   happened, each with its second in the video.
 - **A site of files.** No server program, no account, no cookies, no request to anybody else

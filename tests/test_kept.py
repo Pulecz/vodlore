@@ -126,6 +126,81 @@ def test_the_list_plays_one_after_another(page, kept_site):  # noqa: F811
     assert page.locator(".player").count() == 0 and page.locator("#my-list [aria-current]").count() == 0
 
 
+def test_what_was_said_plays_one_line_after_another(page, kept_site):  # noqa: F811
+    """D-209: eight seconds of each line, from three seconds before its word; the line that plays is marked."""
+    asked = tube(page, SPEAKS)
+    goto(page, kept_site, "words.html?q=hello")
+    searched(page)
+    lines = page.locator("#results > li")
+    lines.first.wait_for()
+    at = [int(a.get_attribute("href").split("t=")[1]) for a in page.locator("#results .at").all()]
+    streams = [a.get_attribute("href").split("/")[-1].split("?")[0] for a in page.locator("#results .at").all()]
+    assert len(at) > 1 and page.inner_text("#play-note") == "8 seconds each" and asked == []
+    assert not [u for u in page.log["requests"] if u.endswith(("/player.js", "/mylist.js"))], "loaded by the press"
+    page.get_by_role("button", name="Play them one after another").click()
+    page.locator('#results > li[aria-current="true"]').wait_for()
+    page.get_by_text("That was the list.").wait_for()
+    begins = [max(0, t - 3) for t in at]
+    for url, video, t in zip(asked, streams, begins, strict=True):
+        assert f"/embed/{video}?" in url and f"start={t}&" in url and url.endswith(f"end={t + 8}")
+    assert page.locator("#results > li[aria-current]").count() == 0
+    page.get_by_role("button", name="Play it once more").click()
+    page.wait_for_function("document.querySelector('#results > li').getAttribute('aria-current') === 'true'")
+    page.keyboard.press("Escape")
+    assert page.locator(".player, #results > li[aria-current]").count() == 0
+    altered(page, kept_site, "meta", lambda m: m | {"features": {"play_here": False}})
+    goto(page, kept_site, "words.html?q=hello")
+    searched(page)
+    assert page.locator("#play-them").is_hidden() and page.locator("#keep-them").is_visible()
+
+
+def test_the_newest_fifty_play_and_the_page_says_so(page, kept_site):  # noqa: F811
+    """A word said a hundred times would go on for a quarter of an hour."""
+    slug = json.loads((kept_site["root"] / "site/data/words/index-h.json").read_text(encoding="utf-8"))["hello"][1]
+    page.route(f"**/data/words/{slug}.json", lambda r: r.fulfill(json={"occ": [[1, 600 * n, "well hello there"] for n in range(120)]}))
+    goto(page, kept_site, "words.html?q=hello")
+    searched(page)
+    page.locator("#results > li").nth(119).wait_for()
+    assert page.inner_text("#play-note") == "the newest 50, 8 seconds each, about 7 minutes"
+    tube(page, "<title>player</title>")
+    page.get_by_role("button", name="Play them one after another").click()
+    page.get_by_text("1 of 50", exact=True).wait_for()
+
+
+def test_lines_with_a_tick_go_into_the_list(page, kept_site):  # noqa: F811
+    goto(page, kept_site, "words.html?q=hello")
+    searched(page)
+    ticks, told, button = page.get_by_role("checkbox"), page.locator("#picked"), page.get_by_role("button", name="Keep these")
+    ticks.first.wait_for()
+    assert told.inner_text() == "tick a line to keep it" and button.is_disabled()
+    ticks.nth(0).check()
+    ticks.nth(1).check()
+    assert told.inner_text() == "2 ticked"
+    ticks.nth(1).uncheck()
+    ticks.nth(1).check()
+    first = page.locator("#results .at").first.get_attribute("href")
+    button.click()
+    assert told.inner_text() == "2 kept. My list" and page.locator(".tick:checked").count() == 0 and button.is_disabled()
+    assert page.evaluate("document.activeElement.textContent") == "My list", "the keyboard goes on there"
+    ticks.nth(0).check()
+    button.click()
+    page.keyboard.press("Enter")
+    page.wait_for_url("**/moments.html")
+    page.locator("#my-list li").nth(1).wait_for()
+    assert page.locator("#my-list li").count() == 2, "no line comes twice"
+    video, t = first.split("/")[-1].split("?t=")
+    assert page.locator("#my-list li").first.get_attribute("data-item") == f"{video} {max(0, int(t) - 3)}"
+    assert page.get_by_label("How long").first.input_value() == "8"
+    page.evaluate("""(yt) => { const k = Object.keys(localStorage).find((x) => x.startsWith('list '));
+      localStorage.setItem(k, JSON.stringify({ items: [...Array(100).keys()].map((n) => ({ y: yt, t: 1000 + n, s: 9 })) })); }""", video)
+    goto(page, kept_site, "words.html?q=hello")
+    searched(page)
+    ticks.first.check()
+    button.click()
+    assert told.inner_text() == "The list is full, 100 moments My list"
+    assert_clean(page)
+
+
 def test_a_player_that_says_nothing_is_helped_on_by_a_press(page, kept_site):  # noqa: F811
     asked = tube(page, "<title>mute</title>")
     page.add_init_script("performance.now = ((real) => () => real() * 100)(performance.now.bind(performance))")     # five seconds are short
@@ -171,12 +246,12 @@ def test_switched_off_nothing_of_it_is_there(page, kept_site):  # noqa: F811
     altered(page, kept_site, "meta", lambda m: m | {"features": {"my_list": False}})
     goto(page, kept_site, "moments.html")
     ready(page)
-    assert page.locator(".keep, .change, #my-list:visible").count() == 0
+    assert page.locator(".keep, .change, #my-list:visible").count() == 0 and "ribbon" not in page.inner_text("#how-it-plays")
     goto(page, kept_site, "words.html?q=hello")
     searched(page)
-    assert page.locator(".change").count() == 0 and page.locator("#suggestions").is_hidden()
+    assert page.locator(".change, .tick").count() == 0 and page.locator("#suggestions, #keep-them").evaluate_all("(all) => all.every((e) => !e.checkVisibility())")
     assert not any("suggest.js" in u for u in page.log["requests"]), "a site without helpers never loads it"
-    assert_clean(page, allow_404_under="/data/words/")
+    assert_clean(page)
 
 
 # --- the helper ---------------------------------------------------------------------------------
@@ -199,7 +274,7 @@ def test_a_row_of_the_words_page_is_one_line_and_its_button_a_pencil(browser, ke
         ctx, pg, li = row(viewport={"width": width, "height": 900})
         at = li.evaluate(look)
         assert at["height"] < 45 and at["said"] > at["need"] - 1 and at["part"] and at["room"] < 32 and at["words"] == "0", (width, at)
-        assert at["cut"] == (width == 1280) and at["tip"].startswith("A very long title"), (width, at)
+        assert at["cut"] and at["tip"].startswith("A very long title"), (width, at)
         button = li.get_by_role("button", name="Suggest a change")
         button.hover()
         assert li.evaluate(look)["words"] == "1" and li.evaluate(look)["height"] == at["height"], "its words come, and nothing moves"
@@ -230,6 +305,7 @@ def test_the_name_of_the_site_leads_to_the_first_page(page, kept_site):  # noqa:
 
 def suggest_three(page, site):  # noqa: F811
     """A subtitle, a moment and a place, and the file that is saved of them."""
+    asked = tube(page, "<title>player</title>")
     goto(page, site, "words.html?q=world")
     searched(page)
     row = page.locator("#results li", has_text="hello")
@@ -246,7 +322,8 @@ def suggest_three(page, site):  # noqa: F811
     assert form.count() == 0 and page.evaluate("document.activeElement.textContent") == "Suggested"
     goto(page, site, "moments.html")
     ready(page)
-    card(page, "The wrong bus").get_by_role("button", name="Suggest a change").click()
+    card(page, "The wrong bus").locator(".play-pic").click()
+    page.locator(".player").get_by_role("button", name="Suggest a change").click()
     form.get_by_label("What happens here").fill("The right bus")
     form.get_by_label("Tags").fill("fails, buses ,buses")
     form.get_by_role("button", name="Keep this suggestion").click()
@@ -265,6 +342,8 @@ def suggest_three(page, site):  # noqa: F811
     page.get_by_role("link", name="3 suggestions, look at them").click()
     page.locator("#suggestions li").nth(2).wait_for()
     page.fill("#suggest-from", "Ana")
+    assert len(asked) == 1, "the player, for the one press on a picture"
+    page.log["requests"][:] = [u for u in page.log["requests"] if u not in asked]
     with page.expect_download() as d:
         page.get_by_role("button", name="Save them as a file").click()
     return d.value
@@ -282,8 +361,9 @@ def test_a_helper_saves_three_changes_as_a_file_and_nothing_is_sent(page, kept_s
     page.get_by_role("button", name="Take back: Old mill").click()
     page.wait_for_function("() => document.querySelectorAll('#suggestions li').length === 2")
     page.get_by_role("button", name="Empty this list").click()
-    page.get_by_text("Something was heard wrong?").wait_for()
-    assert_clean(page, allow_404_under="/data/")
+    page.locator("#suggestions").wait_for(state="hidden")            # an empty box says nothing
+    assert page.evaluate("document.activeElement !== null")
+    assert_clean(page)
 
 
 def test_a_suggested_moment_starts_in_the_player(page, kept_site):  # noqa: F811
@@ -361,14 +441,17 @@ def test_the_admin_accepts_one_refuses_one_and_takes_it_back(page, kept_site, de
 
 @pytest.mark.parametrize("width", [390, 1024, 1440])
 def test_lists_and_forms_fit_and_a_screen_reader_can_use_them(page, kept_site, width):  # noqa: F811
+    tube(page, "<title>player</title>")
     page.set_viewport_size({"width": width, "height": 900})
     goto(page, kept_site, "moments.html")
     ready(page)
     keep(page, "The wrong bus", "Fish market")
-    card(page, "Breakfast").get_by_role("button", name="Suggest a change").click()
+    card(page, "Breakfast").locator(".play-pic").click()
+    page.locator(".player").get_by_role("button", name="Suggest a change").click()
     page.get_by_label("What happens here").fill("Soup")
     checked(page)
     page.keyboard.press("Enter")
+    page.locator(".change.done").wait_for()
     goto(page, kept_site, "words.html?q=hello")
     searched(page)
     page.locator("#results .change").first.click()
@@ -376,6 +459,10 @@ def test_lists_and_forms_fit_and_a_screen_reader_can_use_them(page, kept_site, w
     page.locator("#suggestions li").wait_for()
     checked(page)
     goto(page, kept_site, "map.html?c=trip1")
+    def pull():
+        if width < 700:                             # the list and its form are in a sheet there
+            page.locator("#pull").click()
+    pull()
     page.locator("#days button", has_text="Intro").first.click()
     page.locator(".place .change").click()
     page.locator("#days .change-form").wait_for()
@@ -383,16 +470,20 @@ def test_lists_and_forms_fit_and_a_screen_reader_can_use_them(page, kept_site, w
     assert seen["x"] >= 0 and seen["x"] + seen["width"] <= width and seen["y"] >= 0 and seen["y"] < 850, "the box on the map would cut it off"
     page.evaluate("scrollTo(0, 0)")                 # else a button of the map is half under the header, as on every page that is scrolled
     checked(page)
+    pull()
     page.wait_for_function("""() => {            // its cross can be reached, once the map has come to rest
       const room = document.getElementById('map'), box = document.querySelector('.maplibregl-popup-content').getBoundingClientRect();
       const r = room.getBoundingClientRect();
       return !room.map.isMoving() && box.left >= r.left && box.right <= r.right; }""")
     page.locator(".maplibregl-popup-close-button").click()
+    pull()
     page.locator("#days button", has_text="Intro").first.click()
     page.locator(".place .change").click()
     page.locator(".place .change[aria-expanded=true]").wait_for()
     assert page.locator(".change-form").count() == 1, "a second box has its own form, and only one is open"
+    pull()
     page.locator(".maplibregl-popup-close-button").click()
+    pull()
     page.get_by_role("button", name="Leave it").click()
     assert page.evaluate("document.activeElement.id") == "place-change", "whoever uses the keyboard is not thrown to the top"
 

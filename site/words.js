@@ -8,6 +8,8 @@ const AT_ONCE = 150000; // moments of a sentence's rarest word looked through be
 const OPEN_AT_ONCE = 20; // streams opened before asking, 4 MB
 const ROWS = 200;       // result rows shown at once; "Show more" adds as many again
 const TRIPS = 4;        // trips whose words stand on the empty page before "Show more"
+const IN_A_ROW = 50;    // lines that play one after another, the newest ones
+const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many of these before its word
 
 (async function () {
   const [meta, videos, collections] = await Promise.all(
@@ -22,6 +24,9 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
   for (const y of years) fy.appendChild(new Option(yearName(y), y));
   const fc = byId("f-col");
   const bySlug = {};
+  const travels = Object.values(collections).some((c) => c.kind === "trip");      // as the tab says it
+  byId("col-name").textContent = say(travels ? "Trip" : "Series");
+  fc.options[0].textContent = say(travels ? "all trips" : "all series");
   for (const [cid, c] of Object.entries(collections)) {
     bySlug[c.slug] = Number(cid);
     fc.appendChild(new Option(c.title, c.slug));
@@ -51,11 +56,19 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     history.replaceState(null, "", p.size ? `?${p}` : location.pathname);
     return run();
   }
-  byId("search-form").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
+  byId("find").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
   for (const f of [fy, fc, fl]) f.addEventListener("change", submit);
 
   const { trips } = await loadTrips(collections, videos);
   const route = mountRoute(byId("route"), { trips, videos, said, asked: () => q.value });
+  byId("f-show").addEventListener("click", () => {         // on a phone the filters wait behind a button
+    byId("f-show").setAttribute("aria-expanded", String(byId("facets").classList.toggle("open")));
+  });
+  const ticked = new Map();               // "video second" -> what "Keep these" puts into the list
+  let inARow = [];                        // the lines that play one after another
+  playSign(byId("play-them").insertBefore(elem("span"), byId("play-them").firstChild));
+  byId("play-them").addEventListener("click", playThem);
+  byId("keep-them").addEventListener("click", keepThem);
   let latest = 0;       // a newer search makes the running one stop drawing
   let drawnFor = null, pressed = null;       // what the bars count, and the year whose bar was just pressed
   if (features.suggest_changes === true) loadLater("suggest.js").then(() => mountSuggestions(byId("suggestions")));
@@ -67,13 +80,16 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     const mine = ++latest;
     const live = () => mine === latest;
     results.textContent = more.textContent = summary.textContent = byId("translated").textContent = "";
-    byId("to-translated").hidden = true;
+    byId("to-translated").hidden = byId("asked-in").hidden = true;
+    ticked.clear();
+    offerRow([], 0);
     if (drawnFor !== q.value) byId("per-year").hidden = true;      // another year or trip of the same word: they stay
     route.hide();
     for (const f of [fy, fc, fl]) f.classList.toggle("on", f.value !== "");
     const alts = askedWords(q.value);
     document.body.classList.toggle("asking", !alts.length);
-    byId("before").hidden = true;
+    byId("before").hidden = byId("how-many").hidden = true;
+    byId("every-word").hidden = Boolean(alts.length);
     if (!alts.length) {
       await showBefore(live);
       return;
@@ -83,6 +99,7 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
       return;
     }
     summary.textContent = say("searching…");
+    otherScript();
     const single = alts.length === 1 && alts[0].length === 1;
     try {
       await Promise.all([single ? runWord(alts[0][0], live) : runPhrase(alts, live),
@@ -90,6 +107,16 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     } catch (e) {
       if (live()) summary.textContent = say("search failed: {what}", { what: e.message });
     }
+  }
+
+  // Who types Hangul into an archive that is mostly in English finds little, and nothing says why.
+  function otherScript() {
+    const n = new Map(), all = Object.values(videos), latin = (lang) => new Intl.Locale(lang).maximize().script === "Latn";
+    for (const v of all) if (v.lang) n.set(v.lang, (n.get(v.lang) || 0) + 1);
+    const [most, count] = [...n].sort((a, b) => b[1] - a[1])[0] || [];
+    const told = most && /\p{L}/u.test(q.value) && latin(most) !== /[a-z]/.test(fold(q.value));
+    byId("asked-in").textContent = told ? say("Most streams here are spoken in {language} ({n} of {all}): try the word in that language, too.", { language: langName(most), n: count, all: all.length }) : "";
+    byId("asked-in").hidden = !told;
   }
 
   // function declarations below, not const arrows: run() above already uses them
@@ -117,6 +144,17 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     return rows.sort((a, b) => byDay(a.vid, b.vid) || b.t - a.t);
   }
 
+  // One line for moments that stand in each other's line: "bear" and "fox" of bear|fox a second apart, or a
+  // word said twice. The numbers above count each of them.
+  function linesOf(rows) {
+    let last = null;
+    return rows.filter((r) => {
+      if (last && last.vid === r.vid && last.t - r.t <= meta.ctx_pad) return false;
+      last = r;
+      return true;
+    });
+  }
+
   async function runWord(word, live) {
     const found = await index.wordOf(word);
     if (!live()) return;
@@ -130,7 +168,7 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
       const rows = newestFirst(await found.rows(null, facetPass));
       if (!live()) return;
       renderCounts(v, { all });
-      renderRows(rows, rows.length, live);
+      renderRows(linesOf(rows), linesOf(rows).length, live);
       await route.show(v, rows, null, fc.value);
       return;
     }
@@ -160,12 +198,13 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
       .map((year) => ({ year, cost: perYear[year] || 0, run: () => find(year) })))
       .filter((s) => s.cost);
 
-    const found = [];
+    const found = [], lines = [];
     let done = 0, shown = 0, want = ROWS;
     function fill(idle) {
-      for (const row of found.slice(shown, want)) results.appendChild(momentRow(row));
-      shown = Math.min(found.length, want);
-      showMore(more, found.length - shown, ROWS, () => { want += ROWS; fill(idle); });
+      for (const row of lines.slice(shown, want)) results.appendChild(momentRow(row));
+      shown = Math.min(lines.length, want);
+      showMore(more, lines.length - shown, ROWS, () => { want += ROWS; fill(idle); });
+      offerRow(lines, done === steps.length ? lines.length : Infinity);
       if (!idle || done === steps.length) return;
       const b = elem("button", "", common ? say("Look in {videos}", { videos: plural(steps[done].cost, "more video") })
         : say(done + 1 < steps.length ? "Look in {year} and older too" : "Look in {year} too", { year: yearName(steps[done].year) }));
@@ -191,6 +230,7 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
         spent += steps[done].cost;
         done += 1;
         for (const row of rows) found.push(row);
+        for (const row of linesOf(rows)) lines.push(row);
         count();
         fill(false);
       }
@@ -287,7 +327,7 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
       fy.value = fy.value === y ? "" : y;
       pressed = y;
       submit();
-    }]), word("{n} times"), { every: true, short: (n) => (n === null ? "?" : fmtN(n)) });
+    }, "", y]), word("{n} times"), { every: true, short: (n) => (n === null ? "?" : fmtN(n)) });
     [...byId("bars").querySelectorAll("button")].forEach((b, i) => {
       b.setAttribute("aria-pressed", String(shown[i] === fy.value));
       if (shown[i] === pressed) b.focus();
@@ -306,10 +346,12 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
         const batch = await next();
         if (!live()) return;
         if (!batch) break;
-        loaded = loaded.concat(batch);
+        loaded = loaded.concat(linesOf(batch));
+        total -= batch.length - linesOf(batch).length;
       }
       for (const row of loaded.slice(shown, shown + ROWS)) results.appendChild(momentRow(row));
       shown = Math.min(loaded.length, shown + ROWS);
+      offerRow(loaded, total);
       showMore(more, total - shown, ROWS, () => grow().catch((e) => {
         if (live()) summary.textContent = say("search failed: {what}", { what: e.message });
       }));
@@ -342,11 +384,77 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
   function momentRow(row) {
     const v = videoOf(row.vid);
     const li = startRow(row);
+    li.dataset.at = keyOf(row);
+    if (features.my_list !== false && v.yt && !v.rm) li.firstChild.prepend(tick(row));
     li.append(said(row), titleOf(v), changeButton(say("Suggest a change"),
       { kind: "subtitle", v, t: row.t, was: row.ctx, about: tripDay(row.vid) }, () => li));
     // a row without its translation is still a row, so a failed file is not told
     if (v.tr) translatedAt(v, row.vid, row.t).then((line) => { if (line) li.append(line); }, () => {});
     return li;
+  }
+
+  // --- many lines at once (D-209): they play one after another, and those with a tick go into the list -----
+
+  function keyOf(row) { return `${row.vid} ${row.t}`; }
+
+  function itemOf(row) { return { y: videoOf(row.vid).yt, t: Math.max(0, Math.floor(row.t) - BEFORE), s: EACH, n: quoted(row) }; }
+  const quoted = (row) => `\u2026 ${row.ctx} \u2026`;
+
+  // `all`: how many lines there are, with those that are not loaded yet.
+  function offerRow(rows, all) {
+    inARow = rows.filter((r) => videoOf(r.vid).yt && !videoOf(r.vid).rm).slice(0, IN_A_ROW);
+    const plays = features.play_here !== false && inARow.length > 1, keeps = features.my_list !== false && inARow.length > 0;
+    const seconds = plural(EACH, "second"), minutes = plural(Math.round(inARow.length * EACH / 60), "minute");
+    byId("play-row").hidden = !plays && !keeps;
+    byId("play-them").hidden = byId("play-note").hidden = !plays;
+    byId("picked").hidden = byId("keep-them").hidden = !keeps;
+    byId("play-note").textContent = inARow.length * EACH < 60 ? say("{seconds} each", { seconds })
+      : all > inARow.length ? say("the newest {n}, {seconds} each, about {minutes}", { n: inARow.length, seconds, minutes }) : say("{seconds} each, about {minutes}", { seconds, minutes });
+    showTicked();
+  }
+
+  function tick(row) {
+    const box = elem("input", "tick"), key = keyOf(row);
+    box.type = "checkbox";
+    box.checked = ticked.has(key);
+    box.setAttribute("aria-label", say("Tick to keep it: {title}, {time}", { title: streamName(videoOf(row.vid)).name, time: fmtTs(row.t) }));
+    box.addEventListener("change", () => {
+      if (box.checked) ticked.set(key, itemOf(row));
+      else ticked.delete(key);
+      showTicked();
+    });
+    return box;
+  }
+
+  function showTicked() {
+    byId("picked").textContent = ticked.size ? say("{n} ticked", { n: fmtN(ticked.size) }) : say("tick a line to keep it");
+    byId("keep-them").disabled = !ticked.size;
+  }
+
+  function keepThem() {
+    const list = keptList(), asked = ticked.size, n = addMoments(list, [...ticked.values()]), way = pageLink("moments.html", say("My list"));
+    keep("list", list);
+    byId("nav-moments").hidden = false;
+    ticked.clear();
+    for (const box of results.querySelectorAll(".tick")) box.checked = false;
+    showTicked();
+    byId("picked").replaceChildren(n < asked ? say("The list is full, {n} moments", { n: LIST_MOST }) : say("{n} kept.", { n: fmtN(n) }), " ", way);
+    way.focus();                          // the button has nothing to do now
+  }
+
+  async function playThem() {
+    try {
+      await Promise.all(["player.js", "mylist.js"].map(loadLater));
+    } catch (e) {
+      byId("play-note").textContent = e.message;
+      return;
+    }
+    playInARow(inARow.map((r) => ({ ...itemOf(r), key: keyOf(r), title: quoted(r) })), byId("play-them"), (item) => {
+      for (const li of results.children) {
+        if (item && li.dataset.at === item.key) li.setAttribute("aria-current", "true");
+        else li.removeAttribute("aria-current");
+      }
+    });
   }
 
   function tripDay(vid) {
@@ -370,14 +478,10 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
         return;
       }
       byId("how-many").textContent = say("{many} words, {n} different ones", { many: inWords(top.words), n: top.different });
-      const ways = [];
-      if (top.word) ways.push(way(say("a word"), top.word[0], say("{times} in {videos}", { times: plural(top.word[1], "time"), videos: plural(top.word[2], "video") })));
-      if (top.sentence) ways.push(way(say("a sentence, word for word"), top.sentence, say("found wherever it was said")));
-      if (top.either) ways.push(way(say("either of two"), top.either, say("a line between them")));
-      byId("ways").append(...ways);
+      byId("ways").append(...(top.try || []).map(way));
       byId("offers").append(...[saidMost(top.most), ofEachTrip(recap)].filter(Boolean));
     }
-    box.hidden = !live();
+    box.hidden = byId("how-many").hidden = !live();
   }
 
   function asks(a, text, slug = "") {
@@ -392,10 +496,19 @@ const TRIPS = 4;        // trips whose words stand on the empty page before "Sho
     return a;
   }
 
-  function way(kind, text, note) {
-    const a = asks(elem("a", "way-to-ask panel"), text);
-    a.append(elem("span", "side-meta", kind), elem("b", "", text), elem("span", "side-meta", note));
-    return a;
+  // One example: what kind it is, the search itself, and a line where it was said, whose picture plays it.
+  function way({ q: text, n, in: streams, v: vid, t, text: line }) {
+    const box = elem("section", "way-to-ask panel"), a = asks(elem("a", "ask-it"), text), v = videos[vid], alts = askedWords(text);
+    a.append(magnifier(), elem("b", "", text));
+    box.append(elem("span", "side-meta", say(alts.length > 1 ? "one or the other: a line between them" : alts[0].length > 1 ? "words in a row, exactly like this" : "one word")), a);
+    if (v && line) {
+      const plays = elem("div", "way-plays"), told = elem("div");
+      told.append(saidLine({ ctx: line }, text), elem("span", "side-meta", [v.date && longDay(v.date), fmtTs(t)].filter(Boolean).join(", ")));
+      plays.append(playPicture(vid, v, t, streamName(v).name || text), told);
+      box.append(plays);
+    }
+    if (n) box.append(elem("span", "side-meta", say("{times} in {videos}", { times: plural(n, "time"), videos: plural(streams, "video") })));
+    return box;
   }
 
   function wordPill(word, n, slug) {

@@ -20,24 +20,32 @@
 <a class="to-content" href="#trip-page">Skip to the content</a>
 <header>
   <h1><a id="site-title" href="index.html">&hellip;</a></h1>
-  <nav aria-label="pages"><a href="index.html">Streams</a> <a href="words.html">Words</a> <a id="nav-map" href="map.html" hidden>Map</a> <a href="stats.html">Stats</a> <a id="nav-years" href="year.html" hidden>Years</a> <a id="nav-trips" href="trip.html" aria-current="page">Trips</a> <a id="nav-moments" href="moments.html" hidden>Moments</a></nav>
+  <nav aria-label="pages"><a href="index.html">Streams</a> <a href="words.html">Words</a> <a id="nav-map" href="map.html" hidden>Map</a> <a id="nav-stats" href="stats.html" hidden>Stats</a> <a id="nav-years" href="year.html" hidden>Years</a> <a id="nav-trips" href="trip.html" aria-current="page">Trips</a> <a id="nav-moments" href="moments.html" hidden>Moments</a></nav>
   <button id="theme-toggle" type="button" aria-label="theme">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
   </button>
 </header>
 <noscript><p class="panel">This page needs JavaScript. All of it comes from this site itself.</p></noscript>
 <main id="trip-page">
-  <div class="trip-head"><h2 id="trip-title"></h2><span id="trip-when" class="side-meta"></span>
-    <label id="f-trip-box" hidden>Another trip <select id="f-trip"></select></label></div>
-  <p id="trip-note" class="side-meta"></p>
-  <div id="tiles" class="stat-row"></div>
-  <div id="trip-cols"><div id="left"></div><div id="right"></div></div>
-  <div id="trip-counted"></div>
-  <div id="tiles-rest" class="stat-row"></div>
-  <section id="trip-moments" aria-label="Moments" hidden>
-    <div class="side-head"><h2>Moments</h2><a id="to-moments" hidden></a></div>
-    <div id="trip-cards" class="cards"></div>
-  </section>
+  <div id="trips-all" hidden>
+    <div class="all-head"><h2 id="trips-title"></h2><span id="trips-sum" class="side-meta"></span>
+      <div id="trips-years" class="pills" role="group" aria-label="the years"></div></div>
+    <div id="trips-cards"></div>
+    <p id="trips-hint" class="hint"></p>
+  </div>
+  <div id="trip-one" hidden>
+    <div class="trip-head"><div id="trip-before"></div>
+      <div><h2 id="trip-title"></h2><p id="trip-when" class="hint"></p><p id="trip-sums" class="hint"></p></div>
+      <div id="trip-after"></div></div>
+    <div id="trip-days"></div>
+    <div id="trip-cols"></div>
+    <section id="trip-moments" aria-label="Moments" hidden>
+      <div class="side-head"><h2>Moments</h2><a id="to-moments" hidden></a></div>
+      <div id="trip-cards" class="cards"></div>
+    </section>
+    <div id="trip-told"></div>
+  </div>
+  <p id="trip-note" class="hint"></p>
 </main>
 <footer id="site-footer" hidden></footer>
 </body>

@@ -34,6 +34,7 @@ urls = []
 
 [site]
 title = "The Slow Road"
+streamer = "Mara"
 footer = "Everything on this page is made up: the person, the streams and the hotels."
 
 [features]

@@ -3,8 +3,8 @@
 
 const REST_MS = 300;    // the pointer rests this long on a picture before its clip runs
 
-// {card, rest}: `card(moment)` makes one, `rest()` stops the clip that runs.
-function momentCards(videos, trips) {
+// {card, rest}: `card(moment)` makes one, `rest()` stops the clip that runs. `landOf(id)`: the country of a stream, or "".
+function momentCards(videos, trips, landOf = () => "") {
   const tripOf = (m) => trips.find((t) => t.videos[m.v]);
 
   // --- the clip on a card ------------------------------------------------------------
@@ -28,7 +28,7 @@ function momentCards(videos, trips) {
     for (const e of [video, told, done]) e.remove();
   }
 
-  function picture(m, v) {
+  function picture(m, v, change) {
     const b = elem("button", "clip");
     b.type = "button";
     b.setAttribute("aria-label", say("Play the clip: {title}, {length}", { title: m.title, length: plural(m.len, "second") }));
@@ -36,7 +36,7 @@ function momentCards(videos, trips) {
     img.src = `data/clips/${m.clip}.jpg`;
     img.alt = "";
     img.loading = "lazy";
-    b.append(img, elem("span", "clip-len", fmtTs(m.len).slice(3)));
+    b.append(img, playSign(elem("span", "play-round")), elem("span", "clip-len", fmtTs(m.len).slice(3)));
     const start = () => {
       rest();
       if (still.matches) return;
@@ -49,30 +49,31 @@ function momentCards(videos, trips) {
     };
     b.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse") start(); });
     b.addEventListener("pointerleave", rest);
-    b.addEventListener("click", () => { rest(); openClip(v, m.t, m.title, `data/clips/${m.clip}.mp4`, b); });
+    b.addEventListener("click", () => { rest(); openClip(v, m.t, m.title, `data/clips/${m.clip}.mp4`, b, { change, seconds: m.len }); });
     return b;
   }
 
-  // --- one card ----------------------------------------------------------------------
+  // --- one card (D-209) --------------------------------------------------------------
+  // Its picture plays it; beside the name two small signs. What a helper can say about it is in the
+  // player, and on the card only where nothing plays here.
 
   function card(m) {
-    const v = videos[m.v], trip = tripOf(m);
-    const box = elem("article", "card panel");
-    const day = trip && trip.videos[m.v].day;
-    const text = elem("div", "card-text");
-    const foot = elem("div", "card-foot");
-    if (v.rm) foot.append(elem("span", "side-meta", say("removed from YouTube, text kept")));
-    else foot.append(videoLink(v, m.t, "", say("Open at {time}", { time: fmtTs(m.t) })), playButton(v, m.t, m.title, true));
-    if (!v.rm) foot.append(keepButton(v, m.t, m.title, m.len), copyButton(v, m.t, m.title),
-      changeButton(say("Suggest a change"), { kind: "moment", v, t: m.t, title: m.title, tags: m.tags, seconds: m.len,
-        about: trip ? onDay(trip.title, day) : streamName(v).name }, () => box));
-    text.append(elem("h3", "", m.title),
-      elem("div", "side-meta", [trip ? onDay(trip.title, day) : "",
-        v.date || "", (m.tags || []).join(", ")].filter(Boolean).join(" - ")), foot);
+    const v = videos[m.v], trip = tripOf(m), where = trip ? onDay(trip.title, trip.videos[m.v].day) : landOf(m.v);
+    const box = elem("article", "card panel"), line = elem("div", "card-line"), text = elem("div", "card-text"), signs = elem("div", "card-signs");
+    const change = { kind: "moment", v, t: m.t, title: m.title, tags: m.tags, seconds: m.len, about: trip ? where : streamName(v).name };
+    const plays = !v.rm && (m.clip || features.play_here !== false);
+    text.append(elem("h3", "", m.title), elem("div", "side-meta", [v.date ? longDay(v.date) : "", where].filter(Boolean).join(", ")));
+    if (v.rm) text.append(elem("div", "side-meta", say("removed from YouTube, text kept")));
+    else signs.append(keepButton(v, m.t, m.title, m.len), copyButton(v, m.t, m.title), plays ? "" : changeButton(say("Suggest a change"), change, () => box));
     text.title = v.title;
-    if (m.clip) box.appendChild(picture(m, v));      // of the moment itself; the other is the stream's
-    else if (v.pic || m.at) box.appendChild(streamPicture(m.v, v, { t: m.t, length: false, own: Boolean(m.at) }));
-    box.appendChild(text);
+    line.append(text, signs);
+    if (m.clip) box.append(picture(m, v, change));            // of the moment itself; the other is the stream's
+    else if (!v.rm) {
+      const face = playPicture(m.v, v, m.t, m.title, { own: Boolean(m.at), sizes: "(max-width: 640px) 100vw, 320px", change, seconds: m.len });
+      face.append(elem("span", "clip-len", fmtTs(m.t)));
+      box.append(face);
+    } else if (v.pic || m.at) box.append(streamPicture(m.v, v, { t: m.t, length: false, own: Boolean(m.at) }));
+    box.append(line);
     return box;
   }
 

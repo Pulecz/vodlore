@@ -97,7 +97,7 @@ def test_the_saved_file(page, year_site, tmp_path):  # noqa: F811
       return n; }""", base64.b64encode(file.read_bytes()).decode())
     assert lit["fresh"] > 300 and lit["been"] > 300, f"new ones and known ones on the map: {lit}"
     assert page.locator("#year-picture").count() == 0
-    page.select_option("#f-year", "2023")
+    page.locator("#year-row").get_by_role("link", name="2023").click()
     assert page.inner_text("#save-picture") == "Save as a picture"
     assert_clean(page)
 
@@ -192,7 +192,7 @@ def test_copy_takes_the_title_and_the_second(browser, moment_site):  # noqa: F81
     second.click()
     pg.wait_for_function("document.querySelector('#cards .copy').textContent === 'Copied'")
     assert first.inner_text() == "" and first.get_attribute("aria-label"), "only what is in the clipboard says so"
-    pg.locator("#start-cards .play").first.click()
+    pg.locator("#start-cards .play-pic").first.click()
     inside = pg.locator(".player .copy")
     assert inside.inner_text() == "Copy"
     inside.click()

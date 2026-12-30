@@ -75,6 +75,7 @@ class Page(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if not self.hand_on():
+            del self.headers["If-Modified-Since"]      # whole seconds: an export in the same second as the last one is "not modified". nginx looks at the size, too
             super().do_GET()
 
     def do_POST(self):

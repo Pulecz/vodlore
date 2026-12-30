@@ -1,4 +1,4 @@
-Third-party files of the map page, unchanged. No other page loads them.
+Third-party files of the map and of the game, unchanged. No other page loads them.
 
 maplibre-gl.js, maplibre-gl.css   MapLibre GL JS 5.24.0, BSD-3-Clause
                                   https://github.com/maplibre/maplibre-gl-js

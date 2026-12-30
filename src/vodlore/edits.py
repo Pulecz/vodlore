@@ -13,7 +13,7 @@ import contextlib, difflib, fcntl, hashlib, json, os, re, time, tomllib
 from datetime import datetime
 from pathlib import Path
 
-from . import chapters, checks, collections, counters, diary, fixes, geo, goal, ideas, moments, nights, overrides, places, recap, setup, sights, team, towns, wishes
+from . import chapters, checks, collections, counters, diary, fixes, geo, goal, guess, ideas, moments, nights, overrides, places, recap, setup, sights, team, towns, wishes
 from .door import Refused
 
 LOG = "data/desk.json"
@@ -353,7 +353,7 @@ KINDS = {
     "counter": Placed("counter", counters.FIRST, counters.parse), "count": Blocks("count", counters.FIRST, counters.parse),
     "challenge": Placed("challenge", recap.FIRST, recap.parse), "words": Placed("words", recap.FIRST, recap.parse),
     "goal": Blocks("goal", goal.FIRST, goal.parse), "own": Blocks("own", goal.FIRST, goal.parse), "never": Blocks("never", goal.FIRST, goal.parse),
-    "sight": Blocks("sight", sights.FIRST, sights.parse),
+    "sight": Blocks("sight", sights.FIRST, sights.parse), "picture": Blocks("picture", guess.FIRST, guess.parse),
     "idea": Placed("idea", ideas.FIRST, ideas.parse),
     "person": Blocks("person", team.FIRST, team.parse_team),
     "wish": Blocks("wish", wishes.FIRST, wishes.parse), "visit": Visits(), "town": Towns(), **{f"tick {p}": Ticks(p) for p in checks.POINTS}, "line": Lines(), "whole": Whole(), "cut": Cuts(), "member": Members(), **{k: Field(k) for k in ("title", "date", "hidden")},
@@ -364,7 +364,7 @@ _YID, _SLUG = "[A-Za-z0-9_-]{11}", "[a-z0-9-]{1,64}"
 WHERE = {k: re.compile(v) for k, v in {
     **{k: re.escape(str(p)) for k, p in {
         "private": nights.FILE, "moment": moments.FILE, "counter": counters.FILE, "count": counters.FILE, "challenge": recap.FILE, "words": recap.FILE,
-        "goal": goal.FILE, "own": goal.FILE, "never": goal.FILE, "sight": sights.FILE, "idea": ideas.FILE, "person": team.TEAM, "wish": wishes.FILE,
+        "goal": goal.FILE, "own": goal.FILE, "never": goal.FILE, "sight": sights.FILE, "picture": guess.FILE, "idea": ideas.FILE, "person": team.TEAM, "wish": wishes.FILE,
         "visit": places.FILE, "town": towns.FILE, "cut": overrides.FILE, "title": overrides.FILE, "date": overrides.FILE, "hidden": overrides.FILE,
         **{f"tick {p}": checks.DIR / f"{p}.toml" for p in checks.POINTS}}.items()},
     "fix": f"{fixes.DIR}/{_YID}[.]toml", "chapter": f"{chapters.DIR}/{_YID}[.]toml", "member": f"{collections.DIR}/{_SLUG}[.]toml",

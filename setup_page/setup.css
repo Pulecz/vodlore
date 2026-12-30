@@ -26,7 +26,7 @@
 .progress .on { background: var(--accent); }
 
 .setup form { display: flex; flex-direction: column; gap: 18px; flex: 1; }
-.setup input[type="text"], .setup input[type="number"], .setup textarea {
+.setup input[type="text"], .setup input[type="url"], .setup input[type="number"], .setup textarea {
   font: inherit; padding: 10px 12px;
   background: var(--field); color: var(--fg);
   border: 1px solid var(--line); border-radius: 6px;

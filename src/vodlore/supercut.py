@@ -2,7 +2,8 @@
 
 Pinned semantics: concat RE-ENCODES, never -c copy (make_zero-reset PTS corrupt the global
 clock at scale); has_video() skips audio-only/incomplete VODs loudly; .edl/.xml reference
-the ORIGINAL VODs with in/out times (no re-encode).
+the ORIGINAL VODs with in/out times (no re-encode). Without the VOD an .xml points to each
+moment as a file of its own, with ROOM on both sides (D-210).
 
 M4: clips are collected from the SQLite store (candidates prefilter -> tokens blob ->
 occurrences), filtered by --collection/--year/--date; per clip a local_path VOD wins,
@@ -210,66 +211,116 @@ def write_mpv_edl(clips, out):
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def probe_media(path):
+    """(width, height, frames per second, seconds, sound channels) of a file."""
+    got = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height,r_frame_rate,channels:format=duration", "-of", "json", str(path)],
+        capture_output=True, text=True, check=True).stdout)
+    video = next(x for x in got["streams"] if x["codec_type"] == "video")
+    sound = next((x for x in got["streams"] if x["codec_type"] == "audio"), {})
+    num, den = (video["r_frame_rate"].split("/") + ["1"])[:2]
+    return video["width"], video["height"], float(num) / float(den) if float(den) else 25.0, float(got["format"]["duration"]), sound.get("channels", 0)
+
+
 def write_fcpxml(clips, out, name="supercut"):
-    """Final Cut Pro 7 (xmeml v5) timeline: one clipitem per match referencing the ORIGINAL VOD with
-    frame in/out - imports into Premiere/Resolve/FCP as a cuts timeline to cull/trim in a GUI. No
-    re-encode. Mixed-fps sources share the sequence timebase (clips of other fps may need conform)."""
+    """Final Cut Pro 7 (xmeml v5) timeline: a picture and its sound for each clip, linked, pointing to its file with
+    frame in/out - imports into Premiere/Resolve/FCP to cull/trim in a GUI. No re-encode. Sound is one track per
+    channel, as the format has it. Mixed-fps sources share the sequence timebase (clips of other fps may need conform)."""
     import xml.etree.ElementTree as ET
 
-    meta = {}  # src path -> (w, h, fps); probe once per unique source (fallback if no ffprobe)
+    meta = {}  # src path -> probe_media; once per unique source (fallback if no ffprobe)
     for _stem, src, _cs, _ce, _text in clips:
-        key = str(src)
-        if key not in meta:
+        if str(src) not in meta:
             try:
-                meta[key] = probe_wh_fps(src)
+                meta[str(src)] = probe_media(src)
             except Exception:
-                meta[key] = (1920, 1080, 30.0)
+                meta[str(src)] = (1920, 1080, 30.0, None, 2)
 
-    def rate_el(parent, fps):
-        r = ET.SubElement(parent, "rate")
-        ET.SubElement(r, "timebase").text = str(max(1, round(fps)))
-        ET.SubElement(r, "ntsc").text = "FALSE"
+    def put(parent, **values):
+        for tag, value in values.items():
+            ET.SubElement(parent, tag).text = str(value)
 
-    tb = max(1, round(meta[str(clips[0][1])][2]))  # sequence timebase = first clip's fps
+    def rate_el(parent, fps):      # 29.97 is timebase 30 with ntsc: without it a cut an hour into a stream is 3.6 s off
+        put(ET.SubElement(parent, "rate"), timebase=max(1, round(fps)), ntsc="TRUE" if abs(fps - round(fps)) > 0.005 else "FALSE")
+
+    def deep(parent, *tags):
+        for tag in tags:
+            parent = ET.SubElement(parent, tag)
+        return parent
+
+    width, height, base, _dur, _n = meta[str(clips[0][1])]      # the sequence is as its first clip
+    channels = min(2, max(m[4] for m in meta.values()))
     xmeml = ET.Element("xmeml", version="5")
     seq = ET.SubElement(xmeml, "sequence")
-    ET.SubElement(seq, "name").text = name
-    dur_el = ET.SubElement(seq, "duration")  # filled after the loop
-    rate_el(seq, tb)
-    track = ET.SubElement(ET.SubElement(ET.SubElement(seq, "media"), "video"), "track")
+    put(seq, name=name, duration=0)  # filled after the loop
+    rate_el(seq, base)
+    media = ET.SubElement(seq, "media")
+    video = ET.SubElement(media, "video")
+    look = deep(video, "format", "samplecharacteristics")
+    put(look, width=width, height=height)
+    rate_el(look, base)
+    tracks = [ET.SubElement(video, "track")]
+    if channels:
+        audio = ET.SubElement(media, "audio")
+        put(audio, numOutputChannels=channels)
+        put(deep(audio, "format", "samplecharacteristics"), depth=16, samplerate=48000)
+        tracks += [ET.SubElement(audio, "track") for _ in range(channels)]
 
-    file_ids, tl = {}, 0  # tl = running timeline position (frames at seq timebase)
+    file_ids, filled, tl = {}, [0] * len(tracks), 0  # tl = running timeline position (frames at seq timebase)
     for i, (stem, src, cs, ce, text) in enumerate(clips, 1):
-        w, h, fps = meta[str(src)]
+        w, h, fps, dur, n = meta[str(src)]
         in_f, out_f = round(cs * fps), round(ce * fps)
-        nframes = max(1, round((ce - cs) * tb))
-        clip = ET.SubElement(track, "clipitem", id=f"clip{i}")
-        ET.SubElement(clip, "name").text = text or stem
-        ET.SubElement(clip, "duration").text = str(out_f - in_f)
-        rate_el(clip, fps)
-        ET.SubElement(clip, "start").text = str(tl)
-        ET.SubElement(clip, "end").text = str(tl + nframes)
-        ET.SubElement(clip, "in").text = str(in_f)
-        ET.SubElement(clip, "out").text = str(out_f)
-        key = str(src)
-        if key not in file_ids:  # define the <file> once, reference it thereafter
-            fid = file_ids[key] = f"file{len(file_ids) + 1}"
-            fe = ET.SubElement(clip, "file", id=fid)
-            ET.SubElement(fe, "name").text = Path(src).name
-            ET.SubElement(fe, "pathurl").text = Path(src).resolve().as_uri()
-            rate_el(fe, fps)
-            sc = ET.SubElement(ET.SubElement(ET.SubElement(fe, "media"), "video"), "samplecharacteristics")
-            ET.SubElement(sc, "width").text = str(w)
-            ET.SubElement(sc, "height").text = str(h)
-        else:
-            ET.SubElement(clip, "file", id=file_ids[key])
+        nframes = max(1, round((ce - cs) * base))
+        own = [(f"clip{i}" + (f"a{k}" if k else ""), k) for k in range(1 + min(channels, n))]
+        for _id, k in own:
+            filled[k] += 1
+        for cid, k in own:
+            clip = ET.SubElement(tracks[k], "clipitem", id=cid)
+            put(clip, name=text or stem, duration=round(dur * fps) if dur else out_f - in_f)      # of the whole file: that far a cut can be pulled
+            rate_el(clip, fps)
+            put(clip, start=tl, end=tl + nframes, **{"in": in_f, "out": out_f})
+            known = str(src) in file_ids
+            fe = ET.SubElement(clip, "file", id=file_ids.setdefault(str(src), f"file{len(file_ids) + 1}"))
+            if not known:  # define the <file> once, reference it thereafter
+                put(fe, name=Path(src).name, pathurl=Path(src).resolve().as_uri())
+                rate_el(fe, fps)
+                if dur:
+                    put(fe, duration=round(dur * fps))
+                inside = ET.SubElement(fe, "media")
+                put(deep(inside, "video", "samplecharacteristics"), width=w, height=h)
+                if n:
+                    sound = ET.SubElement(inside, "audio")
+                    put(ET.SubElement(sound, "samplecharacteristics"), depth=16, samplerate=48000)
+                    put(sound, channelcount=n)
+            if k:
+                put(ET.SubElement(clip, "sourcetrack"), mediatype="audio", trackindex=k)
+            for other, j in own if len(own) > 1 else ():      # moved or cut together
+                put(ET.SubElement(clip, "link"), linkclipref=other, mediatype="audio" if j else "video", trackindex=j or 1, clipindex=filled[j])
         tl += nframes
-    dur_el.text = str(tl)
+    seq.find("duration").text = str(tl)
 
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     ET.ElementTree(xmeml).write(str(out), encoding="utf-8", xml_declaration=True)
 
+
+ROOM = 5.0  # seconds more on both sides of a moment that was loaded for a timeline: its cut can be moved
+
+
+def with_room(cs, ce, duration, gaps):
+    """The moment and ROOM around it, as far as the stream goes and up to what the site keeps to itself."""
+    a, b = max(0.0, cs - ROOM), ce + ROOM
+    if duration:
+        b = max(ce, min(b, float(duration)))
+    for x, y in gaps:
+        a, b = max(a, y) if y <= cs else a, min(b, x) if x >= ce else b
+    return a, b
+
+
+def file_name(n, text):
+    """The name of the n-th moment as a file, one that every system takes."""
+    plain = " ".join("".join(" " if ch in '<>:"/\\|?*%' or not ch.isprintable() else ch for ch in text).split())
+    return f"{n:02d} {plain[:60].strip(' .')}".strip() + ".mp4"
 
 
 # ---------- DB clip collection (M4) ------------------------------------------
@@ -425,10 +476,20 @@ def cmd_super(conn, cfg, root, args, ytdlp="yt-dlp"):
         return
 
     ext = Path(args.out).suffix.lower()
-    local_only = args.local_only or ext in (".edl", ".xml")
-    if ext in (".edl", ".xml") and not args.local_only:
+    local_only = args.local_only or ext == ".edl"
+    if ext == ".edl" and not args.local_only:
         print(f"note: {ext} references original VODs - videos without a local file "
               f"are skipped (no clip fetch)", file=sys.stderr)
+
+    from . import takeout
+
+    def window(yid, cs, ce, duration):
+        """(from, to) in the stream of what a clip shows, and the whole seconds to load for it."""
+        lo, hi = cs, ce
+        if ext == ".xml":
+            hidden = conn.execute("SELECT cuts, held FROM videos WHERE youtube_id=?", (yid,)).fetchone()
+            lo, hi = with_room(cs, ce, duration, json.loads(takeout.spans(*hidden) or "[]"))
+        return lo, hi, *fetch_mod.clip_window(lo, hi, duration)
 
     # resolve each video: local VOD wins; else plan a cache lookup / fetch
     plans, skipped = [], 0  # (yid, ranges, src|None, duration); src=None -> clip cache
@@ -470,7 +531,7 @@ def cmd_super(conn, cfg, root, args, ytdlp="yt-dlp"):
             if src is not None:
                 n_local += 1
             else:
-                a, b = fetch_mod.clip_window(cs, ce, duration)
+                *_, a, b = window(yid, cs, ce, duration)
                 if fetch_mod.clip_path(root, yid, a, b):
                     n_cached += 1
                 else:
@@ -525,13 +586,13 @@ def cmd_super(conn, cfg, root, args, ytdlp="yt-dlp"):
 
     # assemble final clips: local sources keep VOD-absolute times; fetched clips
     # span exactly [a, b] (--force-keyframes-at-cuts), so times shift by -a
-    clips = []
+    clips, moments = [], Path(args.out).with_name(Path(args.out).stem + " clips")
     for yid, ranges, src, duration in plans:
         for cs, ce, text in ranges:
             if src is not None:
                 clips.append((yid, src, cs, ce, text))
                 continue
-            a, b = fetch_mod.clip_window(cs, ce, duration)
+            lo, hi, a, b = window(yid, cs, ce, duration)
             clip = fetched.get((yid, a, b)) or fetch_mod.clip_path(root, yid, a, b)
             if clip is None:
                 continue  # fetch failed; already warned
@@ -547,6 +608,13 @@ def cmd_super(conn, cfg, root, args, ytdlp="yt-dlp"):
                       f"wrong; moved aside to {aside.name} and skipped (the next run "
                       f"fetches it again)", file=sys.stderr)
                 continue
+            if ext == ".xml":      # what YouTube sends (.webm) opens in no such program, and it reaches a second past what may be shown
+                moments.mkdir(parents=True, exist_ok=True)
+                own = moments / file_name(len(clips) + 1, text or f"{yid} {fmt_ts(cs).split('.')[0].replace(':', '.')}")
+                print(f"  {own.name}", file=sys.stderr)
+                extract(clip, lo - a, min(hi, b) - a, own)
+                clips.append((yid, own, cs - lo, min(ce, b) - lo, text))
+                continue
             clips.append((yid, clip, cs - a, min(ce, b) - a, text))
     if not clips:
         raise SystemExit("no clips could be resolved; nothing to cut")
@@ -561,8 +629,9 @@ def cmd_super(conn, cfg, root, args, ytdlp="yt-dlp"):
               file=sys.stderr)
     elif ext == ".xml":
         write_fcpxml(clips, args.out)
-        print(f"wrote {args.out} ({len(clips)} clips) - import into Premiere/Resolve/FCP",
-              file=sys.stderr)
+        print(f"wrote {args.out} ({len(clips)} clips) - import into Premiere/Resolve/FCP", file=sys.stderr)
+        if any(Path(c[1]).parent == moments for c in clips):
+            print(f"its videos are in {moments}: keep both together", file=sys.stderr)
     else:
         # mixed resolutions make the concat bake glitch - warn for ANY source mix
         # (local VODs x fetched clips included); .edl/.xml don't care

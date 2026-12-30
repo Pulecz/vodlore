@@ -28,7 +28,7 @@ from pathlib import Path
 import tomlkit
 from tomlkit.items import Array
 
-from . import archive, door, overrides, takeout, theme, translate
+from . import archive, diary, door, overrides, takeout, theme, translate
 from .door import Refused
 from .export import data_dir_resolver, site_colours
 from .subs import track_lang
@@ -46,7 +46,8 @@ SETTINGS = {
                 "hide_nights": (("site", "hide_nights"), True), "hold_minutes": (("site", "hold_minutes"), True), "hold_days": (("site", "hold_days"), 14),
                 "hold_returns": (("site", "hold_returns"), True),
                 "keep_removed": (("site", "keep_removed"), False)},
-    "looks": {"title": (("site", "title"), ""), "footer": (("site", "footer"), "")},
+    "looks": {"title": (("site", "title"), ""), "streamer": (("site", "streamer"), ""),
+              "streamer_page": (("site", "streamer_page"), ""), "footer": (("site", "footer"), "")},
     "visitors": {"play_here": (("features", "play_here"), True), "random": (("features", "random"), True),
                  "never_random": (("site", "never_random"), list(takeout.NEVER_RANDOM)),
                  "my_list": (("features", "my_list"), True), "suggest": (("features", "suggest"), True),
@@ -288,6 +289,16 @@ def checked(step, given):
             out[name] = _words(value, name)
         elif step == "looks" and name in ("title", "footer"):
             out[name] = _text(value, name, "This")
+        elif step == "looks" and name == "streamer":
+            out[name] = _text(value, name, "This")
+            if len(out[name]) > 60 or not out[name].isprintable():
+                raise Refused(422, "One name of at most 60 letters.", name)
+        elif step == "looks" and name == "streamer_page":
+            out[name] = _text(value, name, "This")
+            if out[name] and not diary.OUTSIDE_RE.fullmatch(out[name]):
+                raise Refused(422, "An address begins with https://.", name)
+            if out[name] and not given.get("streamer"):
+                raise Refused(422, "Their name is needed, too: it is what leads there.", "streamer")
         elif step == "looks" and name == "accent":
             if not isinstance(value, str) or not theme.HEX_RE.fullmatch(value):
                 raise Refused(422, "A colour looks like #4ea1ff.", name)

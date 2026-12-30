@@ -73,8 +73,8 @@ function svgElem(tag, attrs = {}) {
 
 // An SVG map of `bbox`: land, then one path per trip. Returns {svg, project, path} so a page
 // can draw on top. A trip drawn smaller than 14 px gets a ring, or nobody would see it.
-function miniMap({ width, height, bbox, land, trips, chosen, label, onTrip }) {
-  const project = fitBox(bbox, width, height, 24);
+function miniMap({ width, height, bbox, land, trips, chosen, label, onTrip, pad = 24 }) {
+  const project = fitBox(bbox, width, height, pad);
   const svg = svgElem("svg", { viewBox: `0 0 ${width} ${height}`, role: "img",
     "aria-label": label, class: "minimap" });
   const path = (lines, close) => lines.map((line) =>

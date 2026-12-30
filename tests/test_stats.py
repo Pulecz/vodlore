@@ -122,6 +122,14 @@ def test_a_year_without_captions_is_not_a_silent_one(arch):
     assert years["2023"] == (0, 0.0) and years["2024"][0] > 0 and years["2024"][1] == 4.0
 
 
+def test_no_week_has_more_hours_than_a_week():
+    """A stream of nine days filled the week it began in with 217 hours; the same cases are in tests/js."""
+    hours = {"2024-01-06": 217, "2024-01-20": 5, "2024-02-26": 30}
+    out = {w: s / 3600 for w, s in stats.weeks_of({d: h * 3600 for d, h in hours.items()}).items()}
+    assert out == {"2024-0": 48, "2024-2": 5 + 1, "2024-8": 30}, "a week in which none began opens no list"
+    assert stats.weeks_of({}) == {} and max(stats.weeks_of({f"2024-01-0{d}": 90 * 3600 for d in range(1, 8)}).values()) == 168 * 3600
+
+
 def test_the_weeks_are_the_calendars_weeks():
     assert [stats.week_of(d) for d in ("2024-01-01", "2024-01-07", "2024-01-08", "2024-12-31")] == [
         "2024-0", "2024-0", "2024-1", "2024-52"]

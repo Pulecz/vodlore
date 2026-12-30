@@ -1,16 +1,19 @@
-"""The game "Which country is this?" (T-108, T-149, D-197), played in a browser on an archive of its own.
-Which ten come has its tests in test_guess_days.py, how far a tap is from a country in tests/js/wordlib.test.js."""
+"""The game "Which country is this?" (T-108, T-149, T-160, D-197, D-204), played in a browser on two archives of its own:
+one without a picture of the earth, which has the flat map, and one with it, which has the globe. Which ten come has its
+tests in test_guess_days.py, how far a tap is from a country in tests/js/wordlib.test.js."""
 
+import contextlib
 import datetime
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-from tests.helpers import give_pictures, seed_archive
+from tests.helpers import give_pictures, raster_pmtiles, seed_archive
 from tests.test_browser import _served, altered, assert_clean, browser, goto, page  # noqa: F401  (fixtures)
 from tests.test_every_page import told
-from vodlore import export, indexer, places
+from vodlore import export, frames, indexer, places, satellite, tiles
 
 pytestmark = pytest.mark.browser
 KO = json.loads(Path("site/lang/ko.json").read_text(encoding="utf-8"))
@@ -21,6 +24,19 @@ NAMES = {"NO": "Norway", "CH": "Switzerland", "DE": "Germany", "JP": "Japan", "K
 
 @pytest.fixture(scope="module")
 def guess_site(tmp_path_factory):
+    with _game(tmp_path_factory) as s:
+        yield s
+
+
+@pytest.fixture(scope="module")
+def globe_site(tmp_path_factory):
+    """The same with a picture of the earth, green all over, and with three pictures of the place for each stream."""
+    with _game(tmp_path_factory, globe=True) as s:
+        yield s
+
+
+@contextlib.contextmanager
+def _game(tmp_path_factory, globe=False):
     """Twelve streams that can be asked, and four that cannot: in two countries, too young for its
     place to be told, without a picture, only passed through. Every title names its country."""
     root, cfg, conn = seed_archive(tmp_path_factory.mktemp("arch") / "arch")
@@ -29,11 +45,24 @@ def guess_site(tmp_path_factory):
     for yid, codes, date in asked + others:
         conn.execute("INSERT INTO videos (youtube_id, title, duration, stream_date, subs_status) VALUES (?,?,3600,?,'none')",
                      (yid, f"Secret of {NAMES[codes[0]]} {yid}", date))
+    conn.execute("INSERT INTO collections (slug, title, kind) VALUES ('fjords', 'The fjords', 'trip')")
+    conn.execute("INSERT INTO video_collections (video_id, collection_id) SELECT v.id, c.id FROM videos v, collections c WHERE v.youtube_id GLOB 'no0*' AND c.slug='fjords'")
+    conn.execute("INSERT INTO towns (video_id, country, name, lat, lon) SELECT id, 'NO', 'Bergen', 60.39, 5.32 FROM videos WHERE youtube_id GLOB 'no0*'")
     conn.commit()
     for yid, codes, _ in asked + others:
         for code in codes:
             places.add(conn, root, code, [yid])
     give_pictures(root, *[y for y, *_ in asked + others if y != "nopicture01"])
+    if globe:
+        (root / tiles.TILES).mkdir(parents=True)
+        (root / tiles.TILES / satellite.NAME).write_bytes(raster_pmtiles((20, 140, 60)))
+        conn.executemany("INSERT INTO chapters (video_id, seq, t, title) SELECT id, ?, ?, ? FROM videos WHERE youtube_id=?",
+                         [(i, t, f"Exploring the {name}", y) for y, *_ in asked for i, (t, name) in enumerate(zip(SECONDS, ("Old Pier Market", "Stone Castle", "Kelp Beach"), strict=True))])
+        conn.commit()
+        (root / frames.DIR).mkdir(parents=True, exist_ok=True)
+        for y, *_ in asked:
+            for t in SECONDS:
+                (root / frames.DIR / f"{y}_{t}.jpg").write_bytes((root / "data/pictures" / f"{y}.jpg").read_bytes())
     cfg.site = {"title": "The Slow Road"}
     indexer.index(conn, cfg, root, now=1_769_947_200)         # 1 February 2026
     export.export(conn, cfg, root, today=datetime.date(2026, 2, 1))
@@ -43,6 +72,8 @@ def guess_site(tmp_path_factory):
 
 
 FAR = (-60.0, -10.0)          # in Brazil
+SECONDS = (300, 1800, 3300)   # of the pictures of the place, one in each third
+STILL = "(q) => { const m = document.querySelector(q)?.map; return Boolean(m && m.loaded() && !m.isMoving()); }"
 
 
 def opened(page, site, day="2026-02-01", path="guess.html", hour=12):  # noqa: F811
@@ -51,9 +82,48 @@ def opened(page, site, day="2026-02-01", path="guess.html", hour=12):  # noqa: F
     page.locator("#guess-map .world").wait_for()
 
 
+def globe(page, site, day="2026-02-01", hour=12):  # noqa: F811
+    page.emulate_media(reduced_motion="reduce")                 # the camera jumps, so a tap finds its place at once
+    page.clock.set_fixed_time(f"{day}T{hour:02}:00:00Z")
+    goto(page, site, "guess.html")
+    page.wait_for_function(STILL, arg="#guess-map")
+
+
+def on_globe(page, lon, lat):  # noqa: F811
+    """Where that place is on the screen."""
+    return page.evaluate("""(p) => { const e = document.getElementById('guess-map'), at = e.map.project(p), box = e.getBoundingClientRect();
+      return [at.x + box.x, at.y + box.y]; }""", [lon, lat])
+
+
+def turned_to(page, lon, lat):  # noqa: F811
+    page.evaluate("(p) => document.getElementById('guess-map').map.jumpTo({ center: p })", [lon, lat])
+
+
+def tap_globe(page, lon, lat):  # noqa: F811
+    turned_to(page, lon, lat)
+    page.mouse.click(*on_globe(page, lon, lat))
+
+
+def answer_globe(page, lon, lat):  # noqa: F811
+    tap_globe(page, lon, lat)
+    page.locator("#guess-sure").click()
+    page.locator("#guess-told").wait_for()
+
+
+def play_globe(page, site, right=10):  # noqa: F811
+    seen = []
+    for n in range(10):
+        yid, code = question(page, site)
+        seen.append(yid)
+        answer_globe(page, *(AT[code] if n < right else FAR))
+        page.locator("#guess-told button.do-it").click()
+    page.wait_for_function(STILL, arg="#guess-world .maplibregl-map")
+    return seen
+
+
 def question(page, site):  # noqa: F811
     """(youtube id, code of its country) of the picture that is shown."""
-    vid = page.locator("#guess-picture img").get_attribute("data-v")
+    vid = page.locator("#guess-picture img").first.get_attribute("data-v")
     yid = page.evaluate("(id) => fetch('data/videos.json').then((r) => r.json()).then((v) => v[id].yt)", vid)
     return yid, site["asked"][yid]
 
@@ -82,34 +152,46 @@ def play(page, site, right=10):  # noqa: F811
     return seen
 
 
+def played(page, km=2000):  # noqa: F811
+    """All ten of the day are answered, as the page itself writes it down: ten rounds on the globe take 15 s without a graphics card."""
+    page.evaluate("""async (km) => { const g = await (await fetch('data/guess.json')).json(), today = guessToday(g, Date.now());
+      keep('guess', { d: today.day, a: Object.fromEntries(today.ten.map(({ id }) => [id, [-60, -10, km, guessPoints(km)]])) }); }""", km)
+
+
 def marks(page, where="#guess-marks"):  # noqa: F811
     return page.evaluate("(q) => [...document.querySelectorAll(`${q} i`)].map((i) => i.className)", where)
 
 
 def test_a_round(page, guess_site):  # noqa: F811
     opened(page, guess_site)
-    assert page.inner_text("#guess-when") == "1 February, the same ten for everybody"
+    assert page.inner_text("#guess-head .quiet") == "1 February, 1 of 10" and "The nearer, the more points." in page.inner_text("#guess-how")
     assert marks(page) == ["here"] + [""] * 9 and page.inner_text("#guess-sum") == "0 points"
     seen = play(page, guess_site, right=7)
     assert len(set(seen)) == 10 and set(seen) <= set(guess_site["asked"]), "each once, and none that cannot be asked"
-    assert marks(page, "#guess-all") == ["good"] * 7 + ["bad"] * 3
-    assert page.locator("#guess-all").get_attribute("aria-label") == "7 in the right country, 0 near it, 3 far away, 0 to go"
+    assert marks(page) == ["good"] * 7 + ["bad"] * 3 and page.locator("#guess-marks").get_attribute("aria-label") == "7 in the right country, 0 near it, 3 far away, 0 to go"
+    assert page.inner_text("#guess-day") == "Which country is this? 1 February, the same ten for everybody"
     score = page.inner_text("#guess-score")
     assert 700 <= int(score) < 720 and page.inner_text("#guess-of") == "of 1,000 points"
     line = page.inner_text("#guess-line").split("\n")
-    assert line[0] == "The Slow Road, which country is this? 1 February" and line[1] == "\U0001F7E9" * 7 + "\u2B1B" * 3
-    assert line[2] == f"{score} of 1,000 points" and line[3].endswith("/guess.html") and len(line) == 4
+    assert line[0] == "The Slow Road, which country is this? 1 February" and line[1] == " ".join(["100\U0001F3AF"] * 5)
+    rest = [int(x.rstrip("\U0001F3AF\U0001F9CA")) for x in line[2].split()]
+    assert rest[:2] == [100, 100] and all(x < 25 for x in rest[2:]) and line[2].count("\U0001F9CA") == 3 and sum(rest) + 500 == int(score), "the sum of what is there"
+    assert line[3] == f"{score} of 1,000 points" and line[4].endswith("/guess.html") and len(line) == 5
     ten = page.locator("#guess-ten li")
     assert ten.count() == 10 and ten.nth(3).locator("b").inner_text() == "4" and ten.nth(3).locator("strong").inner_text() == NAMES[guess_site["asked"][seen[3]]]
-    assert seen[3] in ten.nth(3).locator("a").get_attribute("href") and ten.nth(3).locator(".side-meta").inner_text() == "100 points"
-    assert " km away, " in ten.nth(9).locator(".side-meta").inner_text()
-    assert page.locator("#guess-box").is_hidden() and page.locator("#guess-head").is_hidden() and page.get_by_text("Another ten").count() == 0
+    for i, yid in enumerate(seen):                                      # what it was: country, points, title, day; town and trip where they are known
+        said, code, north = ten.nth(i).inner_text(), guess_site["asked"][yid], guess_site["asked"][yid] == "NO"
+        assert NAMES[code] in said and f"Secret of {NAMES[code]} {yid}" in said and ("4 March 2025 - Bergen - The fjords" if north else "4 March 2025") in said, said
+        assert ("Bergen" in said, "The fjords" in said, " km away" in said, "100 \U0001F3AF" in said) == (north, north, i > 6, i < 7)
+        assert all(yid in a.get_attribute("href") for a in ten.nth(i).locator("a:not([href^='trip'])").all())
+    assert page.locator("#guess-stage").is_hidden() and page.locator("#guess-world").is_hidden() and page.get_by_text("Another ten").count() == 0
     assert page.inner_text("#guess-next") == "The next ten come in 12 hours, for everybody at the same moment."
     page.reload()
     page.locator("#guess-ten li").first.wait_for()
     assert page.inner_text("#guess-score") == score, "the day is played"
     opened(page, guess_site, day="2026-02-02", hour=0)
     assert marks(page) == ["here"] + [""] * 9 and page.inner_text("#guess-when").startswith("2 February")
+    assert not [u for u in page.log["requests"] if "/vendor/" in u], "the map library is 1 MB, and nothing here needs it"
     assert_clean(page)
 
 
@@ -130,15 +212,15 @@ def test_the_same_ten_for_everybody(browser, guess_site):  # noqa: F811
 def test_the_nearer_the_more_points(page, guess_site):  # noqa: F811
     opened(page, guess_site)
     yid, code = question(page, guess_site)
-    assert page.locator("#guess-sure").is_disabled(), "no pin, no answer"
+    assert page.locator("#guess-sure").is_hidden(), "no pin, no answer"
     tap(page, *FAR)
     lon, lat = AT[code]
     tap(page, lon, lat - 25 if code in ("NO", "CH", "DE") else lat - 20)
     page.locator("#guess-sure").click()
-    told = page.locator("#guess-told .guess-line").inner_text()
-    points = int(told.split(".")[1].split()[0])
-    assert 20 < points < 95 and told.startswith(f"It is {NAMES[code]}.") and " km away" in told
-    assert page.inner_text("#guess-sum") == f"{points} points" and page.inner_text("#guess-said").startswith(f"It is {NAMES[code]}. {points} points")
+    told = page.inner_text("#guess-told")
+    points = int(page.inner_text("#guess-told .got b"))
+    assert 20 < points < 95 and page.inner_text("#guess-told h3") == f"It is {NAMES[code]}" and re.search(r"Your pin is in (the sea|[A-Z][\w. ]+), [\d,]+ km from the (border|country)\.", told), told
+    assert page.inner_text("#guess-sum") == f"{points} points" and page.inner_text("#guess-said").startswith(f"It is {NAMES[code]}. {points} points. Your pin")
     assert page.locator("#guess-map .there").first.is_visible()
     way = page.locator("#guess-map .way").evaluate("(w) => [getComputedStyle(w).display, w.getTotalLength()]")
     assert way[0] == "inline" and way[1] > 20, "is_visible() says no to a line that goes straight down: its box has no width"
@@ -155,10 +237,11 @@ def test_the_title_comes_after_the_answer(page, guess_site):  # noqa: F811
         assert "Secret" not in page.content() and yid not in page.content(), "it would give the answer away"
         assert not any(name in page.content() for name in NAMES.values()), "and so would a name on the map"
         answer(page, *AT[code])
-        title = page.locator("#guess-told a")
+        title = page.locator("#guess-told a.guess-title")
         assert title.inner_text().startswith(f"Secret of {NAMES[code]}") and yid in title.get_attribute("href")
-        assert page.inner_text("#guess-told .side-meta") == "4 March 2025"
-        assert page.locator("#guess-told .guess-line").inner_text().replace("\n", " ").startswith(f"Right, {NAMES[code]}. 100 points")
+        assert page.inner_text("#guess-told .guess-stream .quiet") == ("4 March 2025 - Bergen - The fjords" if code == "NO" else "4 March 2025")
+        assert page.inner_text("#guess-told h3") == f"Right, {NAMES[code]}" and page.inner_text("#guess-told .got").split() == ["100", "points"]
+        assert re.search(r"right country, [\d,]+ km from Bergen\." if code == "NO" else r"right country\.", page.inner_text("#guess-told"))
         page.locator("#guess-told button.do-it").click()
 
 
@@ -258,29 +341,38 @@ def test_the_next_ten_are_there_while_the_page_is_open(page, guess_site):  # noq
     assert page.inner_text("#guess-when").startswith("2 February") and marks(page)[0] == "here"
 
 
-@pytest.mark.parametrize("width", [1600, 1100, 760, 600, 480, 390, 320])
-def test_what_is_pressed_is_on_the_screen(browser, guess_site, width):  # noqa: F811
+@pytest.mark.parametrize("width", [1600, 1100, 760, 600, 390, 320])
+@pytest.mark.parametrize("round_", [False, True], ids=["flat", "globe"])
+def test_what_is_pressed_is_on_the_screen(browser, guess_site, globe_site, width, round_):  # noqa: F811
     ctx = browser.new_context(viewport={"width": width, "height": 844}, locale="ko-KR", is_mobile=width < 500)
     pg = ctx.new_page()
-    opened(pg, guess_site)
+    pg.log = {"requests": [], "failed": [], "console": [], "errors": []}
+    (globe if round_ else opened)(pg, globe_site if round_ else guess_site)
+    answered = answer_globe if round_ else answer
 
     def inside(what):
         box = pg.locator(what).bounding_box()
         assert box["x"] >= 0 and box["x"] + box["width"] <= width and box["y"] + box["height"] <= 844, (what, box)
     inside("#guess-map")
+    inside("#guess-ask")
+    inside("#guess-picture")
+    (tap_globe if round_ else tap)(pg, *FAR)
     inside("#guess-sure")
     assert pg.inner_text("#guess-head h2") == KO["Which country is this?"]
-    answer(pg, *FAR)
+    answered(pg, *FAR)
     inside("#guess-told .do-it")
     inside("#guess-picture")
     assert pg.evaluate("scrollY") == 0, "nothing jumps"
     assert pg.evaluate("document.documentElement.scrollWidth") == width
+    played(pg)
     pg.locator("#guess-told .do-it").click()
-    play_rest = pg.locator("#guess-told button.do-it")
-    for _ in range(9):
-        answer(pg, *FAR)
-        play_rest.click()
+    pg.reload()
+    pg.locator("#guess-ten li").first.wait_for()
+    if width <= 720:
+        assert pg.locator("#guess-ten li:visible").count() == 5
+        pg.locator("#guess-more").click()
     pg.locator("#guess-ten li").nth(9).wait_for()
+    assert pg.locator("#guess-more").is_hidden()
     assert pg.evaluate("document.documentElement.scrollWidth") == width
     ctx.close()
 
@@ -303,10 +395,9 @@ def test_the_way_to_it(page, guess_site):  # noqa: F811
     goto(page, guess_site, "index.html")
     card = page.get_by_role("link", name="Which country is this?")
     card.wait_for()
-    first = card.locator("img").get_attribute("src")
+    assert page.locator(".door", has=card).locator("img").evaluate("(e) => e.decode().then(() => [e.getAttribute('src'), e.naturalWidth])") == ["globe.jpg", 640]
     card.click()
     page.locator("#guess-map .world").wait_for()
-    assert page.locator("#guess-picture img").get_attribute("src") == first, "the picture of the card is the first question"
     assert page.locator("nav [aria-current]").inner_text() == "Map"
 
 
@@ -316,10 +407,10 @@ def test_without_a_game(page, guess_site):  # noqa: F811
         goto(page, guess_site, "index.html")
         page.locator("#videos > li").first.wait_for()
         page.wait_for_load_state("networkidle")
-        assert page.locator("#guess-card").is_hidden()
+        assert page.locator(".door", has_text="Which country is this?").count() == 0
         goto(page, guess_site, "guess.html")
         page.get_by_text("There is no game here").wait_for()
-        assert page.locator("#guess-box").is_hidden() and page.locator("#guess-head").is_hidden()
+        assert page.locator("#guess-stage").is_hidden() and page.locator("#guess-end").is_hidden()
         page.keyboard.press("Enter")
     altered(page, guess_site, "meta", lambda m: m | {"features": {"guess": False}})
     none()
@@ -327,3 +418,156 @@ def test_without_a_game(page, guess_site):  # noqa: F811
     altered(page, guess_site, "meta", lambda m: {k: v for k, v in m.items() if k != "guess"})
     none()
     assert_clean(page)
+
+
+# --- the globe (D-204) ----------------------------------------------------------------------------
+
+def test_a_round_on_the_globe(page, globe_site):  # noqa: F811
+    """The same taps give the same points as on the flat map, and the result is on a flat map with ten numbers."""
+    globe(page, globe_site)
+    assert "Tap the globe where this was" in page.inner_text("#guess-how") and page.locator("#guess-sure").is_hidden()
+    assert "NASA Blue Marble" in page.inner_text("#guess-credit") and page.locator("#guess-map .world").count() == 0
+    seen = play_globe(page, globe_site, right=7)
+    assert len(set(seen)) == 10 and marks(page) == ["good"] * 7 + ["bad"] * 3
+    line = page.inner_text("#guess-line").split("\n")
+    assert line[1] == " ".join(["100\U0001F3AF"] * 5) and 700 <= int(page.inner_text("#guess-score")) < 720
+    numbers = page.locator("#guess-world .number")
+    assert numbers.evaluate_all("(all) => all.map((b) => b.textContent)") == [str(n + 1) for n in range(10)]
+    boxes = numbers.evaluate_all("(all) => all.map((b) => { const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.width]; })")
+    near = min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** .5 for i, a in enumerate(boxes) for b in boxes[:i])
+    assert near > boxes[0][2] - 1, "no number lies over another one"
+    whole = page.evaluate("document.querySelector('#guess-world .maplibregl-map').map.getZoom()")
+    page.locator("#guess-ten li").nth(8).get_by_role("button").click()
+    page.wait_for_function(STILL, arg="#guess-world .maplibregl-map")
+    assert page.locator("#guess-ten li.on b, #guess-ten li.on button").first.inner_text() == "9" and numbers.nth(8).get_attribute("aria-pressed") == "true"
+    page.get_by_role("button", name="Show the whole map").click()
+    page.wait_for_function(STILL, arg="#guess-world .maplibregl-map")
+    assert page.locator("#guess-ten li.on").count() == 0 and page.evaluate("document.querySelector('#guess-world .maplibregl-map').map.getZoom()") == whole
+    page.reload()
+    page.wait_for_function(STILL, arg="#guess-world .maplibregl-map")
+    assert page.locator("#guess-map canvas").count() == 0, "a day that is played needs no globe"
+    assert_clean(page)
+
+
+@pytest.mark.parametrize("asked", ["NO", "CH", "JP"])
+def test_the_answer_on_the_globe(page, globe_site, asked):  # noqa: F811
+    """The country is filled, a dashed way leads there, and all of it lies beside the panel. Without a known town there is no dot."""
+    altered(page, globe_site, "guess", lambda g: g | {"days": [sorted(d, key=lambda q: q[1] != asked) for d in g["days"]]})
+    globe(page, globe_site)
+    lon, lat = AT[asked]
+    pin, town = [lon - 40, lat], [5.32, 60.39]
+    # what is drawn at a place; the library cannot say it for the whole globe
+    drawn = """([p, layer]) => { const m = document.getElementById('guess-map').map; const { x, y } = m.project(p);
+      return m.queryRenderedFeatures([[x - 8, y - 8], [x + 8, y + 8]], { layers: [layer] }).length; }"""
+    tap_globe(page, *pin)
+    page.locator("#guess-sure").click()
+    page.wait_for_function(drawn, arg=[[lon, lat], "right"])
+    page.wait_for_function(STILL, arg="#guess-map")
+    assert page.evaluate(drawn, [pin, "pins"]) == 1 and page.evaluate(drawn, [town, "places"]) == (asked == "NO")
+    end = town if asked == "NO" else page.evaluate("(p) => landShapes().then((l) => landGap(p[0], l.get(p[1]).rings).at)", [pin, asked])
+    assert page.evaluate(drawn, [page.evaluate("([a, b]) => greatCircle(a, b, 48)[24]", [pin, end]), "ways"]) > 0
+    panel = page.locator("#guess-panel").bounding_box()
+    for at in (pin, [lon, lat]):
+        x, y = on_globe(page, *at)
+        assert panel["x"] + panel["width"] < x < page.viewport_size["width"] and 47 < y < page.viewport_size["height"], "in sight, and not under the panel"
+    page.mouse.click(x, y)
+    assert page.evaluate(drawn, [pin, "pins"]) == 1 and page.locator("#guess-sure").is_hidden(), "it is answered"
+    page.locator("#guess-told button.do-it").click()
+    page.wait_for_function(f"(a) => !({drawn})(a)", arg=[pin, "pins"])                       # the next one begins with nothing on it
+    assert page.evaluate(drawn, [[lon, lat], "right"]) == 0
+    assert_clean(page)
+
+
+def test_beside_the_globe_is_no_answer(page, globe_site):  # noqa: F811
+    globe(page, globe_site)
+    box = page.locator("#guess-map").bounding_box()
+    page.mouse.click(box["x"] + box["width"] - 12, box["y"] + box["height"] - 60)
+    assert page.locator("#guess-sure").is_hidden()
+    x, y = on_globe(page, 12, 30)
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 200, y, steps=4)
+    page.mouse.up()
+    assert page.locator("#guess-sure").is_hidden(), "a drag turns it"
+    assert page.evaluate("document.getElementById('guess-map').map.getCenter().lng") > 30
+
+
+def test_the_globe_by_keyboard(page, globe_site):  # noqa: F811
+    globe(page, globe_site)
+    middle = "() => { const c = document.getElementById('guess-map').map.getCenter(); return [c.lng, c.lat]; }"
+    page.locator("#guess-map").focus()
+    first = page.evaluate(middle)
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("ArrowUp")
+    lon, lat = page.evaluate(middle)
+    assert lon > first[0] + 3 and lat > first[1] + 3 and page.locator("#guess-sure").is_hidden()
+    page.keyboard.press("Shift+ArrowRight")
+    assert lon < page.evaluate(middle)[0] < lon + 3, "Shift turns it a little"
+    page.keyboard.press("Enter")
+    assert page.locator("#guess-sure").is_visible() and page.locator("#guess-told").is_hidden(), "the first Enter sets the pin"
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    assert page.locator("#guess-told").is_hidden(), "the globe was turned: the pin moves to the new middle"
+    page.keyboard.press("Enter")
+    page.locator("#guess-told").wait_for()
+    kept = page.evaluate("JSON.parse(localStorage[Object.keys(localStorage).find((k) => k.includes('guess'))]).a")
+    assert len(kept) == 1
+    page.keyboard.press("Enter")
+    page.locator("#guess-told").wait_for(state="hidden")
+    assert page.evaluate("document.activeElement.id") == "guess-map"
+
+
+def test_pictures_of_the_place(page, globe_site):  # noqa: F811
+    """Three of them, the first one large; a press changes two. The answer plays from the first one's second."""
+    globe(page, globe_site)
+    shown = "() => [...document.querySelectorAll('#guess-picture img')].map((i) => i.getAttribute('src').split('_')[1])"
+    assert page.evaluate(shown) == [f"{t}.jpg" for t in SECONDS]
+    large, small = page.locator("#guess-picture > *").first.bounding_box(), page.locator("#guess-picture > *").nth(1).bounding_box()
+    assert large["width"] > small["width"] * 1.9
+    page.locator("#guess-picture button").nth(1).click()
+    assert page.evaluate(shown) == [f"{SECONDS[n]}.jpg" for n in (2, 1, 0)]
+    asked = {u.split("/")[-1] for u in page.log["requests"] if "/pictures/at/" in u}
+    page.wait_for_load_state("networkidle")
+    asked = {u.split("/")[-1] for u in page.log["requests"] if "/pictures/at/" in u}
+    assert len(asked) == 6, "those of the next question are there in advance"
+    yid, _ = question(page, globe_site)
+    answer_globe(page, *FAR)
+    assert page.locator("#guess-told a.guess-title").get_attribute("href").endswith(f"{yid}?t={SECONDS[0]}")
+    assert page.locator("#guess-picture > *:visible").count() == 1
+    assert_clean(page)
+
+
+def test_a_browser_that_cannot_draw_the_globe_has_the_flat_map(page, globe_site):  # noqa: F811
+    page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null;")
+    opened(page, globe_site)
+    assert "Tap on the map" in page.inner_text("#guess-how") and set(page.evaluate("document.body.className").split()) == {"flat", "guessing"}
+    _, code = question(page, globe_site)
+    answer(page, *AT[code])
+    assert page.inner_text("#guess-told .got b") == "100"
+    assert not [u for u in page.log["requests"] if "/vendor/" in u or ".pmtiles" in u]
+    assert_clean(page)
+
+
+def test_no_number_of_the_result_lies_on_another(page, globe_site):  # noqa: F811
+    """Three streams of one country: their numbers move apart, across a corner as well."""
+    globe(page, globe_site)
+    played(page)
+    page.reload()
+    page.wait_for_function(STILL, arg="#guess-world .maplibregl-map")
+    over = page.evaluate("""() => { const all = [...document.querySelectorAll('#guess-world .number')].map((b) => b.getBoundingClientRect());
+      return all.flatMap((a, i) => all.slice(0, i).map((b) => [Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)]))
+        .filter(([x, y]) => x > 0.5 && y > 0.5); }""")
+    assert page.locator("#guess-world .number").count() == 10 and over == []
+
+
+def test_a_screen_reader_can_play_the_globe(page, globe_site):  # noqa: F811
+    found = {}
+    globe(page, globe_site)
+    told(page, found, "a question")
+    answer_globe(page, *FAR)
+    told(page, found, "an answer")
+    played(page)
+    page.reload()
+    page.wait_for_function(STILL, arg="#guess-world .maplibregl-map")
+    told(page, found, "the result")
+    assert not found, json.dumps(found, indent=1)

@@ -323,6 +323,7 @@ ctx_pad = 1.5           # seconds around a hit in `vodlore search`
 [site]                  # white-label: ALL branding comes from here
 title = "..."
 # footer = "..."
+# streamer = "Mara"    # whose streams these are, with streamer_page = "https://..." (D-202)
 # made_by = "Sam"      # whom to tell when something should go (D-149)
 # [site.colors]         # any page colour by token name, both themes (D-078)
 # accent = "#4ea1ff"    # one theme: [site.colors.dark] / [site.colors.light]
@@ -531,8 +532,8 @@ stays out of scope):
    catches it -> re-index -> affected word pages re-export. (M2-M3)
 5. **Clip hunt**: mod asks "when did they say X in Iceland" -> words page, word x
    collection facet -> moment permalink; editor wants a compilation -> `super
-   "X" --collection river-2025 -o cut.xml` -> NLE cull, no re-encode, no VODs on
-   disk (clip fetch). (M3/M4)
+   "X" --collection river-2025 -o cut.xml` -> NLE cull, no VODs on disk (clip fetch,
+   each moment a file of its own beside the timeline, D-210). (M3/M4)
 6. **Deleted VOD**: discover stamps `yt_removed_at`; the next export takes the video
    off the site, words and moments with it; the archive keeps everything, and it returns
    with the video or with `keep_removed` (D-104). Its media is never re-hosted (D-082).
@@ -940,7 +941,6 @@ site/data/
   pictures/<video_id>.jpg       # hard links to data/pictures/ (D-119); `pic: 1` in videos.json
   pictures/large/<video_id>.jpg # 1280 x 720, a few of them (D-150); `pic: 2`
   pictures/at/<video_id>_<second>.jpg   # a frame of that place or chosen moment (D-172); `at: 1`
-  world.json                    # the outlines for the small map of the first page (D-175), 9 KB gz
   country/<XX>.json             # what the page of a country shows (D-173): its outline, towns, places,
                                 #   unusual moments, wishes; one for each of the 237, 8 KB in the middle
   tokens/<video_id>.json        # per-video stream, fetched only where the moments of a
@@ -1151,8 +1151,9 @@ What is new leaves them alone. The numbers stay in the database, never beside th
 - **Cold vs hot path choice**: the index shard entry's count decides -
   `n <= 2000` -> fetch `words/<slug>.json`, else `words/<slug>/v.json` + pages.
   Shard and files come from the same export, so they can't disagree.
-- **Word / alternation**: index shard lookup (two-char shard name tried first,
-  one-char fallback) -> cold single file or hot `v.json`+pages;
+- **Word / alternation**: index shard lookup (`index` in meta.json lists the shards that
+  exist, by folder, so a page asks for no other; without the list it tries the two-char name
+  first) -> cold single file or hot `v.json`+pages;
   facets (year/collection) narrow which pages to fetch. Wordxyear and wordxcollection
   counts derive client-side from `v.json` + videos.json - no precomputed triples.
 - **Phrase (D-117)**: tokenize (wordlib.js mirrors the Tokenizer-section rule exactly) ->
@@ -1169,11 +1170,17 @@ What is new leaves them alone. The numbers stay in the database, never beside th
 
 ## 17. Site pages `[draft - v1 shell in M3]`
 
-- `index.html` - the first page (D-153). First the way to the goal (D-175, section 28).
-  Then, for somebody who has never seen the site: one sentence on what it is, how many
-  streams and words, one field, three texts to try, the year of the newest stream as a
-  picture with "Show it" and "Open the year", and three moments: those marked for a new
-  viewer, then the newest, each of another stream. *The field* searches titles and
+- `index.html` - the first page (D-153, D-206). First the way to the goal in one line
+  (D-175, section 28). Then, for somebody who has never seen the site: one sentence on what
+  it is, how many streams, one field and three texts to try; beside it *the newest stream*,
+  large: a press on its picture plays it, its title leads to YouTube, its trip to that day.
+  It is the last one of the newest day, and the list below begins with the next one.
+  *The doors* are up to three pictures that the archive fills by itself: the newest year
+  (its show is a link of its own there), the newest trip, the game; then one for each link
+  of the operator that has a picture. No picture stands there twice while there is another.
+  Three or more fill the line; one or two keep 480 px (round 12).
+  Beside the list stand three moments: those marked for a new viewer, then the newest, each
+  of another stream. *The field* searches titles and
   chapters (substring, accent-folded) while somebody types, and what was said. A single
   word gets its number from one index file, "boat was said 79 times in 12 videos", after
   a pause of a quarter of a second; Enter or "Show every place" opens the Words page
@@ -1188,21 +1195,35 @@ What is new leaves them alone. The numbers stay in the database, never beside th
   today's day in other years, and the stream calendar: one row a year, one square a
   week, 24 px high to press; a click filters to that week (D-079), a trip's weeks are
   edged. *In one column,* up to 1073 px, six streams come before the trips and the
-  calendar (on a tablet the map beside their names, T-083). On a phone the first stream
-  begins on the first screen and the three moments stand below the list; "Start here",
+  calendar (on a tablet the map beside their names, T-083). On a phone the newest stream
+  and the first doors are on the first screen, the way to the goal stands above the list
+  and the three moments below it; "Start here",
   "Calendar" and "Trips" jump there, "Filters" opens the rest, and a press down there
   scrolls back to the list (T-063).
 - `words.html` before a search - three examples to press (a word, a sentence, either of
   two), "Said most" and the confirmed words of each trip, all from the archive itself
-  (D-122, T-063).
+  (D-122, T-063), without the hotel words (D-196). A moment that stands in the line of the
+  one above it has no line of its own; the numbers count it. A search in other letters than
+  most streams are spoken in says so.
+- **Width:** lists and text end at 1,600 px. The map, a country and a year take the whole
+  screen (owner, 2026-12-30).
+- **Days** are "28 December 2026" (`longDay`); 2026-12-28 only where days stand under each
+  other in a list.
 - `words.html` - word/phrase/alternation search over the whole archive: a count per year
   as bars, moments newest first with the searched words marked, `Show more` in steps of
   200; a hot word's count comes from `v.json` and its moments load a year at a time.
   Facet filters: year, collection, language (`l=`, D-066; the same answer as
-  `search --lang`); a changed filter searches at once. The "On the route"
-  pane (T-028) places each occurrence along its trip day's line, from `trips.json`, as an
-  SVG without the map stack; dots nearer than 12 px are one. What cannot be placed is
-  counted and said; a hot word's moments load on a press.
+  `search --lang`); a changed filter searches at once.
+- `words.html`, many lines at once (D-209) `[built 2026-12-30: T-164]` - "Play them one
+  after another" plays the newest 50 of what is asked for, 8 seconds each, from 3 seconds
+  before the word; the row that plays is marked. A tick at a row and "Keep these" put the
+  rows into the visitor's own list (section 24). Before a search the page is a field, the
+  number of words and the examples that play (D-205), each from another stream where there
+  is one. On a phone the lines come first, two buttons lead down to the years and to the
+  route, and the filters open with a press.
+- `words.html`, the pane "On the route" (T-028) - places each occurrence along its trip
+  day's line, from `trips.json`, as an SVG without the map stack; dots nearer than 12 px
+  are one. What cannot be placed is counted and said; a hot word's moments load on a press.
 - **Look** (D-064, built by T-012): the house look (dark colours, 14 px system font) is
   the default for every page, with a light set for a viewer whose system asks for it.
   Every colour is a named token in the two theme blocks of `app.css`; `make check-site`
@@ -1215,7 +1236,16 @@ What is new leaves them alone. The numbers stay in the database, never beside th
   lists each day's moments. A time opens the video, a name shows the place; the popup's
   "Words said here" reads 20 s either side from `tokens/<id>.json`. Without WebGL the pane
   still works. The globe turns flat from zoom 8 (D-090). The Map tab shows only when a trip
-  has a route.
+  has a route or a country is known.
+- `map.html`, what lies on it (D-207) `[built 2026-12-30: T-162]` - the map has the whole
+  window. On it lie *Countries | Trips* and one pane at the left, *Satellite | Drawn* and
+  the buttons at the right, the years at the lower edge. The tab opens the globe with the
+  countries; `?c=`, `?d=`, `?q=` and `?v=trips` open the trips, `?v=countries` works as
+  before. The pane of the countries has the number, a field that finds one, the visited
+  ones with the most streams first, and behind "59 to go" what is left (section 28). Up to
+  700 px the pane is a sheet: closed it says "41 countries, 59 to go", a press or a finger
+  that goes up opens it, a choice in it closes it. What is shown is fitted into what is
+  free (`covered`, `fit` in `map.js`): the library's own fit leaves the pane out on a globe.
 - `map.html`, its tiles - location axis: whole-globe self-hosted PMTiles base +
   per-trip-collection corridor tiles (stack ported from wayword's atlas; same footguns:
   single-bbox extracts, suffixed layer ids, minzoom handoff). Only collections with geo
@@ -1251,14 +1281,16 @@ What is new leaves them alone. The numbers stay in the database, never beside th
 - Feature flags: config `[features]` -> meta.json; pages gate with `!== false`
   (default-on, JS-gated - static HTML is shared).
 - White-label: site title/colors/branding entirely from operator config.
-- Links of the operator (`[[site.links]]`, D-147, T-100) `[built 2026-12-28]`: `title` and
-  `href`, written into a menu of their own on the right of every page, before the buttons
-  (D-175). `href` is a
-  path inside the site (no leading `/`, no part that begins with a dot, no other scheme)
-  or an `https://` address, which opens in a new tab; anything else stops the export and
-  is a FAIL of `check`. A path that is not in `site/` yet is a note, because files under
-  `extra/` may come later. Without the setting every page keeps its bytes. On a phone the
-  tabs wrap.
+- Links of the operator (`[[site.links]]`, D-147, D-206) `[built 2026-12-28, changed
+  2026-12-30]`: `title` and `href`, written into the footer of every page. With a `picture`
+  (a .jpg, .png or .webp inside the site) and one line of `text` it is a door of the first
+  page instead (`doors` in `meta.json`). `href` is a path inside the site (no leading `/`,
+  no part that begins with a dot, no other scheme) or an `https://` address, which opens in
+  a new tab; anything else stops the export and is a FAIL of `check`. A path that is not in
+  `site/` yet is a note, because files under `extra/` may come later. Without the setting
+  every page keeps its bytes.
+- The bar of every page has six tabs. "Stats" is one only where no page of a year is there
+  to have its numbers (D-206); `stats.html` leads to `year.html` otherwise (D-208).
 
 ### The next phase `[designed 2026-12-23; play here, chapters, satellite built]`
 
@@ -1276,31 +1308,34 @@ false` removes the button. Escape closes the player and gives the keyboard back 
 button that opened it. On the map it stands beside the pane, never over the list. A button
 in the player makes it 720 pixels wide over the page, for this one moment (D-110, T-054).
 
-**The globe (D-080, D-096, D-097, T-037, T-039).** `map.html` gets two switches: *Trips*
-or *Countries*, and *Map* or *Satellite*. The satellite picture is NASA's Blue Marble in
-a tile file of our own, `data/tiles/satellite.pmtiles`, zoom 0 to 6, 45 MB, made once by
-`vodlore tiles --satellite` (needs `gdal` and `pmtiles`; downloads eight files, 420 MB,
-each against a pinned checksum). The trips' street maps take over at zoom 7. *Countries*
-opens far out with the satellite picture: visited countries bright with an edge, the
-rest darkened, places still to go listed by continent beside it. Under the mouse a
-tooltip says its count, hours, first and last date, or "still to go"; a press opens the
-page of the country (D-174). A finger opens a card with the same and the links (the
-Streams page has a Country filter). The Map tab shows with a route or with a visit, and
-without any route the page has no *Trips* switch. The background is what the visitor
-chose last; before that *Trips* lies on the drawn map and *Countries* on the picture.
-The globe turns slowly until touched, stops by itself under 30 frames a second, and
-never turns for a visitor who asked for less motion (spike S4). In *Trips* it stands
-still until the turn button is pressed, because turning would carry the trips out of
-view. Over the picture the drawn map leaves only its borders and names. A year slider
-and a "play" button light countries up in the order of the first visit. The shapes are
-0.4 MB on the wire and load only with this view.
+**The globe (D-080, D-096, D-097, T-037, T-039).** `map.html` has two switches: *Countries*
+or *Trips*, and *Satellite* or *Drawn* (D-207 says where they lie). The satellite picture is
+NASA's Blue Marble in a tile file of our own, `data/tiles/satellite.pmtiles`, zoom 0 to 6,
+45 MB, made once by `vodlore tiles --satellite` (needs `gdal` and `pmtiles`; downloads eight
+files, 420 MB, each against a pinned checksum). The trips' street maps take over at zoom 7.
+*Countries* opens far out with the satellite picture: visited countries bright with an edge,
+the rest darkened, places still to go listed by continent beside it. Under the mouse a
+tooltip says its count, hours, first and last date, or "still to go"; a press opens the page
+of the country (D-174). A finger opens a card with the same and the links (the Streams page
+has a Country filter). The Map tab shows with a route or with a visit, and without any route
+the page has no *Trips* switch. The background is what the visitor chose last; before that
+*Trips* lies on the drawn map and *Countries* on the picture. The globe turns slowly until
+touched, stops by itself under 30 frames a second, and never turns for a visitor who asked
+for less motion (spike S4). In *Trips* it stands still until the turn button is pressed,
+because turning would carry the trips out of view. Over the picture the drawn map leaves
+only its borders and names. A year slider and a "play" button light countries up in the
+order of the first visit. The shapes are 0.4 MB on the wire and load only with this view.
 
-**Stats (T-040).** `stats.html` from `stats.json`: hours per year and per month, the longest
-streams and busiest weeks, words said, words per hour, kilometres per trip and their map,
-countries when there are any. Plain bars, no chart library; every bar and record links to
-its streams. Videos of one day whose titles differ only in a part number ("Part 2", "2/4",
-"Teil 2") are one stream here. Hours belong to the day a stream began, as in the calendar,
-so a week with a marathon can hold more than 168.
+**The numbers of everything (T-040, D-208).** They stand on `year.html` below the years,
+from `stats.json`: a strip (streams, hours live, countries, words said, kilometres on
+trips), then boxes: hours per year, the longest streams and busiest weeks, what is still
+ahead, words per hour, counters. `stats.html` leads there; only an archive in which no
+stream has a day shows them on that page. Plain bars, no chart library; a bar opens its
+year, a record its streams. Videos of one day whose titles differ only in a part number
+("Part 2", "2/4", "Teil 2") are one stream here. Hours belong to the day a stream began. A
+day of a week has 24 of them at most, and what is over lies on the days after it (D-203),
+here and in the squares of the calendar; `weeks_of` and `weekHours` are the same rule in two
+languages.
 
 **Words per hour, not different words per year (T-082, 2026-12-25).** The old bars showed
 which years have captions: one year looked poor because a quarter of its hours have any.
@@ -1351,21 +1386,39 @@ so a page listing them would be a list of everything. Instead the title filter o
 Streams page shows the chapters that matched under their stream, five at first, the matched
 letters marked, each with its time as a link and "Play here".
 
-**One trip (section 19, T-045).** `trip.html?c=<slug>`, after drawing A: tiles (hours, km,
-countries, words, challenges), the route, hours per day, challenges, confirmed words, and
-the trip's moments, which come first on a phone. A picker changes the trip, the newest
-first. A word opens its streams; a trip of more than 62 days is drawn by month, and a month
-opens its streams.
+**All trips, then one (section 19, T-045, D-208).** `trip.html` shows every trip as a card,
+the newest first: picture, days, countries, streams, kilometres, and a small drawing of its
+route if it has one. Buttons with the years narrow it down (`?y=`); series that are no trips
+stand below. There is no drop-down.
 
-*A day (D-121, T-059).* A press on a bar shows that day beside it: date, hours, kilometres,
-and for each part of the stream its picture and its chapters, eight at first, each with its
-time and "Play here". `<` and `>` go to the next day with a stream. The day is bright on the
-route, the others faint. The page opens on day 1, never on the last day. `&d=<date>` is the
-address of a day; a date and not a number, because one number can stand on two dates.
+`trip.html?c=<slug>` is one trip: an arrow to the trip before and after with its name, one
+line of numbers (hours, streams, km, words), the row of its days, the chosen day beside the
+route, the trip's moments, challenges, confirmed words and counters. A word opens its
+streams. A trip of more than 62 days has hours per month in place of the days, and a month
+opens its streams. An unknown name shows all trips.
+
+*A day (D-121, T-059, D-208).* The row has a picture for each day with a stream, with its
+hours and place; days without one are a single pale box. A long row scrolls sideways and
+opens with the chosen day in sight. For a keyboard it is one stop, and the arrow keys go
+from day to day. The day shows date, hours, kilometres, and for each part of the stream its
+picture and its chapters, eight at first, each with its time and "Play here". A day with
+nothing beside it, as in a trip without a route, has two columns and sixteen at first (round
+12). `<` and `>` go to the next day with a stream. The day is bright on the route, the
+others faint. The page opens on day 1, never on the last day. `&d=<date>` is the address of
+a day; a date and not a number, because one number can stand on two dates.
+
+A press on a card or an arrow draws the page anew without loading it, and the browser's own
+back button works (`staysHere` in `common.js`).
 
 Every collection has this page; the tab is called "Series" when none of them is a trip,
-and is hidden when there are none. A part with nothing to show is left out. The Stats page
-and the map's pane link to it.
+and is hidden when there are none. A part with nothing to show is left out. The page of a
+year and the map link to it.
+
+**All years (D-208).** `year.html` alone shows every year as a picture with its days live
+and its countries, the newest first, each with "Show it"; below them the numbers of
+everything. In lines of four the newest year, or the two newest, are as large as four cards
+when the last line would have a hole otherwise (round 12). An unknown year shows this page,
+too. `?show=1` without a year plays the newest.
 
 **One year (D-144, T-094, built 2026-12-28).** `year.html?y=<year>`, from `years.json`:
 `{year: {videos, streams, hours, days, first, last, runs, months: [[hours, days] x 12],
@@ -1374,7 +1427,8 @@ day, months]], challenges, said}}`. Parts without content are not there. A video
 date is in no year. `year.py` counts with the functions of `stats.py` and `recap.py`, so
 the pages agree. From top to bottom (D-152):
 
-1. Five numbers in one line, and "Show it".
+0. The row of all years with small pictures, and an arrow to the year before and after.
+1. Its numbers in one line, and "Show it".
 2. *The best of the year:* up to five chosen moments with a picture, each of another stream,
    those for a new viewer first and then the newest. One is large. A press plays it. A year
    without moments begins with 3.
@@ -1393,17 +1447,16 @@ A year that still runs says until which day it is counted. Rules:
 
 - Places, moments, confirmed words and challenges wait like a route (D-107); hours do not.
 - It never says how many days were off, and compares no year with another.
-- At most 17 pictures, one a month and five moments, asked for as they come near the
+- At most 17 pictures, one a month and five moments, and a small one for each year in the
+  row, asked for as they come near the
   screen: a server gives one address so many at once and no more. No picture stands there
   twice while there is another. The large one (D-150) is taken only where the small one
   would be drawn wider than it is. The outlines (1.5 MB) are loaded only when the map is
   reached.
-- The tab "Years" leads to it from every page (D-148), and a picture on top of the first
-  page (D-153), with the days live: the year of the newest stream, and through its
-  January the year before. The year chosen on the Streams page and the months on Stats
-  link to it too. (It had no tab at first, then only that line, which was hard to
-  find.) Seven tabs fit in one line from 390 pixels on; links
-  of the operator stand in a second one.
+- The tab "Years" leads to it from every page (D-148), and a door on the first page
+  (D-206), with the days live: the year of the newest stream, and through its January the
+  year before. The year chosen on the Streams page and the months on Stats link to it too.
+  Six tabs fit in one line from 360 pixels on.
 
 *The show.* "Show it" lays one card at a time over the whole window, in full screen, dark
 in both themes, in letters that are read from a sofa or in the corner of a stream. Next:
@@ -1425,14 +1478,39 @@ file; nothing is sent. It leaves the login for good, so:
 - One photo a month, from the first month to the last: a chosen moment, else the first
   stream in a new country, else the longest. A photo that does not come is left out.
 
-*Which country is this? (D-155, D-197).* A game on a page of its own, `guess.html`: ten
-pictures of streams, and for each a tap on a map without names. Then the country lights up,
+*Which country is this? (D-155, D-197, D-204).* A game on a page of its own, `guess.html`:
+ten questions, and for each a tap on a globe without names. Then the country lights up,
 with the distance, the stream with its title and "Play here". The first page leads to it; it
 has no tab, "Map" is marked there.
 
+- **The globe** (`globe.js`) is the satellite picture with the borders in white and nothing
+  else: no name, no road. The borders come from the outlines that the points are measured
+  with (`sharedEdges`), so no street map is loaded, and what somebody sees is what counts.
+  A turn of the globe is no answer: a tap sets the pin, "This is my answer" sends it. The
+  answer turns the globe until pin and country are both beside the panel, with the shortest
+  way between them.
+- **By keyboard** the arrows turn the globe, with Shift in small steps, Enter sets the pin
+  in its middle and Enter again answers.
+- **Without WebGL, without a satellite picture (`[features] satellite`) or when the library
+  does not load** the page has the flat map of the outlines, with the same questions and the
+  same points. The result is on a flat map for everybody, because a globe hides half of ten
+  places.
+- A round loads about 3 MB on a computer and 2.5 MB on a phone, a third of it tiles
+  (measured 2026-12-30 with an empty browser).
+
+- **Asked with the place, not with a face.** A question shows two or three pictures of the
+  exact seconds in which a place, a town or a chosen moment was named (D-172), one of each
+  part of the stream, the one with the most detail: `guess.shots`. Only a stream with two of
+  them is asked. An archive that has too few for ten questions in four countries asks with
+  the picture of the stream, as before.
+- **What somebody took out** lies in `data/diary/game.toml`: `off = "game"` for a picture
+  that names the country or shows a child's face, `off = "site"` for one that is to be
+  nowhere. A mistake in that file stops the export (D-170). The desk's page "Game"
+  (`gamelist.py`) draws the 30 days as the next export will and writes these lines; the next
+  best picture of the stream comes in the place of one that is out, or another stream.
 - **Ten a day, the same for everybody.** The export draws them (`guess.py`) for the next 30
   days and keeps them in the table `guess_days`. A day that was drawn stays as it is; only a
-  picture that can not be asked any more is replaced, and only that one. Before, the page
+  stream that can not be asked any more is replaced, and only that one. Before, the page
   drew them itself, so every export changed the ten in the middle of a day.
 - A day is one of UTC: the new ones come at the same moment everywhere. Who played sees the
   result and how long it is until then. There is no second round.
@@ -1443,12 +1521,16 @@ has no tab, "Map" is marked there.
 - **Points:** 100 in the country, else 100 e^(-km / 2000) to its border: 95 at 100 km, 61
   at 1,000 km. A country that a finger covers counts from 30 km. `landGap` in `wordlib.js`
   measures to the outlines of the globe.
-- The result is text for a chat: the day, ten squares, the points, the link, and no
-  country. The ten pictures stand below it with numbers, so people can say "number 4".
+- The result is text for a chat (D-201): the day, the points of each answer with a sign,
+  five in a line, their sum, the link, and no country. The sign goes with the number: a
+  target for 100, then others from 90, 70, 50 and 25 on, and ice below. The ten pictures
+  stand above it with numbers, so people can say "number 4", and each has its title, day,
+  town and trip.
+- A stream of the days ahead without pictures of the place gets its own in large (D-150).
 - The title is not in the page before the answer, because many titles carry the flag. The
   answers are in `guess.json`; who looks there spoils only their own game, and a server
   that keeps them would be another kind of site (D-011).
-- It needs ten such streams and four countries. Otherwise the first page has no card.
+- It needs ten such streams and four countries. Otherwise the first page has no door to it.
   `[features] guess = false` removes it.
 
 *Its cards (D-151).* The cards that tell of a place or a day are pictures over the whole
@@ -1469,8 +1551,12 @@ card is asked for in advance. Without a large one (D-150) a month is as it was b
 small pictures, at most 480 pixels wide, beside its words. The size of a name follows its
 longest word, so no word is broken in two.
 
-**Moments (section 19, T-042).** `moments.html`: the operator's chosen moments as cards,
-"start here" for a new viewer (`start = true`), by trip and tag (`?k=`, `?c=`). The tab and
+**Moments (section 19, T-042, D-209).** `moments.html`: the operator's chosen moments as
+cards, "start here" for a new viewer (`start = true`), by trip and tag (`?k=`, `?c=`). The
+picture of a card plays the moment. Below it stand its name, the day, the country or the day
+of the trip, and two small signs, keep and copy. "Suggest a change" is in the player; it
+stands on the card only where nothing plays on the page. Three cards to start with fill the
+line. The tab and
 the line "New here?" on the Streams page exist only with a moment. "Random moment" in every
 page's header opens a small card and never a stream unasked. It draws from the chosen ones,
 and every second time from the chapters while fewer than 20 are chosen. It knows only what
@@ -1594,11 +1680,19 @@ or cached clip must last its window within 0.5 s (T-005, D-062; up to a second s
 the window is clamped at the video's end): a clip that does not would cut the wrong
 words, so it is renamed `<name>.rejected`, skipped, and fetched again next run.
 
-Format notes: `.mp4` bake works fully remote; `.edl`/`.xml` reference original
-VOD paths so they force `--local-only` behavior; `--demo` needs no media at
-all (prints yid/date/range/context + YouTube `&t=` deep link). The
-mixed-resolution bake warning probes every unique source - local VODs and
-fetched clips alike.
+Format notes: `.mp4` bake works fully remote; `.edl` references original VOD paths,
+so it forces `--local-only` behavior; `--demo` needs no media at all (prints
+yid/date/range/context + YouTube `&t=` deep link). The mixed-resolution bake warning
+probes every unique source - local VODs and fetched clips alike.
+
+**A timeline that can be edited (D-210)** `[built 2026-12-30: T-165]`. `.xml` points to a
+local VOD where there is one. Where there is none, each moment is loaded with 5 seconds more
+on both sides and written as `<name> clips/01 <title>.mp4` beside the timeline, whose cut
+stands at the moment itself: the editor can pull it 5 seconds longer. The room ends where a
+minute begins that the site keeps to itself. The files are H.264 and AAC, because what
+YouTube sends is often VP9 in `.webm`, which Premiere and Resolve do not open. Every clip
+has its sound, one track for each channel, linked to the picture. A rate like 29.97 is
+written as 30 with `ntsc`; without it a cut an hour into a local VOD was 3.6 s off.
 
 ## 19. Diary & engagement layer `[built 2026-12-24]`
 
@@ -2447,13 +2541,13 @@ file changed, nothing is merged.
 
 **The helper** (built 2026-12-25) needs nothing but the site. With `[features]
 suggest_changes = true` (off by default) a page offers "Suggest a change" beside a line on
-the Words page, a chosen moment and a place on the map, and "Suggest this moment" in the
-player asks for a name instead of copying a line. There the helper can also say "once more"
-for a counter that people confirm (its name is in `meta.json` then), or write down a
-challenge, which has a button of its own on the trip's page (D-143). Changes collect in the
-browser (at most 200) and are saved as one small file, which the helper sends in whatever
-way the two of them use. No account, no server, nothing stored about anybody (D-004).
-Without the switch the script for it is never loaded.
+the Words page, in the player of a chosen moment and at a place on the map, and "Suggest
+this moment" in the player asks for a name instead of copying a line. There the helper can
+also say "once more" for a counter that people confirm (its name is in `meta.json` then), or
+write down a challenge, which has a button of its own on the trip's page (D-143). Changes
+collect in the browser (at most 200) and are saved as one small file, which the helper sends
+in whatever way the two of them use. No account, no server, nothing stored about anybody
+(D-004). Without the switch the script for it is never loaded.
 
 ```json
 {"file": "suggestions", "version": 1, "from": "Ana", "made": "2026-12-24",
@@ -2496,6 +2590,9 @@ false` removes it.
   after `#` is never sent to the server. Names of moments are not in it: the page looks
   them up, so a link can not put a stranger's words on the streamer's site except for the
   list's name, and the page says whose words that is.
+- A line that was kept from the Words page is named by what was said, in this browser and in
+  the saved file; the chapter stands below it (round 12). Its link does not carry the words,
+  for the reason above, so its reader sees the chapter.
 - A list from a link never touches the reader's own; one press adds it.
 - "Play all" uses the player of D-130: it says when the seconds are over. One that stays
   silent stops there by itself (`end=`), and "Next" goes on.
@@ -2878,10 +2975,18 @@ IRL) works during a stream and keeps nothing.
 hours, the first and the last time; its towns in the order of the visits, each with an
 address of its own; moments that a person chose, then chapters, with "Play here"; trips
 and challenges there; what the streamer said they still want to do there; ideas; all its
-streams. A country nobody was in has the page, too, with wishes and ideas alone, and it
-has to look finished without either. One gets there from the globe, the first page, the
+streams. A country nobody was in has the page, too (below), and it has to look finished
+without a wish and without an idea. One gets there from the globe, the first page, the
 list of countries, and by typing its name. Chapters pass the same filter as "Random
 moment" (D-114). A town where somebody lives gets no more weight than any other.
+
+**A country still to go (D-209)** `[built 2026-12-30: T-164]`. "Not yet. 59 countries to go
+until 100.", its outline dashed on the map, and how often its name was said: the number, the
+three newest lines of different streams, and a link to all of them on the Words page. It
+counts the word and not the meaning, so a state or a person of that name counts as well; the
+page says so. The search is the English name of the country and the name the site gives it,
+joined with `|`. Above 2,000 times only the newest years are loaded, until three streams are
+found. Below it are the ideas and the nearest countries with a stream, with their distance.
 
 **Towns (D-164).** The country of a stream is known before its towns are looked for, so
 only the towns of that country count: "Nice" is a town in France and a word elsewhere.
@@ -2996,16 +3101,15 @@ streamer first: a name, and the number of the account at Discord. Not the name o
 account: a name can be given up, and somebody else takes it. A role on the Discord server
 counts for nothing.
 
-**The way to the goal (D-175)** `[built 2026-12-29: T-126]`. The first page begins with
-"40 of 50 countries", a piece of a bar for each, and a small map that opens the globe.
-Below it stand the newest country, once every stream before it is checked (D-159), and
-the one that is wanted most. Who searches does not see it.
+**The way to the goal (D-175, D-206)** `[built 2026-12-29: T-126, one line since T-161]`.
+The first page begins with "40 of 50 countries visited" and a bar, one line that opens the
+globe. Who searches does not see it. It had a small map and named the newest and the most
+wanted country; the globe behind the line shows both, and the page has room for streams.
 
-- The small map has a file of its own, `data/world.json`: 9 KB on the wire, where the
-  outlines of the globe are 1.4 MB. A country too small to see is a dot.
-- "Where next?" beside the globe lists the countries that are left and that somebody wants
-  to see, those with the most first, each with the reason. Without a goal and without a
-  wish it is not there. It counts from today, so an earlier year on the slider hides it.
+- "Where next?", behind "59 to go" beside the globe, lists the countries that are left and
+  that somebody wants to see, those with the most first, each with the reason. Without a
+  goal and without a wish it is not there. It counts from today, so an earlier year on the
+  slider hides it.
 - `[site] first_page = "globe"` opens the globe instead. `index.html` stays the page of the
   streams, because every link to a stream, a day or a country leads there: only without
   anything behind it that address leads on.
@@ -3013,14 +3117,10 @@ the one that is wanted most. Who searches does not see it.
   on the globe has a name and nothing else. One with a stream stays. "193 UN members" does
   not change with it.
 
-**The first page shows what else there is (D-188)** `[built 2026-12-29: T-141]`. Beside
-the list stands help for somebody new; between the search and the list one row: the
-newest trip that somebody drew the way of, the country game, the newest country. Under
-it four numbers that stand nowhere above: the longest stream, the hours live, the
-busiest week, the kilometres of the trips. Each opens what it counts. The archive
-chooses, nobody keeps a list: a trip of which only the places are marked has nothing to
-show yet and comes by itself with its first drawn day. The row may not push the list of
-streams further down than it was.
+**The first page shows what else there is (D-188, D-206)** `[built 2026-12-29: T-141,
+changed 2026-12-30: T-161]`. Beside the list stands help for somebody new; between the
+search and the list the doors of section 17. The archive chooses, nobody keeps a list. The
+row of four numbers is gone: they are numbers of the years.
 
 **Sights out of a travel guide (D-184)** `[built 2026-12-29: T-130]`. The guide is
 Wikivoyage in English, CC BY-SA 4.0. `scripts/guide.py` makes `src/vodlore/guide.tsv.gz`
@@ -3522,6 +3622,16 @@ the dates of the revision that locked them.
 | D-198 | 2026-12-29 | An export removes the pictures on the page for the team only when something was taken out since they were made; the record of what they show is numbers in the database | 15 | With one sum over the whole site the first new stream removed them. Ruled out: a list beside the pictures, where a guess could be proved; keeping them for a number of days, which shows what was taken out |
 | D-199 | 2026-12-30 | Before the first command that fetches, writes or deletes, and before the desk opens, one question for each archive on each computer: is it yours, or from somebody you trust? | 9 | Owner, 2026-12-30, after the security review of 2026-12-29. Ruled out: a list of the options of yt-dlp that may pass and a look for links at every write, because the list ages and one place is forgotten; to forbid both, since an owner needs them. Against it: one yes for every archive, and a timer that runs before it ends with an error; another archive put in the same place is not asked about |
 | D-200 | 2026-12-30 | A street map goes to the site only when every cell of its region is one that the trip needs as it shows now. Takes the place of D-193 for files with a region | 21 | Security review, 2026-12-29: D-193 compared two builds of today, and a way that was taken out of its file is in neither. Ruled out: a list of what each file was cut for, one more thing to keep in step. Against it: a route that somebody corrects by one cell loses its street map until it is cut again |
+| D-201 | 2026-12-30 | The text to share of the game has the points of each answer, each with a sign of our own that goes with the number, and the total as their sum; no list of winners. The result names each stream with its day, town and trip | 17 | Owner, 2026-12-30: people should not just type another number. Ruled out: a code that proves a result, which nobody in a chat would check; a list of winners, by the owner. Against it: whoever wants to can still change three things that fit |
+| D-202 | 2026-12-30 | The site has a name and the streamer has one: `[site] streamer` with `streamer_page`. The first sentence and the author of the feed name the streamer; without the setting the sentence names nobody | 17 | Owner, 2026-12-30: the sentence said the name of the page. Ruled out: a guess from the channel's name, which can be a name of a page as well. Against it: one more setting, and an older archive names nobody until it is set |
+| D-203 | 2026-12-30 | A week holds 168 hours at most: a day takes 24 hours of a stream, and the rest lies on the days after it. A week in which no stream began is not lit | 17 | Round 11 of the panel: "Busiest week 217 h". Ruled out: the exact times of each part, which YouTube does not have for uploaded files; a cap at 168, which loses hours. Against it: two streams at the same time push each other apart |
+| D-204 | 2026-12-30 | The game asks with two or three pictures of the place, on the satellite globe, and its result is on a flat map. What somebody takes out on the desk is out; nobody has to look before a picture is asked | 17 | Owner, 2026-12-30: "the place as many pictures are just the face". 739 streams in 64 countries have two such pictures, enough for 73 days. Ruled out: a yes to each picture first (900 at the start, 30 a day); a local model that sorts them first, which can come later. Against it: a sign with the country's name or a child's face can come up when nobody looked |
+| D-205 | 2026-12-30 | Each example of the Words page has a line that plays; `[site] try` replaces the examples | 14 | Round 11: three examples as text showed nothing of what the page does. Ruled out: a number for a sentence, which takes minutes to count for "thank you so much". Against it: the line is chosen by a program, so it can be a dull one |
+| D-206 | 2026-12-30 | The first page has the newest stream large on top and doors with pictures: the year, the newest trip, the game, and each link of the operator that has a picture. Links without one stand at the bottom of every page, not in the bar. "Stats" leaves the bar where there are pages of years. Changes D-147, D-153, D-175 and D-188 | 17 | Owner, 2026-12-30, chose the drawing of round 11 (F1). Two of the panel's seats looked for the newest stream and found the year; the bar had nine entries. Ruled out: a card for a link without a picture, which looks broken. Against it: who comes for the numbers finds them one press further, and the small map that some liked is gone |
+| D-207 | 2026-12-30 | The map has the whole window, and its switches, lists and years lie on it; on a phone they are a sheet from below. The tab opens the countries. Changes D-080 | 17 | Owner, 2026-12-30, chose the drawing (M1). The header had two rows of buttons, and on a phone the map was a box above a long page. Ruled out: a pane beside the map, as it was; a drop-down for the trips. Against it: on a small computer the pane covers a third of the globe, and the order of the first visit is only in "Play the years" now |
+| D-208 | 2026-12-30 | Trips and Years open with all of them on one page; one has arrows, a row of pictures and no drop-down. The numbers of Stats are on the page of the years, `stats.html` leads there. Changes D-121 and D-144 | 17, 28 | Owner, 2026-12-30: a drop-down is "the worst possible way to switch to other trip", and chose the drawings (T1, T2, Y1, Y2). Ruled out: the newest trip first with the others below, as it was. Against it: one press more to the newest trip, and the bars with the hours of each day are gone |
+| D-209 | 2026-12-30 | What was found can be played one after another and kept with ticks; a moment plays from its picture and has two small signs; a country nobody was in says how often its name was said. Changes D-154 and T-076: the card has no "Open at", "Play here" and "Suggest a change" any more | 17, 24, 28 | Owner, 2026-12-30, chose the drawings (W1, W2, C1, K1). 33 cards had five things to press each, and a page of an unseen country was empty. Ruled out: all lines in a row, a quarter of an hour for a common word; guessing which Georgia is meant, which a count cannot know. Against it: 8 seconds can stop in the middle of a sentence, and the way to correct a moment is one press longer |
+| D-210 | 2026-12-30 | `super -o x.xml` works without the whole streams: each moment is a file of its own beside the timeline, with 5 seconds more on both sides and with its sound. `.edl` stays with local streams | 18 | Owner, 2026-12-30: who can make a compilation "and later video edit them?" The archive holds no stream, so the timeline was empty, and it had no sound in any case. Ruled out: pointing to the clip cache, whose `.webm` files open in neither program and whose names say nothing; the whole streams, 10 GB each (D-008). Against it: each moment is encoded once more, and a folder has to travel with the timeline |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

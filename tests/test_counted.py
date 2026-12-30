@@ -125,8 +125,8 @@ def test_two_counters_and_a_challenge_from_the_first_press_to_the_site(page, des
     page.wait_for_url("**/words.html*")
     page.locator("#summary").wait_for(state="attached")
     searched(page)
-    assert "5 times in 2 videos" in page.locator("main").inner_text(), "the Words page says the same number"
-    page.goto(f"{desk['site']}stats.html")
+    assert "5 times in 2 videos" in page.locator("#summary").inner_text(), "the Words page says the same number"
+    page.goto(f"{desk['site']}year.html")
     meows = page.locator(".box-count", has_text="Meows")
     meows.wait_for()
     assert [a.get_attribute("aria-label") for a in meows.locator(".plot a").all()] == ["2023: 1 counted", "2024: 5 counted"]

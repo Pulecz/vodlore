@@ -35,7 +35,7 @@ def atom(site, videos, hold):
     out = ["<?xml version=\"1.0\" encoding=\"utf-8\"?>", "<feed xmlns=\"http://www.w3.org/2005/Atom\">",
            f"  <title>{_text(name)}</title>", f"  <id>{_text(base)}</id>",
            f"  <updated>{rows[0][0] if rows else '1970-01-01'}T00:00:00Z</updated>",
-           f"  <author><name>{_text(name)}</name></author>",
+           f"  <author><name>{_text(site.get('streamer') or name)}</name></author>",
            f'  <link href="{_text(base)}"/>', f'  <link rel="self" type="application/atom+xml" href="{_text(base + NAME)}"/>']
     for date, _, v in rows[:MOST]:
         out += ["  <entry>", f"    <title>{_text(v['title'] or date)}</title>",

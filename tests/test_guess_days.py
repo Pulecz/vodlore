@@ -3,6 +3,7 @@
 import datetime
 import json
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
@@ -118,6 +119,56 @@ def test_two_archives_have_other_days(conn, tmp_path):
     other.close()
 
 
+def test_the_days_to_come_are_asked_with_pictures_of_the_place(conn):
+    """Today's ten were seen with one picture each, so they stay; from tomorrow on only streams with two or three are asked."""
+    countries = rows(60)
+    first = drawn(conn, countries)
+    seen = {v: [100, 2000, 9000] if v % 4 else [100, 2000] for v in range(2, 481, 2)}
+    got = drawn(conn, countries, seen=seen)
+    assert [q[:2] for q in got["days"][0]] == first["days"][0], "the same streams today"
+    assert all(q[2:] == ([seen[q[0]]] if q[0] in seen else []) for q in got["days"][0])
+    assert all(len(q) == 3 and q[2] == seen[q[0]] for ten in got["days"][1:] for q in ten)
+    had = {q[0] for ten in first["days"][1:] for q in ten if q[0] in seen}
+    assert had <= {q[0] for ten in got["days"][1:] for q in ten}, "who has them already keeps the day"
+    assert drawn(conn, countries, seen=seen) == got
+
+
+def test_three_pictures_come_before_two(conn):
+    """800 streams of each kind for 300 questions: three times the lots for the better ones, so about 220 of 300."""
+    seen = {v: [100, 2000, 9000] if v % 2 else [100, 2000] for v in range(1, 1601)}
+    n = Counter(len(q[2]) for ten in drawn(conn, rows(200), seen=seen)["days"] for q in ten)
+    assert n[2] + n[3] == 300 and n[3] > 180, n
+
+
+def test_without_enough_pictures_of_places_the_game_is_as_before(conn):
+    countries = rows(60)
+    few = {v: [5, 900] for v in range(1, 121)}                         # of two countries
+    got = drawn(conn, countries, seen=few)
+    assert {code for ten in got["days"] for _, code, *_ in ten} == set(LANDS)
+    assert all(q[2:] == ([few[q[0]]] if q[0] in few else []) for ten in got["days"] for q in ten)
+
+
+def test_which_pictures_a_stream_is_asked_with(tmp_path):
+    """One of each third of the stream, that with the most detail; none that somebody took out; a single one is no question."""
+    own = {}
+    for vid, sizes in ((1, [5, 9, 3, 4, 8, 2]), (2, [5, 4]), (3, [7])):
+        for n, size in enumerate(sizes):
+            path = tmp_path / f"v{vid:010}_{n * 100}_{n * 100 + 7}.jpg"
+            path.write_bytes(b"x" * size)
+            own[vid, n * 100] = path
+    assert guess.shots(own) == {1: [100, 300, 400], 2: [0, 100]}
+    assert guess.shots(own, {("v0000000001", 100): "game", ("v0000000002", 0): "site"}) == {1: [0, 300, 400]}
+
+
+@pytest.mark.parametrize("text, why", [('[[picture]]\nvideo = "short"\nt = "1:00"\noff = "game"', "video is the id"), ('[[picture]]\nvideo = "aaaaaaaaaaa"\nt = "x"\noff = "game"', "t is a time"),
+                                       ('[[picture]]\nvideo = "aaaaaaaaaaa"\nt = "1:00"\noff = "all"', "off is"), ("[[pictures]]", "unknown section")])
+def test_a_mistake_in_the_file_stops_the_export(tmp_path, text, why):
+    (tmp_path / guess.FILE).parent.mkdir(parents=True)
+    (tmp_path / guess.FILE).write_text(text)
+    with pytest.raises(SystemExit, match=why):
+        guess.taken_out(tmp_path)
+
+
 def test_the_export_writes_it_and_a_stream_that_is_hidden_leaves_it(tmp_path):
     root, cfg, conn = seed_archive(tmp_path / "arch")
     yids = []
@@ -145,3 +196,41 @@ def test_the_export_writes_it_and_a_stream_that_is_hidden_leaves_it(tmp_path):
     assert vid not in {v for ten in second["days"] for v, _ in ten} and second["days"][0][1:] == first["days"][0][1:]
     cfg.features = {**cfg.features, "guess": False}
     assert run() is None and "guess" not in json.loads((root / "site/data/meta.json").read_text())
+
+
+def test_a_picture_that_is_taken_out_is_gone_after_the_next_export(tmp_path):
+    root, cfg, conn = seed_archive(tmp_path / "arch")
+    yids = [(f"{code.lower()}{n:09}", code) for code in LANDS[:5] for n in range(4)]
+    for yid, code in yids:
+        conn.execute("INSERT INTO videos (youtube_id, title, duration, stream_date, subs_status) VALUES (?,?,36000,'2025-03-04','none')", (yid, "A walk"))
+        (vid,) = conn.execute("SELECT id FROM videos WHERE youtube_id=?", (yid,)).fetchone()
+        conn.executemany("INSERT INTO chapters (video_id, seq, t, title) VALUES (?,?,?,?)", [(vid, n, 6000 * n + 600, f"{x} Park") for n, x in enumerate(("Norwood", "Eastgate", "Hill", "Lower"))])
+    conn.commit()
+    for yid, code in yids:
+        places.add(conn, root, code, [yid])
+    give_pictures(root, *[y for y, _ in yids])
+    at = root / "data/pictures/at"
+    at.mkdir()
+    for yid, _ in yids:
+        for n in range(4):
+            (at / f"{yid}_{6000 * n + 600}_{6000 * n + 900}.jpg").write_bytes(b"\xff\xd8\xff" + b"x" * (100 + n))
+    indexer.index(conn, cfg, root)
+
+    def run():
+        export.export(conn, cfg, root, today=DAY)
+        return json.loads((root / "site/data/guess.json").read_text())["days"], {p.name for p in (root / "site/data/pictures/at").iterdir()}
+    days, files = run()
+    assert all(at == [600, 6600, 18600] for ten in days for _, _, at in ten), "the last one is the larger of its third"
+    vid, _, seen = days[1][0]
+    yid = conn.execute("SELECT youtube_id FROM videos WHERE id=?", (vid,)).fetchone()[0]
+    assert f"{vid}_{seen[-1]}.jpg" in files
+    guess_file = Path(root / guess.FILE)
+    guess_file.parent.mkdir(parents=True, exist_ok=True)
+    guess_file.write_text(f'[[picture]]\nvideo = "{yid}"\nt = "5:10:00"\noff = "game"\n')
+    assert export.diary_pending(conn, root / "site", 0, cfg), "update runs an export"
+    days, files = run()
+    assert all(18600 not in at for ten in days for v, _, at in ten if v == vid) and f"{vid}_18600.jpg" in files, "the page of its country still has it"
+    assert [q[0] for ten in days for q in ten].count(vid), "three others are left"
+    guess_file.write_text(f'[[picture]]\nvideo = "{yid}"\nt = "5:10:00"\noff = "site"\n')
+    _, files = run()
+    assert f"{vid}_18600.jpg" not in files and f"{vid}_12600.jpg" in files

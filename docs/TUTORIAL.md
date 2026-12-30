@@ -140,7 +140,8 @@ Click around: type a word into the field and press Enter, and the Words page sho
 place where it was said (`?q=…` URLs are shareable). A square of the calendar filters by
 week, the buttons above the list by year, trip, country and language. On the Trips
 page press a day to see its chapters.
-Play a moment and press **Keep**: it goes into your own list on the Moments page, which plays
+Play a moment and press **Keep**, or put a tick at some lines of the Words page and press
+**Keep these**: they go into your own list on the Moments page, which plays
 one after another and is shared as a link.
 `vodlore export --dry-run` right after should report zero work. Then check
 your cleanup score:

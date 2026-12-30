@@ -1,5 +1,7 @@
 """The small picture of every video (D-119): YouTube's own, 320 x 180, asked for once, no cookies.
-The few that a page shows over the whole screen come in large, too (D-150): 1280 x 720.
+The few that a page shows large come in large, too (D-150): 1280 x 720, for the whole screen of
+a year, for the newest stream on the first page, and for the days of the game that have no pictures of the
+place (frames.py).
 
 `data/pictures/<youtube_id>.jpg` is the archive's copy, `data/pictures/large/` holds the large
 ones; the export places them beside the page, so a visitor never asks YouTube. An empty file
@@ -7,10 +9,11 @@ says that YouTube had none: delete it to ask again. `picture = false` in overrid
 one video's pictures off the site, and a video that leaves the site takes them with it.
 """
 
-import random, re, shutil, subprocess, time
+import datetime, random, re, shutil, subprocess, time
+from collections import Counter
 from pathlib import Path
 
-from . import ui, year
+from . import guess, ui, year
 
 DIR = "data/pictures"
 LARGE = f"{DIR}/large"
@@ -43,7 +46,14 @@ def wanted_large(conn, root, waiting=()):
     """Those a page shows large and nobody asked about yet. Only of a video that has a small one,
     so a video without a picture, or one that the operator took off, is never asked for again."""
     have, small = {p.stem for p in (Path(root) / LARGE).glob("*.jpg")}, ready(conn, root)
-    return [small[vid].stem for vid in year.pictured(conn, small, waiting) if small[vid].stem not in have]
+    # the game's days are drawn weeks ahead (D-197), so a picture is here before its day
+    today = datetime.datetime.now(datetime.UTC).date().isoformat()
+    seen = Counter(p.name[:11] for p in (Path(root) / DIR / "at").glob("*.jpg") if p.stat().st_size)
+    asked = [vid for (vid,) in conn.execute("SELECT video_id FROM guess_days WHERE day >= ? ORDER BY day, n", (today,))
+             if vid in small and vid not in waiting and seen[small[vid].stem] < guess.FEWEST]
+    newest = [vid for (vid,) in conn.execute("SELECT id FROM videos WHERE COALESCE(date_override, stream_date) IS NOT NULL "
+                                             "ORDER BY COALESCE(date_override, stream_date) DESC, id DESC") if vid in small and vid not in waiting][:1]
+    return [small[vid].stem for vid in dict.fromkeys([*newest, *year.pictured(conn, small, waiting), *asked]) if small[vid].stem not in have]
 
 
 def get(url, tmp, most):

@@ -16,12 +16,18 @@ const CARDS = 60;       // cards shown at once; "Show more" adds as many again
     byId("moments-note").textContent = say("No moments chosen yet.");
     return;
   }
-  byId("keep-note").hidden = features.my_list === false;
+  const how = [features.play_here !== false && say("Press a picture and it plays here."), features.my_list !== false && say("The sign with the ribbon puts it into your list.")].filter(Boolean);
+  byId("how-it-plays").textContent = how.join(" ");
+  byId("how-it-plays").hidden = !how.length;
 
   const params = new URLSearchParams(location.search);
   const state = { tag: params.get("k") || "", trip: params.get("c") || "", shown: CARDS };
 
-  const { card, rest } = momentCards(videos, trips);
+  const lands = new Map(), nameOf = countryNamer();             // stream -> its countries, "Norway, Sweden"
+  for (const [code, name, , , on] of meta.countries ? (await json("places")).countries : []) {
+    for (const id of on) lands.set(id, [lands.get(id), nameOf(code, name)].filter(Boolean).join(", "));
+  }
+  const { card, rest } = momentCards(videos, trips, (id) => lands.get(id) || "");
 
   // --- the two lists -----------------------------------------------------------------
 

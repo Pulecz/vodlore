@@ -220,6 +220,8 @@ def test_an_idea_from_the_message_to_the_page(page, arch):  # noqa: F811
         assert page.locator(".own-name").inner_text() == "Brasil" and page.locator(".own-name").get_attribute("lang") == "pt"
         page.wait_for_load_state("networkidle")
         goto(page, site, "map.html?v=countries")
+        page.locator("#pull").click()
+        page.locator("#ahead").click()
         page.locator(".where-next li", has_text="Georgia").wait_for()
         assert page.locator(".where-next li").first.inner_text().split("\n") == ["Georgia", "1 idea, said on stream 2 times"]
         page.wait_for_load_state("networkidle")

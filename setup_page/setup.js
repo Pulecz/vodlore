@@ -185,10 +185,12 @@ const STEPS = [{
 }, {
   id: "looks", name: "Looks", what: "a name, a line below, one colour", head: "How does it look?",
   lead: "The preview changes as you type. Dark or light follows the visitor.",
-  writes: () => ["Writes ", code("title"), ", ", code("footer"), " and ", code("accent"), " under ", code("[site]"), " in vodlore.toml."],
+  writes: () => ["Writes ", code("title"), ", ", code("streamer"), ", ", code("streamer_page"), ", ", code("footer"), " and ", code("accent"), " under ", code("[site]"), " in vodlore.toml."],
   short: (a) => [a.title || "no name yet", (COLOURS.find((c) => c[1] === a.accent) || [a.accent])[0]].join(", "),
   build(a) {
     const title = el("input", { type: "text", id: "title", value: a.title, maxLength: 200, oninput: () => draw() });
+    const streamer = el("input", { type: "text", id: "streamer", value: a.streamer, maxLength: 60 });
+    const page = el("input", { type: "url", id: "streamer_page", value: a.streamer_page, maxLength: 200, placeholder: "https://" });
     const footer = el("input", { type: "text", id: "footer", value: a.footer, maxLength: 200, oninput: () => draw() });
     const own = el("input", { type: "text", id: "accent", value: a.accent, maxLength: 7, spellcheck: false, oninput: () => paint() });
     const dots = COLOURS.map(([name, hex]) => {
@@ -221,11 +223,13 @@ const STEPS = [{
     draw();
     paint();
     return { parts: [el("div", { className: "pair" }, field("Name of the site", title), field("Line at the bottom of every page", footer)),
+      el("div", { className: "pair" }, field("Name of the streamer", streamer), field("Their own page", page)),
+      small("The first page says \"Every stream of\" and this name, which leads to their page. Without a name it names nobody."),
       el("div", { className: "field" }, el("span", {}, "Colour of links and buttons"),
         el("div", { className: "swatches" }, ...dots, el("label", {}, "your own ", own)),
         small("Too pale to read on white, or too dark on black? That theme then gets another tone of it. You see both.")),
       el("div", { className: "previews" }, ...themes.map((t) => t[1]))],
-    read: () => ({ title: title.value.trim(), footer: footer.value.trim(), accent: own.value.trim().toLowerCase() }) };
+    read: () => ({ title: title.value.trim(), streamer: streamer.value.trim(), streamer_page: page.value.trim(), footer: footer.value.trim(), accent: own.value.trim().toLowerCase() }) };
   },
 }, {
   id: "visitors", name: "Visitors", what: "what they can press", head: "What can visitors do?",
