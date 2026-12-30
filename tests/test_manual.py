@@ -38,6 +38,6 @@ def test_the_chapter_about_hotels_names_every_word_and_number():
     assert {k for k in archive.SITE_PRIVATE if k.startswith("hold_")} == set(re.findall(r"(?m)^\| `(hold_\w+)` \|", chapter(NAME)))
 
 
-@pytest.mark.parametrize("file", ["admin_page/desk.js", "admin_page/where.js"])
+@pytest.mark.parametrize("file", ["admin_page/desk.js", "admin_page/countries.js"])
 def test_the_desk_names_the_chapter_as_it_is_called(file):
     assert NAME in (Path(__file__).parents[1] / file).read_text(encoding="utf-8")

@@ -1,17 +1,16 @@
 // The sheet of a year (T-132, D-168): all stays that look clear, one row each. A person takes the tick
 // away where it is wrong, or picks another country, and one press answers the rest. Each row is a
-// change of its own, so one can be taken back alone. Loaded after where.js, whose names it uses.
+// change of its own, so one can be taken back alone. Loaded after check.js and countries.js, whose names it uses.
 "use strict";
 
 let sheet = null;          // {year, titles, rows: [{video, videos, code, name, towns, on, ...}], done: [{id, name, from, to}]}
 
-const sheetYear = () => /^#where\/([0-9]{4})$/.exec(window.location.hash)?.[1];
+const sheetYear = () => /^#countries\/([0-9]{4})$/.exec(window.location.hash)?.[1];
 
 async function openSheet(year) {
-  stay = null;               // the keys of a single stay do nothing here
   if (sheet?.year !== year) {
     sheet = { year, titles: 3, rows: [], done: [] };
-    byId("page-where").replaceChildren(panel(`The clear stays of ${year}`, [], el("p", { className: "muted", role: "status" }, "Reading titles, chapters and towns, some seconds ...")));
+    byId("page-countries").replaceChildren(panel(`The clear stays of ${year}`, [], el("p", { className: "muted", role: "status" }, "Reading titles, chapters and towns, some seconds ...")));
   }
   whereNow = whereNow || await ask("where");
   await readSheet();
@@ -31,8 +30,8 @@ function drawSheet() {
   const open = whereNow.stays.filter((s) => s.from.startsWith(year) && (s.state === "open" || s.state === "aside"));
   const all = el("input", { type: "checkbox", id: "sheet-all", onchange: () => { for (const r of rows) r.on = all.checked; drawSheet(); } });
   const who = el("input", { type: "text", id: "sheet-who", maxLength: 40, value: kept(NAME, whereNow.who), autocomplete: "off", oninput: () => keepIt(NAME, who.value) });
-  byId("page-where").replaceChildren(
-    panel(`The clear stays of ${year}`, [el("a", { href: "#where", className: "small" }, "One stay after the other")],
+  byId("page-countries").replaceChildren(
+    panel(`The clear stays of ${year}`, [el("a", { href: "#check/stay", className: "small" }, "One stay after the other")],
       el("p", { className: "small" }, rows.length ? "In each of these nothing speaks for another country. Take the tick away where one is wrong, or write another country. Towns without a tick are guesses. Then one press confirms all that have a tick."
         : done.length ? `That was all of them for ${year}.` : `No clear stay of ${year} waits for you.`),
       rows.length ? el("label", { className: "tick-all" }, all, "All of them") : null,
@@ -42,7 +41,7 @@ function drawSheet() {
       el("label", { className: "row small" }, "Your name", who), doing("These are right", confirmSheet, { className: "go", id: "sheet-right" })))] : []),
     ...(done.length ? [sheetDone()] : []),
     ...(open.length ? [panel(`Not clear in ${year}`, [], el("p", { className: "muted small" }, "These need a closer look, one by one."),
-      el("ul", { className: "list" }, ...open.map((s) => el("li", { className: "row" }, el("span", { className: `sign ${s.state}`, ariaHidden: "true" }), el("a", { href: `#where/${s.video}`, className: "text" }, s.name || "In no country"),
+      el("ul", { className: "list" }, ...open.map((s) => el("li", { className: "row" }, el("span", { className: `sign ${s.state}`, ariaHidden: "true" }), el("a", { href: `#check/stay/${s.video}`, className: "text" }, s.name || "In no country"),
         el("span", { className: "muted small" }, `${span(s.from, s.to)}, ${plural(s.n, "stream")}, ${STATES[s.state]}`)))))] : []));
   countSheet();
   if (focus) byId(focus)?.focus();
@@ -68,7 +67,7 @@ function sheetRow(r) {
   row.append(tick, r.pic ? el("img", { src: `pictures/${r.pic}.jpg`, alt: "", loading: "lazy" }) : el("span", { className: "no-picture" }),
     el("div", { className: "about" },
       el("div", { className: "row" }, land, el("b", {}, when), el("span", { className: "muted small" }, `${plural(r.n, "stream")}${r.state === "checked" ? "; the country is checked, the towns are not" : r.code === r.was ? `, ${r.says} of them ${r.says === 1 ? "names" : "name"} it` : ""}`),
-        el("a", { href: `#where/${r.video}`, className: "small push", ariaLabel: `Look closer: ${r.name}, ${when}` }, "Look closer")),
+        el("a", { href: `#check/stay/${r.video}`, className: "small push", ariaLabel: `Look closer: ${r.name}, ${when}` }, "Look closer")),
       el("ul", { className: "titles small" }, ...few.map(title)),
       r.streams.length > few.length ? el("details", { className: "small", ontoggle: (e) => { if (e.target.open && e.target.children.length === 1) e.target.append(el("ul", { className: "titles" }, ...r.streams.map(title))); } }, el("summary", {}, `All ${r.streams.length} titles`)) : null,
       r.towns.length ? el("div", { className: "row towns", role: "group", ariaLabel: `Towns, ${r.name}, ${when}` }, ...r.towns.map((t, i) => {
@@ -131,7 +130,7 @@ async function backFrom(ids) {
 
 function sheetDone() {
   const { done } = sheet;
-  return panel("Confirmed just now", [el("span", { className: "muted small" }, "Not on the site yet: \"Waiting\", then \"Put them on the site\".")],
+  return panel("Confirmed just now", [el("span", { className: "muted small" }, "Not on the site yet: \"Put them on the site\" stands on top.")],
     el("ul", { className: "list", id: "sheet-done" }, ...done.map((d) => el("li", { className: "row" }, el("span", { className: "text" }, el("b", {}, d.name), el("span", { className: "muted small" }, span(d.from, d.to))),
       doing("Take it back", () => backFrom([d.id]), { ariaLabel: `Take it back: ${d.name}, ${span(d.from, d.to)}` })))));
 }

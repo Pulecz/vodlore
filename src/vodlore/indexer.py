@@ -145,6 +145,14 @@ def index(conn, cfg, root, limit=None, now=None):
     return len(rows)
 
 
+def forget(conn, vid):
+    """The words of a stream go, and the next export takes them off the site."""
+    conn.execute("INSERT OR IGNORE INTO dirty_words (word_id) SELECT word_id FROM postings WHERE video_id=?", (vid,))
+    for table, key in (("postings", "video_id"), ("tokens", "video_id"), *([("fts", "rowid")] if db.has_fts(conn) else [])):
+        conn.execute(f"DELETE FROM {table} WHERE {key}=?", (vid,))
+    conn.execute("UPDATE videos SET subs_path=NULL, subs_sha1=NULL, indexed_at=NULL, taken_out=NULL, held=NULL, fixes=NULL, index_dirty=0, export_dirty=1 WHERE id=?", (vid,))
+
+
 def _repick_pass(conn, root):
     """Caption files are the truth (D-001): the file a fetched video is indexed from
     is whatever `pick_sub` chooses among its files in data/subs now (D-065), so a

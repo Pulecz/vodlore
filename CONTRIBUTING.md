@@ -48,9 +48,10 @@ The code is written in a private repo and copied here, so a merged change goes t
 and comes back with the next copy.
 
 ## Working with an LLM or a coding agent
-Your agent follows llm_slop_rules, like pulec's own sessions: point it at `AGENTS.md`. On
-top of the baseline: `Reasoning:` and `Tier:` in commit bodies and a `Co-Authored-By:`
-trailer naming the model. It proposes decisions in the PR text; pulec rules them.
+Your agent follows [llm_slop_rules](https://github.com/Pulecz/llm_slop_rules), like
+pulec's own sessions: point it at `AGENTS.md`. On top of the baseline: `Reasoning:` and
+`Tier:` in commit bodies and a `Co-Authored-By:` trailer naming the model. It proposes
+decisions in the PR text; pulec rules them.
 
 ## Carrying it on in a fork
 vodlore is AGPL-3.0-or-later, so your fork stays free, also when it only runs on a server.

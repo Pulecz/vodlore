@@ -209,7 +209,7 @@ def states(towns, there):
 
 def rev(conn, root, waiting, quiet, own):
     """Changes with what is on these pages, and with the pictures of the game, and in no other file that `diary_pending` looks at."""
-    return hashlib.sha1(json.dumps([sorted(own), sorted(guess.taken_out(root).items()), sorted(_wishes(conn, root, waiting, quiet).items()), sorted(sights.moved(root).items()), ideas.stamp(conn, root, waiting, quiet), guide.stamp()]).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sorted(own), sorted(places.parts(conn).items()), sorted(guess.taken_out(root).items()), sorted(_wishes(conn, root, waiting, quiet).items()), sorted(sights.moved(root).items()), ideas.stamp(conn, root, waiting, quiet), guide.stamp()]).encode()).hexdigest()[:12]
 
 
 def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=()):
@@ -242,12 +242,12 @@ def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=())
         before = [(s, i) for s, i in here if s is not None and s <= t]
         return max(before)[1] if before else here[0][1] if len(here) == 1 else None
 
-    found = defaultdict(dict)
+    found, pieces = defaultdict(dict), places.parts(conn)
     for vid, rows in sights.find(conn, never, waiting, quiet, sights.moved(root)).items():
         for t, kind, name in rows:
             pin = pins[vid].get(t)
             at = pin[1] if pin and (pin[0] in sights.key(name) or sights.key(name) in pin[0]) else None
-            code = codes[vid][0] if len(codes[vid]) == 1 else at and places.country_at(at[1], at[0])
+            code = places.code_at(codes[vid], pieces.get(vid), t) or at and places.country_at(at[1], at[0])
             if code not in codes[vid]:
                 continue                                  # two countries on one day, and nothing says which
             town = town_of(code, vid, t)

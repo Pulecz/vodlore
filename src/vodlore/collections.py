@@ -158,7 +158,7 @@ def parse_text(text):
                 raise _Broken(f"videos[{i}] unknown key '{k}'"
                               + (f" - did you mean '{hint[0]}'?" if hint else ""))
         yid = entry.get("youtube_id")
-        if not (isinstance(yid, str) and YID_RE.fullmatch(yid)):
+        if not (isinstance(yid, str) and diary.KEY_RE.fullmatch(yid)):
             raise _Broken(f"videos[{i}] youtube_id must be the 11-char id, got {yid!r}")
         for k in ("day", "part"):
             if k in entry and not isinstance(entry[k], int):
@@ -345,7 +345,7 @@ def _sync(path, slug, cands, playlist, now):
     if re.search(r"^\s*sync\s*=\s*false", text, re.M):
         print(f"{path}: sync = false - leaving the file alone")
         return path
-    known = set(YID_RE.findall(text))  # curated AND commented suggestions count
+    known = set(diary.KEY_RE.findall(text))  # curated AND commented suggestions count
     fresh = [(yid, t, d) for yid, t, d, _ in cands if yid not in known]
     if not fresh:
         print(f"{path}: in sync, nothing new")
@@ -395,7 +395,7 @@ def import_suggestions(root, file):
                     f"(`vodlore collection seed {col} ...`); {len(entries)} row(s) skipped")
             continue
         text = path.read_text(encoding="utf-8")
-        known = set(YID_RE.findall(text))
+        known = set(diary.KEY_RE.findall(text))
         fresh = [e for e in entries if e[0] not in known]
         if not fresh:
             continue

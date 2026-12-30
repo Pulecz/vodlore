@@ -30,9 +30,9 @@ def change(root, *steps):
 
 def test_every_point_has_its_own_tick_and_undo(desk, arch):  # noqa: F811
     before = files(arch)
-    assert set(state(desk, A).values()) == {"none"} and list(state(desk, A)) == list(checks.POINTS) == list(checklist.POINTS)
+    assert set(state(desk, A).values()) == {"none"} and list(state(desk, A)) == list(checklist.POINTS) == [p for p in checks.POINTS if p != "border"]
     r = tick(desk, A, "challenges")
-    assert state(desk, A) == dict.fromkeys(checks.POINTS, "none") | {"challenges": "checked"}
+    assert state(desk, A) == dict.fromkeys(checklist.POINTS, "none") | {"challenges": "checked"}
     assert next(c for c in r["checklist"] if c["point"] == "challenges") | {"day": 0} == {
         "point": "challenges", "name": "Challenges", "page": "streams", "now": "", "none": True, "state": "checked", "day": 0, "by": "Ana"}, "there is none is an answer, too"
     text = (arch / "data/checks/challenges.toml").read_text(encoding="utf-8")
@@ -40,7 +40,7 @@ def test_every_point_has_its_own_tick_and_undo(desk, arch):  # noqa: F811
     assert tick(desk, A, "challenges", who="Ben")["saved"] is None, "it was said already"
     tick(desk, A, "private")
     desk.undo({"ids": [r["saved"]]})
-    assert state(desk, A) == dict.fromkeys(checks.POINTS, "none") | {"private": "checked"}
+    assert state(desk, A) == dict.fromkeys(checklist.POINTS, "none") | {"private": "checked"}
     assert tick(desk, A, "private", off=True)["saved"] and files(arch) == before
 
 
@@ -87,7 +87,7 @@ def test_how_far_it_is_and_what_comes_next(desk, arch):  # noqa: F811
         at = tick(desk, at, "moments")["next"]
     assert len(seen) == said["all"] and seen[-3:] == [B, A, C], "the newest first, and each once"
     done = desk.checklist.overview({"point": "moments"})
-    assert done["next"] is None and {p["point"]: p["done"] for p in done["points"]} == dict.fromkeys(checks.POINTS, 0) | {"moments": said["all"]}
+    assert done["next"] is None and {p["point"]: p["done"] for p in done["points"]} == dict.fromkeys(checklist.POINTS, 0) | {"moments": said["all"]}
 
 
 def test_the_next_one_is_the_next_from_here(desk, arch):  # noqa: F811
@@ -144,26 +144,28 @@ def test_every_point_can_be_ticked_from_a_file(arch):  # noqa: F811
 @pytest.mark.browser
 def test_the_list_on_the_page_of_a_stream(page, open_desk):  # noqa: F811
     root, address = open_desk["root"], open_desk["url"]
-    page.locator("#far tbody tr").first.wait_for()
+    page.locator("#far li").first.wait_for()
     page.select_option("#far-point", "challenges")
     page.get_by_role("link", name="The newest one that nobody checked").click()
     page.locator("#checks li").first.wait_for()
     assert page.locator("#checks li").count() == 7
     assert page.locator("#checks li", has=page.locator("button")).count() == 5, "countries and towns are answered on another page, so they have a link alone"
+    challenges = page.locator("#check-challenges")
+    assert "none" in challenges.inner_text() and challenges.get_attribute("aria-pressed") == "false"
     page.fill("#check-who", "Ana")
-    page.get_by_role("button", name="Challenges: there is none").click()
+    challenges.click()
     page.wait_for_function("() => document.getElementById('said').textContent.includes('Challenges: checked.')")
     assert page.evaluate("document.activeElement.id") == "check-challenges"
     assert '"Ana", ""]' in (root / "data/checks/challenges.toml").read_text()
     here = page.url
     page.locator("#check-next").click()
-    page.wait_for_function("(u) => location.href !== u && document.querySelector('#check-challenges')?.textContent === 'There is none'", arg=here)
+    page.wait_for_function("(u) => location.href !== u && document.querySelector('#check-challenges')?.ariaPressed === 'false'", arg=here)
     assert page.input_value("#check-who") == "Ana"
-    page.goto(address + "#waiting")
+    page.goto(address + "#start")
     page.reload()
-    page.wait_for_function("() => document.querySelector('#far-point')?.selectedOptions[0].textContent === 'Challenges: 1'")
+    page.wait_for_function("() => document.querySelector('#far-done')?.textContent === '1'")
     page.get_by_role("button", name="Undo", exact=False).first.click()
-    page.wait_for_function("() => document.querySelector('#far-point')?.selectedOptions[0].textContent === 'Challenges: 0'")
+    page.wait_for_function("() => document.querySelector('#far-done')?.textContent === '0'")
     assert files(root) == open_desk["files"]
     assert_clean(page)
 
@@ -171,9 +173,9 @@ def test_the_list_on_the_page_of_a_stream(page, open_desk):  # noqa: F811
 @pytest.mark.browser
 def test_both_pages_are_readable_for_everybody(page, open_desk):  # noqa: F811
     from tests.test_desk import AXE, RULES
-    for name in ("waiting", f"streams/{A}"):
+    for name in ("start", f"streams/{A}"):
         page.goto(open_desk["url"] + f"#{name}")
-        page.locator("#far tbody tr" if name == "waiting" else "#checks li").first.wait_for()
+        page.locator("#far li" if name == "start" else "#checks li").first.wait_for()
         for scheme in ("dark", "light"):
             page.emulate_media(color_scheme=scheme)
             page.set_viewport_size({"width": 390, "height": 800})

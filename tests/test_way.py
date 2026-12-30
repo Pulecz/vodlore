@@ -244,7 +244,7 @@ def test_the_list_on_the_desk(page, arch):  # noqa: F811
     (root / goal.FILE).unlink()
     server = admin.Server(root)
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
-    page.goto(server.address + "#where")
+    page.goto(server.address + "#countries")
     box = page.locator("#never")
     box.get_by_label("A country").fill("north korea")
     box.get_by_role("button", name="Not going there").click()

@@ -65,6 +65,7 @@ async function mapLibrary() {
 
 const RAD = Math.PI / 180;
 const START = [12, 30];         // the middle of the first view
+const NEAREST = 1.2;            // degrees around a pin that is right at the place
 const CLOSEST = 5.6;            // the answer goes no nearer: the picture has nothing more to show
 const lonOf = (x) => ((x + 540) % 360) - 180;
 
@@ -193,8 +194,13 @@ function gameGlobe(host, meta, land, { chosen, room }) {
     },
     set,
     // The country, the place in it where that is known, and the way to it.
-    tell(code, pin, place, to) {
-      map.put([{ pin, place, to }], code);
+    // `near`: only the way matters, not all of the country.
+    tell(code, pin, place, to, near = false) {
+      map.put([{ pin, place, to }], near ? null : code);
+      if (near) {
+        look({ at: halfWay(pin, place), degrees: Math.max(NEAREST, hav(pin, place) / 2 / 111.2) }, true);
+        return;
+      }
       const { ring, middle } = land.get(code), all = [pin, ...(place ? [place] : []), ...ring.filter((_, i) => i % Math.ceil(ring.length / 60) === 0)];
       const at = halfWay(pin, middle), degrees = Math.max(...all.map((p) => hav(at, p))) / 111.2;
       look(degrees > 75 ? { at: middle, degrees: 180 } : { at, degrees }, true);

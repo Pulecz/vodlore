@@ -101,7 +101,8 @@ async function allNumbers(meta, videos, trips, counters, placed) {
   }
 
   return { stats, strip, boxes, note: say("Counted when this site was last built.") + (stats.silent
-    ? ` ${say("A video without captions counts for hours and not for words ({n} of {all}).", { n: stats.silent, all: stats.videos })}` : "") };
+    ? ` ${say("A video without captions counts for hours and not for words ({n} of {all}).", { n: stats.silent, all: stats.videos - (stats.absent || 0) })}` : "") + (stats.absent
+    ? ` ${say("{n} streams are not on YouTube: they count for hours, too.", { n: stats.absent })}` : "") };
 }
 
 if (document.getElementById("stats")) (async function () {

@@ -12,9 +12,9 @@ from vodlore import archive, db, export, indexer
 
 pytestmark = pytest.mark.browser
 AXE = Path(__file__).parent / "vendor/axe.min.js"
-PLAIN = ["index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html", "year.html", "guess.html", "country.html", "team.html", "help.html"]
+PLAIN = ["index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html", "year.html", "guess.html", "country.html", "team.html", "help.html", "news.html"]
 PAGES = ["index.html", "words.html", "words.html?q=ferry", "words.html?q=ferry+world", "map.html", "map.html?c=loop", "map.html?v=countries",
-         "year.html", "trip.html", "trip.html?c=loop", "moments.html", "year.html?y=2025", "guess.html", "country.html", "country.html?c=KR", "country.html?c=GL", "team.html", "help.html"]
+         "year.html", "trip.html", "trip.html?c=loop", "moments.html", "year.html?y=2025", "guess.html", "country.html", "country.html?c=KR", "country.html?c=GL", "team.html", "help.html", "news.html"]
 SHOWN = [*PAGES, "year.html?y=2025&show=1"]        # a show has no page around it to go through by keyboard
 SETTLED = "document.getElementById('site-title').textContent !== '\u2026'"
 RULES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]
@@ -102,7 +102,7 @@ def test_a_page_with_nothing_on_it_says_so(page, request, kind, path):  # noqa: 
     wanted = {"index.html": "No streams here yet." if kind == "bare_site" else "3 videos", "words.html": "No words yet",
               "map.html": "No trip has a route yet.", "stats.html": "streams",
               "trip.html": "No trips yet.", "moments.html": "No moments chosen yet.", "year.html": "No stream here has a day yet.",
-              "guess.html": "There is no game here", "country.html": "No country is noted in this archive yet.", "team.html": "This site takes nothing that somebody sends.", "help.html": "The idea"}[path]
+              "guess.html": "There is no game here", "country.html": "No country is noted in this archive yet.", "team.html": "This site takes nothing that somebody sends.", "help.html": "The idea", "news.html": "Nothing is written here yet."}[path]
     assert wanted in said, said
     assert_clean(page)
 

@@ -235,3 +235,117 @@ def test_a_picture_that_is_taken_out_is_gone_after_the_next_export(tmp_path):
     guess_file.write_text(f'[[picture]]\nvideo = "{yid}"\nt = "5:10:00"\noff = "site"\n')
     _, files = run()
     assert f"{vid}_18600.jpg" not in files and f"{vid}_12600.jpg" in files
+
+
+# --- "Where exactly was this?" (T-195, D-236) -------------------------------------------------------
+
+def placed(countries, but=()):
+    """What guess.spots() gives: each stream in a town of its own country."""
+    return {vid: (c[0], [100, 200, 300], [float(n), 40.0], f"Town {n}") for n, c in enumerate(countries) for vid in c[4] if vid not in but}
+
+
+def vids(ten):
+    return {q[0] for q in ten}
+
+
+def test_the_second_game_has_ten_of_its_own_and_none_within_a_week_of_the_first(conn):
+    countries = rows(150)
+    got = drawn(conn, countries, exact=placed(countries))
+    assert len(got["exact"]) == 30 and all(len(vids(ten)) == 10 for ten in got["exact"])
+    assert got["exact"][0][0][2:] == [[100, 200, 300], [LANDS.index(got["exact"][0][0][1]), 40.0], f"Town {LANDS.index(got['exact'][0][0][1])}"]
+    for n, ten in enumerate(got["exact"]):
+        near = set().union(*(vids(got["days"][k]) for k in range(max(0, n - 7), min(30, n + 8))))
+        assert not vids(ten) & near, "the answer of one tells the other"
+    assert drawn(conn, countries, exact=placed(countries)) == got, "the same after another export"
+    assert conn.execute("SELECT count(*), max(n) FROM guess_days").fetchone() == (600, 19)
+    later = drawn(conn, countries, DAY + datetime.timedelta(3), exact=placed(countries))
+    assert later["exact"][:27] == got["exact"][3:] and later["days"][:27] == got["days"][3:]
+    for n in range(27, 30):
+        assert not vids(later["days"][n]) & set().union(*map(vids, later["exact"][n - 7:])), "the first game looks at the second, too"
+
+
+def test_the_first_game_is_the_same_with_the_second(conn, tmp_path):
+    countries = rows(60)
+    first = drawn(conn, countries, dry=True)
+    assert drawn(conn, countries, dry=True, exact=placed(countries))["days"] == first["days"]
+
+
+def test_only_a_place_that_is_gone_is_replaced_and_a_better_one_is_shown(conn):
+    countries = rows(150)
+    first = drawn(conn, countries, exact=placed(countries))
+    vid = first["exact"][0][4][0]
+    again = drawn(conn, countries, exact=placed(countries, but={vid}))
+    assert again["exact"][0][:4] + again["exact"][0][5:] == first["exact"][0][:4] + first["exact"][0][5:] and again["exact"][0][4][0] != vid
+    assert again["days"] == first["days"] and again["exact"][1:] == first["exact"][1:]
+    moved = placed(countries, but={vid}) | {again["exact"][0][4][0]: (again["exact"][0][4][1], [7], [1.5, 2.5], "Elsewhere")}
+    assert drawn(conn, countries, exact=moved)["exact"][0][4][2:] == [[7], [1.5, 2.5], "Elsewhere"], "a correction of the town counts today"
+
+
+@pytest.mark.parametrize("some", [{}, dict(list(placed(rows(4)).items())[:9]), placed(rows(3, LANDS[:3]))])
+def test_too_few_places_are_no_second_game(conn, some):
+    got = drawn(conn, rows(4), exact=some)
+    assert "exact" not in got and len(got["days"]) == 30
+    assert conn.execute("SELECT max(n) FROM guess_days").fetchone() == (9,), "nothing of it is written down"
+
+
+def test_a_small_archive_has_none_twice_on_one_day(conn):
+    countries = rows(4)
+    got = drawn(conn, countries, exact=placed(countries))
+    assert all(not vids(a) & vids(b) for a, b in zip(got["days"], got["exact"], strict=True))
+
+
+def test_a_stream_without_pictures_of_the_place_or_that_waits_is_not_asked(conn):
+    countries = rows(60)
+    some = {vid: x if vid % 2 else (x[0], [], *x[2:]) for vid, x in placed(countries).items()}
+    got = drawn(conn, countries, exact=some, skip=set(range(1, 100)))
+    assert all(v % 2 and v >= 100 for ten in got["exact"] for v in vids(ten))
+
+
+def test_where_a_stream_was(conn, tmp_path):
+    """On a route the place of the moment beside the picture, elsewhere the one town that a person said."""
+    def town(vid, name, lat, lon, source=""):
+        conn.execute("INSERT INTO towns (video_id, country, name, lat, lon, source) VALUES (?, 'NO', ?, ?, ?, ?)", (vid, name, lat, lon, source))
+    own = {}
+    for vid in range(1, 10):
+        for t in (100, 5000, 9000):
+            own[vid, t] = tmp_path / f"v{vid:010}_{t}_{t + 60}.jpg"
+            own[vid, t].write_bytes(b"x" * (10 + t // 1000))
+    town(1, "Bergen", 60.39, 5.32)
+    town(2, "Bergen", 60.39, 5.32, "vodfrogs")
+    town(3, "Bergen", 60.39, 5.32)
+    town(3, "Voss", 60.63, 6.42)
+    town(4, "Bergen", 60.39, 5.32)
+    town(5, "Bergen", 60.39, 5.32)
+    town(6, "Bergen", 60.39, 5.32)
+    towns = [["NO", "Bergen", 60.39, 5.32, [1, 2, 3, 4, 5, 6]], ["NO", "Voss", 60.63, 6.42, [3]]]
+    visited = {"countries": [["NO", "Norway", "x", 1, [1, 2, 3, 4, 5, 6, 7, 8], []], ["SE", "Sweden", "x", 1, [6], []]], "towns": towns}
+    marks = [{"name": "Fish market", "lat": 60.40, "lng": 5.33, "m": [[4, 5100], [4, 8900], [8, 30000]]}, {"name": "Waterfall", "lat": 61.5, "lng": 7.5, "m": [[5, 4900], [7, 90]]},
+             {"name": "Bridge", "lat": 61.0, "lng": 7.0, "m": [[7, 5000], [7, 9100]]}, {"name": "Day 3", "lat": 1, "lng": 1, "m": [[8, 0]]}]
+    assert guess.spots(conn, visited, {1: {"markers": marks}}, own) == {
+        1: ("NO", [100, 5000, 9000], [5.32, 60.39], "Bergen"), 4: ("NO", [5000, 9000], [5.33, 60.40], "Bergen"), 5: ("NO", [5000], [7.5, 61.5], "Waterfall"), 7: ("NO", [5000, 9000], [7.0, 61.0], "Bridge")}
+    hidden = visited | {"towns": []}
+    assert 1 not in guess.spots(conn, hidden, {}, own), "a town in a private place is in no list that the site has"
+    assert guess.spots(conn, visited, {}, own, {("v0000000001", 9000): "game"})[1][1] == [100, 5000]
+
+
+def test_the_export_writes_the_second_game(tmp_path):
+    root, cfg, conn = seed_archive(tmp_path / "arch")
+    yids = [(f"{code.lower()}{n:09}", code) for code in LANDS[:5] for n in range(5)]
+    for yid, code in yids:
+        conn.execute("INSERT INTO videos (youtube_id, title, duration, stream_date, subs_status) VALUES (?,?,36000,'2025-03-04','none')", (yid, "A walk"))
+        (vid,) = conn.execute("SELECT id FROM videos WHERE youtube_id=?", (yid,)).fetchone()
+        conn.executemany("INSERT INTO chapters (video_id, seq, t, title) VALUES (?,?,?,?)", [(vid, n, 6000 * n + 600, f"{x} Park") for n, x in enumerate(("Norwood", "Eastgate"))])
+        conn.execute("INSERT INTO towns (video_id, country, name, lat, lon) VALUES (?, ?, 'Midtown', 47.123456, 8.5)", (vid, code))
+    conn.commit()
+    for yid, code in yids:
+        places.add(conn, root, code, [yid])
+    give_pictures(root, *[y for y, _ in yids])
+    (root / "data/pictures/at").mkdir()
+    for yid, _ in yids:
+        for n in range(2):
+            (root / f"data/pictures/at/{yid}_{6000 * n + 600}_{6000 * n + 900}.jpg").write_bytes(b"\xff\xd8\xff" + b"x" * (100 + n))
+    indexer.index(conn, cfg, root)
+    export.export(conn, cfg, root, today=DAY)
+    got = json.loads((root / "site/data/guess.json").read_text())
+    assert all(q[2:] == [[600, 6600], [8.5, 47.1235], "Midtown"] for ten in got["exact"] for q in ten)
+    assert all(not vids(a) & vids(b) for a, b in zip(got["days"], got["exact"], strict=True))

@@ -7,9 +7,11 @@ page wrote (site/suggest.js), opened by the operator in `vodlore admin`.
       {"kind": "place", "trip": "<slug>", "of": "...", "at": [33.2, 134.1], "name": "...", "lat": 33.2, "lng": 134.1},
       {"kind": "count", "video": "<youtube id>", "t": 2467, "counter": "cats-petted"},
       {"kind": "challenge", "trip": "<slug>", "title": "...", "status": "done", "have": 3, "of": 5, "unit": "km",
-       "video": "<youtube id>", "t": 2467}]}
+       "video": "<youtube id>", "t": 2467},
+      {"kind": "where", "video": "<youtube id>", "was": ["IT"], "parts": [[0, "FR"], [7758, "IT"]], "towns": [["IT", "Sanremo"]]}]}
 
-Of a challenge, `have` and `of` may both be null, and `video` and `t` too; `unit` may be empty.
+Of `where`, a second of `parts` after the first one may be null, when nobody knows it, and `towns` is null when nothing
+was said about them. `was`: the countries that the page showed. Of a challenge, `have` and `of` may both be null, and `video` and `t` too; `unit` may be empty.
 
 The file comes from outside, so it is data and nothing else: a size, a number of changes, known
 fields with known types and lengths, and text without control characters or signs that turn
@@ -30,7 +32,9 @@ IDEA = {"name": 80, "what": 300}        # letters
 LINKS = 5                        # addresses of one idea
 KIND = {"subtitle": {"video", "t", "was", "now"}, "moment": {"video", "t", "title", "seconds", "tags"},
         "place": {"trip", "of", "at", "name", "lat", "lng"}, "count": {"video", "t", "counter"},
-        "challenge": {"trip", "title", "status", "have", "of", "unit", "video", "t"}}
+        "challenge": {"trip", "title", "status", "have", "of", "unit", "video", "t"}, "where": {"video", "was", "parts", "towns"}}
+CODE = re.compile(r"[A-Z]{2}")
+PARTS, TOWNS = 6, 12             # of one stream
 SLUG = re.compile(r"[a-z0-9-]{1,64}")
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
 
@@ -92,6 +96,8 @@ def _change(c, where):
                       "name": _line(c["name"], NAME, where), "lat": _number(c["lat"], 90, where), "lng": _number(c["lng"], 180, where)}
     if not isinstance(c["video"], str) or not diary.YID_RE.fullmatch(c["video"]):
         raise Broken(f"{where} names no stream")
+    if kind == "where":
+        return out | {"video": c["video"]} | _countries(c, where)
     t = _number(c["t"], 10 ** 6, where, low=0)
     out |= {"video": c["video"], "t": round(t, 1)}
     if kind == "count":
@@ -109,6 +115,27 @@ def _change(c, where):
     if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= diary.MAX_CLIP:
         raise Broken(f"{where} is not 1 to {diary.MAX_CLIP} seconds long")
     return out | {"t": int(t), "title": _line(c["title"], NAME, where), "seconds": seconds, "tags": [_line(x, 40, where) for x in tags]}
+
+
+def _countries(c, where):
+    was, parts, named, out = c["was"], c["parts"], c["towns"], []
+    if not isinstance(was, list) or len(was) > 20 or not all(isinstance(x, str) and CODE.fullmatch(x) for x in was):
+        raise Broken(f"{where} does not say what stood there")
+    if not isinstance(parts, list) or not 0 < len(parts) <= PARTS:
+        raise Broken(f"{where} needs 1 to {PARTS} countries")
+    for p in parts:
+        if not isinstance(p, list) or len(p) != 2 or not isinstance(p[1], str) or not CODE.fullmatch(p[1]):
+            raise Broken(f"{where} names no country")
+        t = None if p[0] is None and out else int(_number(p[0], 10 ** 6, where, low=0))
+        begun = [s for s, _ in out if s is not None]
+        if not out and t or out and (p[1] == out[-1][1] or t is not None and t <= begun[-1]):
+            raise Broken(f"{where} has countries in an order that can not be")
+        out.append([t, p[1]])
+    if named is not None:
+        if not isinstance(named, list) or len(named) > TOWNS or not all(isinstance(x, list) and len(x) == 2 and x[0] in [code for _, code in out] for x in named):
+            raise Broken(f"{where} has towns that are in none of its countries")
+        named = [[code, _line(name, 80, where)] for code, name in named]
+    return {"was": sorted(was), "parts": out, "towns": named}
 
 
 def _challenge(c, where):

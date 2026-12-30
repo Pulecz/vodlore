@@ -7,8 +7,9 @@ with an "Undo", and every line it does not concern keeps its bytes.
 
 import datetime, hashlib, json, re
 
-from . import chapters, collections, edits, geo, moments, overrides, takeout
+from . import chapters, collections, edits, geo, moments, overrides, places, takeout
 from .door import Refused
+from .fanmap import STREAM_RE
 from .report import EFF_DATE, EFF_TITLE, TODO_WHERE
 from .tokenizer import fold
 
@@ -28,7 +29,8 @@ class Streams:
 
     def list(self, asked):
         """`in`: "new", "none" (in no trip and no tag), "all", or the name of a collection file."""
-        where, want = asked.get("in") or "new", fold(asked.get("q") or "").split()
+        where, want = asked.get("in") or "new", asked.get("q") or ""
+        want = [fold(y) for y in STREAM_RE.findall(want)] or fold(want).split()          # a link finds its stream, too
         most = min(MOST, int(asked["n"])) if str(asked.get("n", "")).isdigit() else PAGE
         since = (datetime.date.today() - datetime.timedelta(days=NEW_DAYS)).isoformat()
         with self.desk.db() as conn:
@@ -104,7 +106,7 @@ class Streams:
     @staticmethod
     def _videos(asked):
         yids = asked.get("videos")
-        if not isinstance(yids, list) or not 0 < len(yids) <= AT_ONCE or not all(isinstance(y, str) and collections.YID_RE.fullmatch(y) for y in yids):
+        if not isinstance(yids, list) or not 0 < len(yids) <= AT_ONCE or not all(isinstance(y, str) and edits.diary.KEY_RE.fullmatch(y) for y in yids):
             raise Refused(422, f"Tick 1 to {AT_ONCE} streams.")
         return list(dict.fromkeys(yids))
 
@@ -145,7 +147,11 @@ class Streams:
             cfg = self.desk.cfg()
             waits = "places" if vid in geo.fresh(conn, geo.place_limit(cfg)) else "hotels" if held and vid in geo.fresh(conn, geo.hold_limit(cfg)) and vid not in geo.returns(conn) else "again" if held else ""
             points, who = self.desk.checklist.of(conn, vid), self.desk.checklist.last(conn)
+            trips = [{"slug": s, "title": t} for s, t in conn.execute(f"SELECT c.slug, COALESCE(c.title, c.slug) FROM collections c LEFT JOIN video_collections m ON m.collection_id=c.id "
+                                                                      f"LEFT JOIN videos ON videos.id=m.video_id WHERE c.kind='trip' GROUP BY c.id ORDER BY max({EFF_DATE}) IS NULL, max({EFF_DATE}) DESC")]
+            spot, beside = self._where(conn, vid), self._beside(conn, vid)
         own = self._own(yid)
+        every = trips
         trips = []
         for slug in slugs:
             name, kind, have = self._members(slug)
@@ -156,8 +162,27 @@ class Streams:
                "trips": trips, "by_hand": bool(self._chapters(yid)), "chapters": [{"t": int(t), "title": name} for t, name in rows],
                "moments": self._moments(yid)}
         mark = hashlib.sha1(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
-        return out | {"mark": mark, "dur": dur, "removed": bool(removed), "words": subs == "fetched", "cuts": json.loads(cuts or "[]"), "waits": waits, "checklist": points, "who": who,
+        return out | {"mark": mark, "dur": dur, "removed": bool(removed), "words": subs == "fetched", "cuts": json.loads(cuts or "[]"), "waits": waits, "checklist": points, "who": who, "where": spot, "all_trips": every, **beside,
                       "pic": (self.desk.root / f"data/pictures/{yid}.jpg").is_file()}
+
+    @staticmethod
+    def _where(conn, vid):
+        """{parts: [[second or None, code, name], ...], towns: {code: [names]}, airports: [names]} of one stream."""
+        kinds = conn.execute("SELECT country, kind FROM visits WHERE video_id=? ORDER BY country", (vid,)).fetchall()
+        have, name = [c for c, k in kinds if k == "stream"], places.world()
+        parts = places.parts(conn).get(vid) or [(None if i else 0, c) for i, c in enumerate(have)]
+        lies = {}
+        for code, town in conn.execute("SELECT country, name FROM towns WHERE video_id=? ORDER BY name", (vid,)):
+            lies.setdefault(code, []).append(town)
+        return {"parts": [[t, c, name[c][0]] for t, c in parts], "towns": lies, "airports": [name[c][0] for c, k in kinds if k == "transit"]}
+
+    @staticmethod
+    def _beside(conn, vid):
+        """The stream before this one and the one after it, in the order of time."""
+        rows = conn.execute(f"SELECT id, youtube_id, {EFF_DATE} d FROM videos WHERE off_site=0 AND d IS NOT NULL ORDER BY d, stream_ts, id").fetchall()
+        i = next((i for i, r in enumerate(rows) if r[0] == vid), None)
+        before, after = (rows[:i][-1:], rows[i + 1:][:1]) if i is not None else ([], [])
+        return {name: {"video": some[0][1], "date": some[0][2]} if some else None for name, some in (("before", before), ("after", after))}
 
     def _own(self, yid):
         """What overrides.toml says about it."""

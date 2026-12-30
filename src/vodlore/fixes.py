@@ -32,7 +32,7 @@ Word = namedtuple("Word", "entry t text")            # `entry`: its place in the
 
 
 def path_of(root, yid):
-    if not diary.YID_RE.fullmatch(yid):
+    if not diary.KEY_RE.fullmatch(yid):
         raise Broken(f"{yid!r} is not a youtube id")
     return Path(root) / DIR / f"{yid}.toml"
 

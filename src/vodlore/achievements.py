@@ -4,7 +4,7 @@ that is reached names the stream that completed it."""
 
 from pathlib import Path
 
-from . import checks, diary, places, ui
+from . import checks, diary, elsewhere, places, ui
 from .diary import Broken
 from .report import EFF_DATE
 
@@ -65,7 +65,7 @@ def build(conn, root, waiting=()):
     until = checks.sure_until(conn)
     visits = [(code, vid, date) for vid, code, date in conn.execute(
         f"SELECT p.video_id, p.country, {EFF_DATE} FROM visits p JOIN videos v ON v.id=p.video_id "
-        f"WHERE v.off_site=0 AND p.kind='stream' "
+        f"WHERE v.off_site=0 AND p.kind='stream' AND NOT {elsewhere.ASIDE} "
         f"ORDER BY COALESCE({EFF_DATE}, '9999'), p.video_id, p.country") if vid not in waiting]
     if not visits:
         return None

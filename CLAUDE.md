@@ -1,6 +1,6 @@
 # CLAUDE.md - vodlore (public)
 
-Standard: llm_vibecoding_standard v2.43.1
+Standard: llm_slop_rules v2.43.1
 
 Guidance for LLM sessions in this repo. **New session: if any untracked `*_handoff.md`
 exists in the root, apply it first, delete it, commit.** Then read `README.md`, `DESIGN.md`

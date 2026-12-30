@@ -571,3 +571,74 @@ def test_a_screen_reader_can_play_the_globe(page, globe_site):  # noqa: F811
     page.wait_for_function(STILL, arg="#guess-world .maplibregl-map")
     told(page, found, "the result")
     assert not found, json.dumps(found, indent=1)
+
+
+# --- the second game: where exactly was it? (D-236) -------------------------------------------------
+
+def with_exact(page, site):  # noqa: F811
+    """The game of the site and a second one with the same streams, each in a town in the middle of its country. {id: place}"""
+    placed = {}
+
+    def change(g):
+        g["exact"] = [[[q[0], q[1], *(q[2:3] or [[]]), list(AT[q[1]]), f"Middle of {NAMES[q[1]]}"] for q in ten] for ten in g["days"]]
+        placed.update({str(q[0]): q[3] for ten in g["exact"] for q in ten})
+        return g
+    altered(page, site, "guess", change)
+    return placed
+
+
+def test_first_the_country_then_the_exact_place(page, globe_site):  # noqa: F811
+    """The result of one leads to the other, and both are there after a reload."""
+    placed = with_exact(page, globe_site)
+    globe(page, globe_site)
+    assert page.locator("#guess-other a").inner_text() == "Or go straight to the exact place"
+    played(page, km=0)
+    page.reload()
+    page.get_by_role("link", name="Now the exact place").click()
+    page.wait_for_function(STILL, arg="#guess-map")
+    assert page.inner_text("#guess-title") == "Where exactly was this?" and page.title().startswith("Where exactly was this?")
+    assert "up to 25 km from the place it is 100 points" in page.inner_text("#guess-how")
+    for n in range(10):
+        lon, lat = placed[page.locator("#guess-picture img").first.get_attribute("data-v")]
+        answer_globe(page, lon, lat + (0 if n < 8 else 1.2 if n == 8 else 40))
+        said = page.inner_text("#guess-told")
+        far = re.search(r"([\d,]+) km away", said)           # a pixel of the whole globe is up to 20 km
+        assert "Right there" in said if n < 8 else abs(int(far[1].replace(",", "")) - (133 if n == 8 else 4448)) < 40, said
+        assert "It was Middle of " in said and page.locator("#guess-other").is_hidden()
+        page.locator("#guess-told button.do-it").click()
+    page.locator("#guess-end").wait_for()
+    line = page.inner_text("#guess-line").split("\n")
+    assert "where exactly was this? 1 February" in line[0] and line[2].startswith("100\U0001F3AF 100\U0001F3AF 100\U0001F3AF 8") and line[-1].endswith("guess.html?exact")
+    score = page.inner_text("#guess-score")
+    assert 880 <= int(score) <= 890 and marks(page) == ["good"] * 8 + ["near", "bad"]
+    page.reload()
+    page.locator("#guess-second").get_by_text("1,000 of 1,000 points").wait_for()
+    assert page.inner_text("#guess-score") == score and page.locator("#guess-ten li strong").first.inner_text().startswith("Middle of ")
+    page.get_by_role("link", name="Which country is this?").first.click()
+    page.locator("#guess-second").get_by_text(f"{score} of 1,000 points").wait_for()
+    assert page.inner_text("#guess-score") == "1,000"
+    assert_clean(page)
+
+
+def test_the_exact_place_on_the_flat_map_and_in_korean(page, guess_site):  # noqa: F811
+    placed = with_exact(page, guess_site)
+    page.add_init_script("localStorage.setItem('language', 'ko')")
+    opened(page, guess_site, path="guess.html?exact")
+    assert page.inner_text("#guess-title") == KO["Where exactly was this?"]
+    lon, lat = placed[page.locator("#guess-picture img").first.get_attribute("data-v")]
+    answer(page, lon, lat - 8)
+    far = re.search(KO["{n} km away"].replace("{n}", r"(\d+)"), page.inner_text("#guess-told"))
+    assert abs(int(far[1]) - 890) < 80, "a pixel of the flat map is 50 km"
+    ring = page.evaluate("(p) => { const [x, y] = onFlat(p), c = document.querySelector('#guess-map circle.there'); return Math.hypot(x - c.getAttribute('cx'), y - c.getAttribute('cy')); }", [lon, lat])
+    assert ring < 0.1 and page.locator("#guess-map .way").is_visible()
+    assert_clean(page)
+
+
+def test_an_archive_without_exact_places_has_the_first_game_only(page, guess_site):  # noqa: F811
+    opened(page, guess_site, path="guess.html?exact")
+    assert page.inner_text("#guess-title") == "Which country is this?" and page.locator("#guess-other").is_hidden()
+    played(page)
+    page.reload()
+    page.locator("#guess-end").wait_for()
+    assert page.locator("#guess-second").is_hidden()
+    assert_clean(page)

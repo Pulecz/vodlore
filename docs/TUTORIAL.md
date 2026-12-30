@@ -112,8 +112,8 @@ Words and maps are easier to fix on a page:
 vodlore admin
 ```
 
-Press "Subtitles", choose a stream, press the pencil beside a line, correct a word, Enter.
-"Waiting" now shows the change with an "Undo". Press it, and look into `data/fixes/`: the
+Press "Streams", then "Subtitles", choose a stream, press the pencil beside a line, correct a word, Enter.
+"Start" now shows the change with an "Undo". Press it, and look into `data/fixes/`: the
 file is gone, and the caption file was never touched.
 
 ## 7. (Optional) Ingest instead of fetch

@@ -242,3 +242,15 @@ def script(name):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def was_in(desk, asked):
+    """Say where some streams were, as the page "Check" does; -> what the page "Countries" shows after it, with `saved`."""
+    said = desk.questions.said(asked)
+    return desk.where.list() | said
+
+
+def go(page, name):
+    """Open this page of the desk the way an address does; its menu has a test of its own (test_desk.py)."""
+    page.evaluate("(to) => { window.location.hash = to; }", name)
+    page.locator(f"#page-{name.split('/')[0]}").wait_for()

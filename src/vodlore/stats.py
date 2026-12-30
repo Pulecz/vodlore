@@ -7,6 +7,8 @@ import datetime
 import re
 from collections import defaultdict
 
+from . import elsewhere
+
 RECORDS = 5
 LIFE = 90                    # days from the first stream to the last, before "how much of all time" is worth a word
 DAY = 86400                  # seconds
@@ -21,15 +23,16 @@ def build(conn, different):
     """The object of stats.json. `different`: how many words the site has. A year says how many
     of its hours have words, so that a year without captions does not look like a silent one."""
     months, days, parts, said = {}, defaultdict(float), defaultdict(list), defaultdict(int)
-    videos, seconds, silent, first, last = 0, 0.0, 0, None, None
+    videos, seconds, silent, absent, first, last = 0, 0.0, 0, 0, None, None
     words, heard = defaultdict(int), defaultdict(float)
-    for vid, title, date, dur, n in conn.execute(
+    for vid, title, date, dur, own, n in conn.execute(
             f"SELECT v.id, COALESCE(title_override, title, ''), {DATE}, COALESCE(duration, 0), "
-            "n_tokens FROM videos v LEFT JOIN tokens t ON t.video_id=v.id "
+            f"v.youtube_id {elsewhere.OWN}, n_tokens FROM videos v LEFT JOIN tokens t ON t.video_id=v.id "
             "WHERE off_site=0 ORDER BY v.id"):
         videos += 1
         seconds += dur
-        silent += n is None
+        silent += n is None and not own
+        absent += own
         key, part = stream_of(vid, title, date)
         parts[key].append((part, vid, dur))
         said[key] += n or 0
@@ -53,6 +56,8 @@ def build(conn, different):
         "longest": [[vid, round(-dur), n] for dur, vid, n in longest[:RECORDS] if dur],
         "weeks": [[w, _hours(s)] for w, s in
                   sorted(weeks_of(days).items(), key=lambda x: (-x[1], x[0]))[:RECORDS] if s]}
+    if absent:
+        out["absent"] = absent            # YouTube does not have them; they count in `videos` and in the hours (D-227)
     if told := life_of(days):
         if top := max(said, key=lambda k: (said[k], -min(parts[k])[1]), default=None):
             told["talk"] = [min(parts[top])[1], said[top]] if said[top] else None

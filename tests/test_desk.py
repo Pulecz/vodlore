@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import A, B, C, give_pictures, requires_ffmpeg, seed_archive, write_srt
+from tests.helpers import A, B, C, give_pictures, go, requires_ffmpeg, seed_archive, write_srt
 from tests.test_admin import files, pages
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
 from tests.test_geo import TRIP_GPX, write
@@ -76,7 +76,7 @@ def line(page, text):  # noqa: F811
 
 
 def open_stream(page, words="river"):  # noqa: F811
-    page.get_by_role("link", name="Subtitles", exact=True).click()
+    go(page, "subtitles")
     page.fill("#which", words)
     page.locator("#streams li").first.wait_for()
     page.wait_for_function("() => document.querySelectorAll('#streams li').length === 1")
@@ -115,7 +115,7 @@ def test_a_wrong_word_is_corrected_everywhere_put_on_the_site_and_taken_back(pag
     page.locator("#text").press_sequentially(" ")
     box.get_by_role("button", name="Make it Koblenz in all 3").click()
     said(page, "Corrected 2 times in 1 stream.")
-    page.get_by_role("link", name="Waiting").click()
+    go(page, "start")
     page.get_by_text("3 changes are not on the site yet").wait_for()
     page.click("#write")
     page.get_by_text("Every change is on the site").wait_for(timeout=60_000)
@@ -197,7 +197,7 @@ def test_the_sound_on_this_computer_is_played_checked_and_gone(page, desk):  # n
     conn.execute("UPDATE videos SET subs_path=?, duration=60 WHERE youtube_id=?", (f"data/heard/{A}.en.srt", A))
     conn.commit()
     conn.close()
-    page.get_by_role("link", name="Subtitles", exact=True).click()
+    go(page, "subtitles")
     page.get_by_role("heading", name="not checked yet: 1").wait_for()
     page.fill("#which", A)
     page.wait_for_function("() => document.querySelectorAll('#streams li').length === 1")
@@ -282,9 +282,9 @@ def test_an_open_line_is_not_lost(page, desk):  # noqa: F811
     open_stream(page)
     line(page, "cove lens").get_by_role("button", name="Correct").click()
     page.fill("#text", "half a line")
-    page.get_by_role("link", name="Map", exact=True).click()
+    go(page, "map")
     page.wait_for_selector("#day-list li")
-    page.get_by_role("link", name="Subtitles", exact=True).click()
+    go(page, "subtitles")
     assert page.input_value("#text") == "half a line"
     page.get_by_role("button", name="Another stream").click()
     said(page, "Save it or leave it first.")
@@ -296,7 +296,7 @@ def test_an_open_line_is_not_lost(page, desk):  # noqa: F811
 # --- the map --------------------------------------------------------------------------------
 
 def open_map(page):  # noqa: F811
-    page.get_by_role("link", name="Map", exact=True).click()
+    go(page, "map")
     page.wait_for_selector("#day-list li")
     page.wait_for_function("() => { const m = document.getElementById('sheet').map; return m && m.getLayer('draft-points') && m.loaded(); }")
 
@@ -410,7 +410,7 @@ def test_places_are_moved_hidden_shown_and_protected(page, desk):  # noqa: F811
     said(page, "Everything inside this circle can then be on the site again.")
     page.get_by_role("button", name="Yes, take it away").click()
     said(page, "Taken away.")
-    page.get_by_role("link", name="Waiting").click()
+    go(page, "start")
     page.get_by_role("button", name="Undo all of it").click()
     page.get_by_text("Nothing yet.").wait_for()
     assert files(root) == desk["files"]
@@ -423,8 +423,10 @@ def test_a_half_drawn_line_is_not_lost(page, desk):  # noqa: F811
     page.mouse.click(*spot(page, 16.1, 48.1))
     page.get_by_role("button", name="Change day 2").click()
     said(page, "Save it or leave it first.")
+    go(page, "start")
     page.get_by_role("button", name="Close the desk").click()
     said(page, "Something is not saved yet.")
+    go(page, "map")
     page.keyboard.press("Tab")
     page.evaluate("document.activeElement.blur()")
     page.keyboard.press("Escape")
@@ -442,12 +444,12 @@ def test_a_site_that_was_not_written_says_why(page, desk):  # noqa: F811
     page.keyboard.press("Enter")
     said(page, "Saved.")
     page.keyboard.press("Escape")
-    page.get_by_role("link", name="Waiting").click()
+    go(page, "start")
     with archive.Lock(desk["root"]):
         page.click("#write")
-        page.get_by_text("The site was not written.").wait_for(timeout=60_000)
-    assert "another" in page.inner_text("#pending pre")
-    assert page.get_by_text("1 change is not on the site yet").count() == 1
+        page.get_by_role("heading", name="The site was not written").wait_for(timeout=60_000)
+    assert "another" in page.inner_text("#page-start pre")
+    assert page.inner_text("#pending") == "The site was not written" and page.inner_text("#pending-list summary") == "1 change"
 
 
 def test_the_settings_and_the_site_open_beside_it(page, desk):  # noqa: F811
@@ -462,6 +464,36 @@ def test_the_settings_and_the_site_open_beside_it(page, desk):  # noqa: F811
     assert desk["server"].closed.wait(5)
 
 
+def test_five_words_lead_to_every_page_and_old_addresses_still_do(page, desk):  # noqa: F811
+    page.set_viewport_size({"width": 390, "height": 800})
+    parts = page.locator("#parts a")
+    page.locator("#after-that").wait_for()
+    assert [a.split()[0] for a in parts.all_inner_texts()] == ["Start", "Check", "Streams", "Site", "People"]
+    assert len({a.bounding_box()["y"] for a in parts.all()}) == 1, "one row, on a phone, too"
+    seen = {"start", "check"}
+    for word, names in (("Streams", ["All streams", "Subtitles", "Map"]), ("Site", ["Year", "Countries", "Places", "Counters", "Game", "What's new"]), ("People", ["Feedback", "Ideas", "The team"])):
+        parts.filter(has_text=word).click()
+        page.locator("#pages a", has_text=names[0]).wait_for()
+        assert page.locator("#pages a").all_inner_texts() == names
+        for name in names:
+            page.locator("#pages a", has_text=name).click()
+            page.locator("#pages [aria-current]", has_text=name).wait_for()
+            at = page.evaluate("document.body.dataset.page")
+            page.locator(f"#page-{at} > *").first.wait_for()
+            seen.add(at)
+            assert page.evaluate("document.documentElement.scrollWidth") <= 390, at
+            assert parts.filter(has_text=word).get_attribute("aria-current") == "page"
+    assert seen == set(page.evaluate("Object.keys(PAGES)"))
+    parts.filter(has_text="Start").click()
+    parts.filter(has_text="Site").click()
+    page.locator("#pages [aria-current]", has_text="What's new").wait_for()          # the page of it that was open last
+    for old, new in (("waiting", "start"), ("where", "check"), (f"where/{A}", f"check/stay/{A}"), ("where/towns", "check/bare"), ("where/vodfrogs", "check/differ"), ("where/2023", "countries/2023")):
+        assert page.evaluate("([name, ...rest]) => leadsTo(name, rest)", old.split("/")) == f"#{new}"
+    page.evaluate("location.hash = '#waiting'")
+    page.wait_for_function("() => location.hash === '#start'")
+    page.locator("#after-that").wait_for()
+
+
 @pytest.mark.parametrize("width", [1440, 768, 390])
 def test_every_page_fits_and_a_screen_reader_can_use_it(page, desk, width):  # noqa: F811
     page.set_viewport_size({"width": width, "height": 900})
@@ -474,9 +506,10 @@ def test_every_page_fits_and_a_screen_reader_can_use_it(page, desk, width):  # n
             page.evaluate("(t) => { document.documentElement.dataset.theme = t; }", theme)
             for v in page.evaluate("async (tags) => (await axe.run(document, { runOnly: tags })).violations", RULES):
                 found.setdefault(v["id"], (v["help"], where, theme, [n["html"][:160] + " | " + n["failureSummary"][-200:] for n in v["nodes"][:3]]))
-    page.get_by_text("What waits for you").wait_for()
-    look("waiting")
-    page.get_by_role("link", name="Streams", exact=True).click()
+    page.locator("#after-that").wait_for()
+    page.locator("#far li").first.wait_for()
+    look("the first page")
+    go(page, "streams")
     page.wait_for_selector("#sorted li")
     page.check("#tick-all")
     page.select_option("#into", "+trip")
@@ -501,7 +534,7 @@ def test_every_page_fits_and_a_screen_reader_can_use_it(page, desk, width):  # n
     look("a private place")
     page.get_by_role("button", name="Leave it").first.click()
     some_chapters(desk)
-    page.get_by_role("link", name="Year", exact=True).click()
+    go(page, "year")
     page.wait_for_selector("#year-proposed li")
     page.get_by_text("Look at them").click()
     look("the year")
@@ -521,7 +554,7 @@ def test_a_stream_without_a_name_and_one_that_left_youtube(page, desk):  # noqa:
     page.fill("#text", "old beer")
     page.keyboard.press("Enter")
     said(page, "Saved.")
-    for where, ready in (("where", "#stay-right"), (f"streams/{C}", "#checks"), ("streams", "#sorted li"), ("map", "#page-map select")):
+    for where, ready in (("check", "#press-right"), ("countries", "#how-many"), (f"streams/{C}", "#checks"), ("streams", "#sorted li"), ("map", "#page-map select")):
         page.evaluate("(h) => { location.hash = h; }", where)
         page.locator(ready).first.wait_for()                      # `page` itself looks for the word "null"
 
@@ -537,7 +570,7 @@ def test_new_streams_get_a_trip_a_chapter_and_a_moment_and_all_goes_back(page, d
     conn.commit()
     conn.close()
     tube(page, SPEAKS)
-    page.get_by_role("link", name="Streams", exact=True).click()
+    go(page, "streams")
     page.wait_for_selector("#sorted li")
     assert page.locator("#sorted a").all_inner_texts() == ["New stream 3", "New stream 2", "New stream 1"], "only what is new"
     assert page.locator("#put").is_hidden()
@@ -570,7 +603,7 @@ def test_new_streams_get_a_trip_a_chapter_and_a_moment_and_all_goes_back(page, d
     page.click("#save-moment")
     said(page, "The moment is saved.")
     assert page.locator("#chapter-rows .name").input_value() == "On board", "what is typed elsewhere stays"
-    page.get_by_role("link", name="Map", exact=True).click()
+    go(page, "map")
     page.wait_for_selector("#board")
     page.evaluate("() => { window.location.hash = '#streams'; }")
     said(page, "is not saved")
@@ -579,7 +612,7 @@ def test_new_streams_get_a_trip_a_chapter_and_a_moment_and_all_goes_back(page, d
     assert 'title = "On board"' in (root / "data/chapters" / f"{'E' * 11}.toml").read_text()
     assert 'title = "Dolphins"' in (root / "data/diary/moments.toml").read_text()
     assert "day = 7" in (root / "data/collections/coast-of-b-spain-b.toml").read_text()
-    page.get_by_role("link", name="Waiting").click()
+    go(page, "start")
     page.click("#write")
     page.get_by_text("Every change is on the site").wait_for(timeout=60_000)
     assert "Dolphins" in (root / "site/data/moments.json").read_text() and "On board" in (root / "site/data/titles.json").read_text()
@@ -620,9 +653,9 @@ def some_chapters(desk):  # noqa: F811
 def test_the_moments_and_words_of_a_year(page, desk):  # noqa: F811
     """One month after another by keyboard: keep, no, and each taken back where it was said."""
     some_chapters(desk)
-    page.get_by_role("link", name="Year", exact=True).click()
+    go(page, "year")
     page.wait_for_selector("#year-proposed li")
-    page.locator("#pending-year", has_text="Every change is on the site").wait_for()
+    page.locator("#pending", has_text="Every change is on the site").wait_for()
     assert page.locator("#months [aria-pressed=true]").inner_text() == "Mar 0" and page.locator("#month-04").is_disabled()
     assert page.locator("#year-proposed li").count() == 2
     page.locator("#year-proposed input").first.fill("Koblenz, eaten")
@@ -630,9 +663,7 @@ def test_the_moments_and_words_of_a_year(page, desk):  # noqa: F811
     said(page, "Kept: Koblenz, eaten.")
     assert page.locator("#month-03").inner_text() == "Mar 1" and page.locator("#year-chosen b").all_inner_texts() == ["Koblenz, eaten"]
     assert page.evaluate("document.activeElement.className") == "play", "the next one is under the finger"
-    page.locator("#pending-year", has_text="1 change is not on the site yet").wait_for()
-    page.locator("#pending-year").get_by_role("button", name="Look at it").click()
-    assert "Koblenz, eaten" in page.inner_text("#pending-year li")
+    page.locator("#pending", has_text="1 change is not on the site yet").wait_for()
     page.locator("#year-proposed li").first.get_by_role("button", name="No").click()
     said(page, "No to")
     page.get_by_text("Every proposal of this month has its answer.").wait_for()
@@ -649,8 +680,8 @@ def test_the_moments_and_words_of_a_year(page, desk):  # noqa: F811
     page.get_by_role("heading", name="What the page of 2023 tells").wait_for()
     page.wait_for_selector("#year-proposed li")
     assert page.locator("#months [aria-pressed=true]").inner_text() == "Jun 0" and page.locator("#year-proposed input").input_value() == "Scorpion over a river"
-    page.get_by_role("link", name="Waiting").click()
-    page.locator("#page-waiting .text", has_text="Moment: \"Koblenz, eaten\"").wait_for()
+    go(page, "start")
+    page.locator("#page-start .text", has_text="Moment: \"Koblenz, eaten\"").wait_for()
     page.get_by_role("button", name="Undo all of it").click()
     page.get_by_text("Nothing yet.").wait_for()
     assert files(desk["root"]) == desk["files"]
@@ -658,15 +689,15 @@ def test_the_moments_and_words_of_a_year(page, desk):  # noqa: F811
 
 
 def test_the_page_of_the_year_puts_its_moments_on_the_site(page, desk):  # noqa: F811
-    """Thirty were chosen there, and the uploaded site had five: only the page Waiting said why."""
+    """Thirty were chosen there, and the uploaded site had five: only the first page said why."""
     some_chapters(desk)
     page.goto(desk["url"].replace("#", "") + "#year")
     page.reload()
     page.locator("#year-proposed li").first.get_by_role("button", name="Keep").click()
-    page.locator("#pending-year").get_by_role("button", name="Put it on the site").click()
-    page.locator("#pending-year", has_text="Every change is on the site").wait_for(timeout=30000)
+    page.get_by_role("button", name="Put it on the site").click()
+    page.locator("#pending", has_text="Every change is on the site").wait_for(timeout=30000)
     assert len(json.loads((desk["root"] / "site/data/moments.json").read_text())) == 1
-    assert page.locator("#page-year").is_visible() and page.locator("#write").count() == 0
+    assert page.locator("#page-year").is_visible() and not page.locator("#write").is_visible()
     assert_clean(page)
 
 
@@ -679,7 +710,7 @@ def test_a_proposed_moment_is_kept_under_another_name(page, desk):  # noqa: F811
     first.locator("input").fill("Koblenz, eaten")
     first.get_by_role("button", name="Keep").click()
     page.wait_for_function("() => document.querySelectorAll('#proposed li').length === 2")
-    page.get_by_text("Moment: \"Koblenz, eaten\"").wait_for()
+    page.get_by_role("button", name="Undo: Moment: \"Koblenz, eaten\"").wait_for()
     page.locator("#proposed li").first.get_by_role("button", name="No").click()
     page.wait_for_function("() => document.querySelectorAll('#proposed li').length === 1")
     assert "Koblenz, eaten" in (desk["root"] / "data/diary/moments.toml").read_text()

@@ -438,10 +438,10 @@ function countryNamer() {
 // one of UTC, so everybody has the same ten at the same time; after the last day that was drawn the first
 // one comes again.
 const DAY_MS = 86400000;
-function guessToday(drawn, now) {
-  const today = Math.floor(now / DAY_MS), n = drawn.days.length, at = (today - Date.parse(drawn.from) / DAY_MS) % n;
+function guessToday(drawn, now, days = drawn.days) {
+  const today = Math.floor(now / DAY_MS), n = days.length, at = (today - Date.parse(drawn.from) / DAY_MS) % n;
   return { day: new Date(today * DAY_MS).toISOString().slice(0, 10), next: (today + 1) * DAY_MS,
-    ten: drawn.days[(at + n) % n].map(([id, code, seconds]) => ({ id: String(id), code, at: seconds || [] })) };
+    ten: days[(at + n) % n].map(([id, code, seconds, place, name]) => ({ id: String(id), code, at: seconds || [], ...(place && { place, name }) })) };
 }
 
 // Points on the shortest way over the globe from `a` to `b`, [longitude, latitude]. A longitude goes on over 180, so the
@@ -545,6 +545,10 @@ function landGap(point, rings) {
 
 // The points of an answer that is `km` away from the country: 100 in it, 95 at 100 km, 61 at 1,000 km.
 const guessPoints = (km) => (km ? Math.min(99, Math.round(100 * Math.exp(-km / 2000))) : 100);
+
+// The same where the exact place is asked (D-236): a town is a point in its middle, so 100 up to 25 km from it; 83 at 134 km.
+const PLACE_KM = 25;
+const placePoints = (km) => (km <= PLACE_KM ? 100 : Math.min(99, Math.round(100 * Math.exp(-km / 700))));
 
 // What the text to share has for each answer (D-201): the number, and a sign that goes with it, five in a
 // line. Who changes one number has to change its sign and the sum, too.
@@ -708,5 +712,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { weekHours, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, HEAT, heatOf, arrivalsOf, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
+  module.exports = { weekHours, placePoints, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, HEAT, heatOf, arrivalsOf, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
 }

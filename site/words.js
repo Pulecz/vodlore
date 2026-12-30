@@ -386,8 +386,8 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     const li = startRow(row);
     li.dataset.at = keyOf(row);
     if (features.my_list !== false && v.yt && !v.rm) li.firstChild.prepend(tick(row));
-    li.append(said(row), titleOf(v), changeButton(say("Suggest a change"),
-      { kind: "subtitle", v, t: row.t, was: row.ctx, about: tripDay(row.vid) }, () => li));
+    li.append(said(row), titleOf(v), v.yt ? changeButton(say("Suggest a change"),       // the words of Twitch are there for some days
+      { kind: "subtitle", v, t: row.t, was: row.ctx, about: tripDay(row.vid) }, () => li) : "");
     // a row without its translation is still a row, so a failed file is not told
     if (v.tr) translatedAt(v, row.vid, row.t).then((line) => { if (line) li.append(line); }, () => {});
     return li;

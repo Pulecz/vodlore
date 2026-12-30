@@ -5,6 +5,7 @@ import sqlite3
 
 import pytest
 
+from tests.helpers import was_in
 from tests.test_admin import files
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
 from tests.test_stays import arch, chapter  # noqa: F401  (fixture: ten days in Japan, Taiwan, and at home)
@@ -78,7 +79,7 @@ def town(name, code, *videos):
 
 
 def answer(desk, videos, codes, *chosen):  # noqa: F811
-    return desk.where.right({"videos": videos, "codes": [[c, False] for c in codes], "who": "Ana", "towns": list(chosen)})
+    return was_in(desk, {"videos": videos, "codes": [[c, False] for c in codes], "who": "Ana", "towns": list(chosen)})
 
 
 def noted(conn):
@@ -179,7 +180,7 @@ def test_the_site_gets_what_is_noted_and_no_proposal(arch):  # noqa: F811
     conn = arch[2]
     conn.executemany("INSERT OR IGNORE INTO visits (video_id, country, kind) VALUES (?, 'JP', 'stream')", [(12,), (13,)])
     title(conn, 13, "Ramen in Kyoto")
-    conn.execute("INSERT INTO towns VALUES (12, 'JP', 'Osaka', 34.69, 135.5)")
+    conn.execute("INSERT INTO towns VALUES (12, 'JP', 'Osaka', 34.69, 135.5, '')")
     assert places.build(conn)["towns"] == [["JP", "Osaka", 34.69, 135.5, [12]]]
     assert "towns" not in places.build(conn, {12}), "a town waits like its country"
     conn.execute("UPDATE videos SET off_site=1 WHERE id=12")
@@ -224,41 +225,35 @@ def test_a_town_that_is_hidden_after_it_was_confirmed_leaves_every_file(desk, ar
 @pytest.mark.browser
 def test_towns_are_ticked_added_and_taken_along_by_one_press(page, open_desk):  # noqa: F811
     conn = sqlite3.connect(open_desk / "archive.db")
-    head(page, "Japan", "No title and no chapter names one.")
     title(conn, 12, "Ramen in Osaka")
     chapter(conn, 13, "Arriving in Kyoto")
     title(conn, 14, "Is this Tainan?")
     conn.commit()
     page.reload()
-    head(page, "Japan", "Osaka", "the title, 12 May", "Kyoto", "weak")
+    head(page, "Was this Japan?")
+    page.fill("#my-name", "Ana")
+    page.click("#press-change")
+    chips = page.locator("#change .chip")
+    assert chips.all_inner_texts() == ["Osaka\n\u00d7"] and page.get_by_role("button", name="Add Kyoto, a guess").is_visible(), "one name of a chapter is only a guess"
     readable(page)
-    assert page.locator("#town-0").is_checked() and not page.locator("#town-1").is_checked()
     conn.execute("INSERT INTO blocked_words (word) VALUES ('osaka')")
     conn.commit()
     page.reload()
-    head(page, "Japan", "Osaka", "not on the site: its name has a blocked word", "Kyoto")
-    page.fill("#stay-who", "Ana")
-    page.fill("#town-name", "nowhere at all")
-    page.click("#town-add")
+    head(page, "Was this Japan?")
+    page.click("#press-change")
+    assert "a blocked word" in chips.first.get_attribute("title")
+    page.get_by_label("Another town in Japan").fill("nowhere at all")
+    page.click("#change-save")
     refused(page, "towns", "no such town in the list of Japan")
-    page.fill("#town-name", "nagoya")
-    page.select_option("#town-where", yid(14))
-    page.keyboard.press("Tab")
-    page.locator("#town-name").press("Enter")
-    page.locator("#stay-towns li", has_text="Nagoya").wait_for()
-    page.fill("#stay-country", "taiwan")
-    page.click("#stay-instead")
-    page.locator("#stay-towns li", has_text="Tainan").wait_for()
-    assert page.locator("#stay-towns li").count() == 1, "another country has other towns"
-    page.fill("#stay-country", "japan")
-    page.click("#stay-instead")
-    page.locator("#stay-towns li", has_text="Osaka").wait_for()
-    assert page.locator("#stay-towns li").count() == 3
-    page.click("#stay-right")
-    heard(page, "Japan: 4 streams, 2 towns.")
-    head(page, "Taiwan")
-    conn.commit()
-    assert noted(conn) == {(12, "Osaka"), (14, "Nagoya")}
+    page.get_by_label("Another town in Japan").fill("nagoya")
+    page.get_by_label("Another town in Japan").press("Enter")
+    page.locator("#change .chip", has_text="Nagoya").wait_for()
+    page.get_by_role("button", name="Take Osaka out").click()
+    assert [c.split("\n")[0] for c in chips.all_inner_texts()] == ["Nagoya"]
+    page.click("#change-save")
+    heard(page, "Japan: 4 streams.")
+    head(page, "Was this Taiwan?")
+    assert noted(conn) == {(n, "Nagoya") for n in range(11, 15)}
     assert_clean(page)
 
 
@@ -267,15 +262,17 @@ def test_a_stay_confirmed_before_is_asked_for_its_towns(page, open_desk):  # noq
     before = admin.Desk(open_desk)
     right(before, days(11, 14), "JP")
     right(before, days(15, 20), "TW")
+    before.townless.put({"videos": [yid(11)], "town": {k: v for k, v in town("Osaka", "JP").items() if k != "videos"}, "who": "Ana"})
+    conn = sqlite3.connect(open_desk / "archive.db")
+    conn.execute("DELETE FROM checks WHERE point='towns'")
+    conn.commit()
+    (open_desk / "data/checks/towns.toml").replace(open_desk / "data/checks/towns.before")
     before.close()
+    page.goto(page.url.split("#")[0] + "#check/town")
     page.reload()
-    head(page, "Japan", "Checked by Ana")
-    page.locator("#bare", has_text="2 stays have a checked country, and nobody checked the towns.").wait_for()
-    page.fill("#stay-who", "Ben")
-    page.click("#stay-right")
-    head(page, "Taiwan")
-    page.locator("#bare", has_text="1 stay has a checked country").wait_for()
-    page.click("#stay-right")
-    page.wait_for_function("() => !document.getElementById('bare')")
-    head(page, "Taiwan", "Checked by Ana")
+    head(page, "Was this Osaka?", "Towns nobody checked", "Such a town is on the site already.")
+    page.fill("#my-name", "Ben")
+    page.click("#press-right")
+    heard(page, "Japan: 4 streams.")
+    assert "Ben" in (open_desk / "data/checks/towns.toml").read_text(encoding="utf-8")
     assert_clean(page)

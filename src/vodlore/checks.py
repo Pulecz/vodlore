@@ -22,7 +22,7 @@ from .report import EFF_DATE
 DIR = Path("data") / "checks"
 FIRST = "# {what} Delete a line to undo it."
 DAY = re.compile(r"\d{4}-\d\d-\d\d")
-LINE = re.compile(r'[ \t]*"([A-Za-z0-9_-]{11})"[ \t]*=')
+LINE = re.compile(rf'[ \t]*"({diary.KEY_RE.pattern})"[ \t]*=')
 
 
 def _countries(conn):
@@ -49,6 +49,19 @@ def _towns(conn):
 def towns(names):
     """[(name, code), ...] of one stream as the text of a tick."""
     return "; ".join(f"{name} {code}" for name, code in sorted(names))
+
+
+def _borders(conn):
+    """{video id: "SE 2:09:18 NO"}, the countries of a stream with the seconds between them."""
+    out = {}
+    for vid, t, gone, came in conn.execute("SELECT video_id, t, gone, came FROM borders ORDER BY video_id, t"):
+        out.setdefault(vid, []).append((t, gone, came))
+    return {vid: borders(rows) for vid, rows in out.items()}
+
+
+def borders(rows):
+    """[(second, code before, code after), ...] of one stream as the text of a tick; "" for no border."""
+    return "".join(f"{gone} {t // 3600}:{t // 60 % 60:02}:{t % 60:02} " for t, gone, _ in rows) + (rows[-1][2] if rows else "")
 
 
 def _days(conn):
@@ -91,6 +104,7 @@ def _private(conn):
 # point -> (what its file is called in words, what is true now: {video id: text}, "" for the rest)
 POINTS = {"countries": ("Streams whose countries somebody checked.", _countries),
           "towns": ("Streams whose towns somebody checked.", _towns),
+          "border": ("Streams of which somebody said where they cross a border, or that they do not.", _borders),
           "day": ("Streams whose date, day and trip somebody checked.", _days),
           "challenges": ("Streams that somebody searched for challenges.", _challenges),
           "moments": ("Streams whose moments and chapters somebody checked.", _moments),
@@ -124,7 +138,7 @@ def parse(text):
     except (tomllib.TOMLDecodeError, RecursionError) as e:
         raise Broken(f"invalid TOML - {e}")
     for yid, row in raw.items():
-        if not diary.YID_RE.fullmatch(yid):
+        if not diary.KEY_RE.fullmatch(yid):
             raise Broken(f"{yid!r} is no YouTube id")
         if not (isinstance(row, list) and len(row) == 3 and all(isinstance(x, str) for x in row) and DAY.fullmatch(row[0])):
             raise Broken(f'{yid}: write ["2026-12-29", "who", "what was true"]')
@@ -182,9 +196,10 @@ def holding(conn, point):
 def sure_until(conn, point="countries"):
     """The date of the first stream on the site that nobody checked: whatever is said about the
     streams before that day is certain. None when all of them are checked; "" when one without a
-    date is not, because it may be the oldest."""
+    date is not, because it may be the oldest. A stream that YouTube does not have says nothing
+    here until somebody looked at it (D-227)."""
     have = holding(conn, point)
-    left = [date or "" for vid, date in conn.execute(f"SELECT id, {EFF_DATE} FROM videos WHERE off_site=0") if vid not in have]
+    left = [date or "" for vid, date in conn.execute(f"SELECT id, {EFF_DATE} FROM videos WHERE off_site=0 AND youtube_id NOT GLOB '*.*'") if vid not in have]
     return min(left, default=None)
 
 

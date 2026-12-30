@@ -17,15 +17,16 @@
 <script src="fanlist.js" defer></script>
 <script src="counters.js" defer></script>
 <script src="year.js" defer></script>
-<script src="where.js" defer></script>
+<script src="check.js" defer></script>
+<script src="countries.js" defer></script>
 <script src="sheet.js" defer></script>
-<script src="townless.js" defer></script>
 <script src="happened.js" defer></script>
 <script src="ideas.js" defer></script>
 <script src="team.js" defer></script>
 <script src="wishes.js" defer></script>
 <script src="placelist.js" defer></script>
 <script src="game.js" defer></script>
+<script src="news.js" defer></script>
 <script src="feedback.js" defer></script>
 <script src="desk.js" defer></script>
 </head>
@@ -33,38 +34,35 @@
 <a class="to-content" href="#content">Skip to the content</a>
 <header>
   <h1 id="title">&hellip;</h1>
-  <span class="tag">admin's desk</span>
-  <nav aria-label="pages">
-    <a href="#waiting">Waiting <b id="count"></b></a>
-    <a href="#where">Where</a>
-    <a href="#places">Places</a>
-    <a href="#wishes">Ideas</a>
-    <a href="#streams">Streams</a>
-    <a href="#subtitles">Subtitles</a>
-    <a href="#map">Map</a>
-    <a href="#counters">Counters</a>
-    <a href="#year">Year</a>
-    <a href="#game">Game</a>
-    <a href="#feedback" id="to-feedback" hidden>Feedback <b id="feedback-count"></b></a>
+  <span class="tag">admin</span>
+  <nav aria-label="parts" id="parts">
+    <a href="#start" data-part="start">Start</a>
+    <a href="#check" data-part="check">Check</a>
+    <a href="#streams" data-part="streams">Streams</a>
+    <a href="#year" data-part="site">Site</a>
+    <a href="#feedback" data-part="people">People <b id="people-count"></b></a>
   </nav>
-  <span class="muted small push">open only on this computer</span>
-  <a id="see" class="small" target="_blank" hidden>See the site</a>
-  <button id="close" type="button">Close the desk</button>
+  <span id="pending" class="muted" role="status"></span>
+  <button id="write" type="button" hidden>Put them on the site</button>
 </header>
+<nav id="pages" aria-label="pages" hidden></nav>
 <noscript><p>This page needs JavaScript. Everything it writes can also be written by hand, see the manual.</p></noscript>
 <main id="content" tabindex="-1">
   <p id="said" role="status" hidden></p>
-  <div id="page-waiting" hidden></div>
+  <div id="page-start" hidden></div>
+  <div id="page-check" hidden></div>
   <div id="page-streams" hidden></div>
   <div id="page-subtitles" hidden></div>
   <div id="page-map" hidden></div>
-  <div id="page-counters" hidden></div>
   <div id="page-year" hidden></div>
-  <div id="page-where" hidden></div>
+  <div id="page-countries" hidden></div>
   <div id="page-places" hidden></div>
-  <div id="page-wishes" hidden></div>
+  <div id="page-counters" hidden></div>
   <div id="page-game" hidden></div>
+  <div id="page-news" hidden></div>
   <div id="page-feedback" hidden></div>
+  <div id="page-wishes" hidden></div>
+  <div id="page-team" hidden></div>
 </main>
 </body>
 </html>

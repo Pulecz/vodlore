@@ -259,6 +259,11 @@ function mountPage(meta, page, collections) {
   tab.hidden = !meta.recap;                        // "Series" for a channel that does not travel
   tab.textContent = say(Object.values(collections).some((c) => c.kind === "trip") ? "Trips" : "Series");
   document.getElementById("nav-years").hidden = !meta.years;
+  if (features.send === true && kept("team", false)) {                     // who was here as one of the team once, in this browser: send.js
+    const team = pageLink("team.html", say("Team"));
+    if (document.getElementById("team-page")) team.setAttribute("aria-current", "page");
+    document.querySelector("header nav").append(" ", team);
+  }
   document.getElementById("nav-stats").hidden = Boolean(meta.years);       // the page of the years has its numbers
   document.getElementById("nav-map").hidden =
     !meta.countries && !Object.values(collections).some((c) => c.has_geo);
@@ -266,7 +271,10 @@ function mountPage(meta, page, collections) {
   document.title = page ? `${say(page)} — ${title}` : title;
   document.getElementById("site-title").textContent = title;
   const footer = document.getElementById("site-footer"), who = meta.site.made_by, own = document.getElementById("elsewhere");
-  footer.replaceChildren(siteMap(meta, collections, own ? [...own.children] : []), ...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go away? Tell {name}.", { name: who })]
+  const theirs = (meta.from || []).map(([name, href]) => Object.assign(elem("a", "", name), { href, target: "_blank", rel: "noopener" }));
+  const thanks = elem("p");
+  if (theirs.length) thanks.append(...sayParts("Streams that YouTube does not have, and many towns: from {name}. Thank you!", { name: theirs[0] }));
+  footer.replaceChildren(siteMap(meta, collections, own ? [...own.children] : []), ...(theirs.length ? [thanks] : []), ...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go away? Tell {name}.", { name: who })]
     .filter(Boolean).map((line) => elem("p", "", line)));
   footer.hidden = false;
   mountThemeToggle(document.getElementById("theme-toggle"));
@@ -280,7 +288,7 @@ function mountPage(meta, page, collections) {
 // The bottom of every page: what this archive has, in groups, and how it works (D-212). `own`: the operator's links.
 // Beside the map is room for the last group only. The list of streams has the address of its tab, which is another one where the globe opens first.
 function siteMap(meta, collections, own) {
-  const some = Object.values(collections), nav = elem("nav", "site-map"), help = [["help.html", say("How this site works")], features.send === true && meta.countries && ["country.html?idea", say("Send an idea")], meta.feed && [meta.feed, say("New streams as a feed")]];
+  const some = Object.values(collections), nav = elem("nav", "site-map"), help = [["help.html", say("How this site works")], meta.news && ["news.html", say("What's new")], features.send === true && meta.countries && ["country.html?idea", say("Send an idea")], meta.feed && [meta.feed, say("New streams as a feed")], features.send === true && ["team.html", say("For the team")]];
   const groups = document.body.classList.contains("map-page") ? [["", help]] : [
     [say("Find"), [[document.querySelector("header nav a").getAttribute("href"), say("Streams")], ["words.html", say("Words")], meta.moments && ["moments.html", say("Moments")]]],
     [say("Places"), [meta.countries && ["map.html?v=countries", say("The countries")], some.some((c) => c.has_geo) && ["map.html?v=trips", say("Trips on the map")],
@@ -441,10 +449,42 @@ function arrowSign(forward) {
   return s;
 }
 
-// A link into a video at a second. It opens its own tab, so the page keeps its place.
+// Where a stream lies beside YouTube, at the same second. `v.at`: {twitch: [its number, [[from, plus], ...]]}: from
+// our second `from` on, a second of the video is `plus` later there. Kick opens its recordings at their beginning.
+function placeLink(v, place, t = 0) {
+  if (!v.at || !v.at[place]) return "";
+  const [id, shifts] = v.at[place];
+  if (place === "kick") return known.meta.kick ? `https://kick.com/${known.meta.kick}/videos/${id}` : `https://kick.com/video/${id}`;
+  const at = shifts.filter(([from]) => from <= (t || 0)).at(-1);
+  if (!at) return `https://www.twitch.tv/videos/${id}`;                // the video was cut: nobody knows which second it is
+  const s = Math.max(0, Math.floor(t || 0) + at[1]);
+  return `https://www.twitch.tv/videos/${id}?t=${Math.floor(s / 3600)}h${Math.floor(s / 60) % 60}m${s % 60}s`;
+}
+
+// "Twitch" and "Kick (subscribers)" as links, for the line below a title and for the player.
+function placeLinks(v, t) {
+  return [["twitch", say("Twitch")], ["kick", v.at && v.at.kick && v.at.kick[2] ? say("Kick (subscribers)") : say("Kick")]].filter(([place]) => v.at && v.at[place]).map(([place, name]) => {
+    const a = elem("a", "place", name);
+    Object.assign(a, { href: placeLink(v, place, t), target: "_blank", rel: "noopener" });
+    return a;
+  });
+}
+
+// A link into a video at a second. It opens its own tab, so the page keeps its place. A stream that YouTube does
+// not have leads to Twitch or Kick; one that nobody kept is a text.
 function videoLink(v, t, className, text) {
-  const a = elem("a", v.rm ? `${className} dead` : className, text);
-  a.href = ytLink(v.yt, t);
+  const other = v.yt && !v.rm ? "" : placeLink(v, "twitch", t) || placeLink(v, "kick", t);
+  if (!v.yt && !other) {
+    const none = elem("span", `${className} no-video`, text);
+    none.title = say("nobody kept a video of it");
+    return none;
+  }
+  const a = elem("a", v.rm && !other ? `${className} dead` : className, text);
+  a.href = other || ytLink(v.yt, t);
+  if (other) {
+    Object.assign(a, { target: "_blank", rel: "noopener" });
+    return a;
+  }
   a.target = "_blank";
   a.rel = "noopener";
   if (v.rm) a.title = say("no longer on YouTube");
@@ -641,6 +681,11 @@ function suggestButton(v, t, title) {
 // "Copy" takes the title and the link with its second, to paste into a chat; many play it there. Only the
 // last one pressed says "Copied", because only that one is in the clipboard. `label` writes the word.
 let copied = null;
+// "Where was it?": the countries and towns of a stream, and from when on, to correct (D-235).
+function whereButton(v, host) {
+  return v && v.yt && !v.rm && known.meta.countries ? changeButton(say("Where was it?"), { kind: "where", v, about: streamName(v).name }, host) : "";
+}
+
 function copyButton(v, t, title, label = false) {
   if (!v || !v.yt || v.rm) return "";
   const b = elem("button", "copy");
@@ -732,6 +777,7 @@ function changeButton(text, what, host) {
   b.setAttribute("aria-expanded", "false");
   b.addEventListener("click", async () => {
     await loadLater("suggest.js");
+    if (what.kind === "where") await knowWhere(what);
     openChange(what, b, host ? host(b) : b.parentElement);
   });
   return b;
@@ -852,14 +898,14 @@ function openPlayer(v, t, title, opener, more = {}) {
     `?autoplay=1&start=${Math.floor(t || 0)}`;
   const foot = elem("div", "player-foot");
   foot.append(elem("span", "", say("Plays from YouTube, which sees your visit.")),
-    videoLink(v, t, "", say("Open in a new tab")), ...playerButtons(v, t, title, more));
+    videoLink(v, t, "", say("Open in a new tab")), ...placeLinks(v, t), ...playerButtons(v, t, title, more));
   box.append(frame, foot);
 }
 
 // An own clip (`src`) in the place of YouTube, with sound.
 function playerButtons(v, t, title, { change = null, seconds = 0 } = {}) {
   return [keepButton(v, t, title, seconds), copyButton(v, t, title, true),
-    change ? changeButton(say("Suggest a change"), change, (b) => b.closest(".player")) : suggestButton(v, t, title)];
+    change ? changeButton(say("Suggest a change"), change, (b) => b.closest(".player")) : suggestButton(v, t, title), whereButton(v, (b) => b.closest(".player"))];
 }
 
 function openClip(v, t, title, src, opener, more = {}) {

@@ -10,11 +10,10 @@ import datetime
 import json
 from collections import Counter
 
-from . import checks, edits, geo, goal, moments, places, reading, stays, takeout, towns
+from . import checks, compare, edits, geo, goal, moments, places, reading, stays, takeout, towns
 from .door import Refused
-from .fanmap import STREAM_RE
 from .report import EFF_DATE, EFF_TITLE
-from .tokenizer import fold
+
 
 LINES = 5                    # lines that speak for the country
 AGAINST = 3                  # and for the one that comes next, when it is not clear
@@ -24,7 +23,6 @@ LOOK = 12                    # streams of a stay whose words are read for them
 MOST = 6                     # countries of one stretch
 TOWNS = 200                  # towns of one answer
 MEANT = 8                    # towns shown for one name
-FOUND = 20                   # streams shown for one search
 ROWS = 400                   # stays of one sheet
 TITLES = 3                   # of a stay that its row shows
 GROUP = "where"              # of the log: hundreds of stays push no other change out of it
@@ -60,21 +58,13 @@ class Where:
                                    "AND NOT EXISTS (SELECT 1 FROM towns t WHERE t.video_id=v.id)").fetchone()
         rows = [{"video": yid[s["videos"][0]], "code": s["code"], "name": _name(s["code"]), "from": s["from"], "to": s["to"], "n": len(s["videos"]), "towns": all(vid in held for vid in s["videos"]),
                  "state": _state(s, yid, aside)} for s in found]
-        sheets = Counter(r["from"][:4] for r in rows if _on_sheet(r))
-        return {"stays": rows, "sheets": sorted(sheets.items()), "all": sum(r["n"] for r in rows), "checked": sum(r["n"] for r in rows if r["state"] == "checked"), "undated": undated, "count": count,
-                "until": until, "bare": bare, "read": read, "who": who, "world": [[c, n] for c, (n, _) in sorted(places.world().items(), key=lambda x: x[1][0])]}
+        return {"stays": rows, "sheets": _sheets(rows), "all": sum(r["n"] for r in rows), "checked": sum(r["n"] for r in rows if r["state"] == "checked"), "undated": undated, "count": count,
+                "until": until, "bare": bare, "compared": (self.desk.root / compare.FILE).is_file(), "read": read, "who": who, "world": [[c, n] for c, (n, _) in sorted(places.world().items(), key=lambda x: x[1][0])]}
 
-    def find(self, query):
-        """Streams that lie in a stay, by words of their title, by their date, their id or a link to them: the newest first."""
-        text = str(query.get("q") or "")
-        want = [fold(y) for y in STREAM_RE.findall(text)] or fold(text).split()
-        if not want:
-            return {"of": 0, "list": []}
-        with self.desk.db() as conn:
-            rows = conn.execute(f"SELECT id, youtube_id, {EFF_TITLE}, {EFF_DATE} d FROM videos WHERE off_site=0 AND {EFF_DATE} IS NOT NULL ORDER BY d DESC, id DESC").fetchall()
-            noted, held = checks.POINTS["countries"][1](conn), checks.holding(conn, "countries")
-        hits = [r for r in rows if all(w in fold(f"{r[2] or ''} {r[3]} {r[1]}") for w in want)]
-        return {"of": len(hits), "list": [{"video": y, "title": title, "date": date, "noted": noted.get(vid, ""), "checked": vid in held} for vid, y, title, date in hits[:FOUND]]}
+    def sheets(self, conn, found):
+        """[(year, how many stays its sheet has), ...]"""
+        yid, aside, held = dict(conn.execute("SELECT id, youtube_id FROM videos")), set(self.desk.edits.left()), checks.holding(conn, "towns")
+        return _sheets([{"code": s["code"], "from": s["from"], "state": _state(s, yid, aside), "towns": all(v in held for v in s["videos"])} for s in found])
 
     def _count(self, conn, found, aside):
         """The goal, the own counts, how many countries are found, and which are named and in no stay."""
@@ -246,12 +236,8 @@ class Where:
 
     # --- what a press writes ---------------------------------------------------------------------
 
-    def right(self, asked):
-        """These streams were in these countries. `codes`: [[code, only an airport]]; none: in no country."""
-        return self._after(self._answer(asked, self.desk.checklist.who(asked.get("who") or ""), self._streams()))
-
     def rights(self, asked):
-        """A sheet: each of `rows` is an answer as `right` takes it, and a change with an Undo of its own. A
+        """A sheet: each of `rows` is an answer as `_answer` takes it, and a change with an Undo of its own. A
         row that can not be right is found before the first one is written."""
         rows, who, about, seen = asked.get("rows"), self.desk.checklist.who(asked.get("who") or ""), self._streams(), set()
         if not isinstance(rows, list) or not 0 < len(rows) <= ROWS or not all(isinstance(r, dict) for r in rows):
@@ -281,14 +267,21 @@ class Where:
         with self.desk.db() as conn:
             return {y: (vid, date, title) for vid, y, date, title in conn.execute(f"SELECT id, youtube_id, {EFF_DATE}, {EFF_TITLE} FROM videos")}
 
-    def _answer(self, asked, who, about):
-        """Writes one answer; -> the id of its change, None when all of it was said before."""
+    def _answer(self, asked, who, about, settles=None, by="", answer=None):
+        """Writes one answer; -> the id of its change, None when all of it was said before. `parts` of it, for one
+        stream: [[second or None, code], ...], in which country from when on; None: nobody knows it to the second. `settles`: keys
+        of questions of the other list that it answers. `by`, `answer`: the person who sent it, and what it answers (inbox.py)."""
         yids, codes = _known(_videos(asked), about), _codes(asked.get("codes"))
-        have, lies, kind = {}, {}, edits.KINDS["visit"]
+        parts = _parts(asked.get("parts"), yids)
+        if parts:
+            codes = {c: k for c, k in codes.items() if k == "transit"} | {c: "stream" for _, c in parts}
+        have, lies, kind, cross = {}, {}, edits.KINDS["visit"], {}
         try:
             for e in kind.entries(edits._text(self.desk.root / places.FILE) or ""):
                 have.setdefault(e["video"], []).append(e)
-            ticks, seen = ({e["video"]: e for e in edits.KINDS[f"tick {p}"].entries(edits._text(checks.path_of(self.desk.root, p)) or "")} for p in ("countries", "towns"))
+            for e in edits.KINDS["border"].entries(edits._text(self.desk.root / places.FILE) or ""):
+                cross.setdefault(e["video"], []).append(e)
+            ticks, seen, looked = ({e["video"]: e for e in edits.KINDS[f"tick {p}"].entries(edits._text(checks.path_of(self.desk.root, p)) or "")} for p in ("countries", "towns", "border"))
             for e in edits.KINDS["town"].entries(edits._text(self.desk.root / towns.FILE) or ""):
                 lies.setdefault(e["video"], []).append(e)
         except edits.BROKEN as e:
@@ -296,12 +289,25 @@ class Where:
         gone, new, went, came, today = [], [], [], [], datetime.date.today().isoformat()
         chosen = _chosen(asked.get("towns"), {_town(e) for es in lies.values() for e in es})
         out, into, untick, tick_t = [], [], [], []           # the same four for the towns
+        shut, open_, unlook, look = [], [], [], []           # and for the borders
         for y in yids:
             note = checks.diary.comment(*about[y][1:])
             want, old = self._of(codes, have.get(y, ()), len(yids)), have.get(y, [])
             stay = [e for e in old if want.get(e["country"]) == e["kind"] or e["kind"] == "reject" and e["country"] not in want]
             gone += [e for e in old if e not in stay]
             new += [{"video": y, "country": c, "kind": k, "#": note} for c, k in want.items() if not any((e["country"], e["kind"]) == (c, k) for e in stay)]
+            old = cross.get(y, [])
+            if parts and all(t is not None for t, _ in parts):
+                rows = [(t, gone_, c) for (_, gone_), (t, c) in zip(parts, parts[1:])]
+                fresh = [{"video": y, "t": takeout.clock(t), "from": a, "to": b} for t, a, b in rows]
+                shut += [e for e in old if e not in fresh]
+                open_ += [{**e, "#": note} for e in fresh if e not in old]
+                tick = {"video": y, "day": today, "by": who, "was": checks.borders(rows)}
+                if not (before := looked.get(y)) or before["was"] != tick["was"]:
+                    unlook += [before] if before else []
+                    look.append({**tick, "#": note})
+            elif parts or any(want.get(e[k]) != "stream" for e in old for k in ("from", "to")):
+                shut += old                                   # one that does not fit any more says nothing true
             old = lies.get(y, [])
             keep = [e for e in old if want.get(e["country"]) == "stream" and (chosen is None or y in chosen.get(_town(e), ()))]
             out += [e for e in old if e not in keep]
@@ -318,18 +324,25 @@ class Where:
                 continue                                      # it holds already, whoever said it first
             went += [before] if before else []
             came.append({**tick, "#": note})
-        if not (gone or new or came or out or into or tick_t):
+        if not (gone or new or came or out or into or tick_t or shut or open_ or look or settles):
             return None
         dates = sorted(about[y][1] or "" for y in yids)
         said = " and ".join(_name(c) + (" (airport)" if k == "transit" else "") for c, k in codes.items()) or "no country"
+        if open_:
+            said = _name(parts[0][1]) + "".join(f", from {takeout.clock(t)} on {_name(c)}" for t, c in parts[1:])
         what = f"{said}: {_n(len(yids))}, " + (dates[0] if dates[0] == dates[-1] else f"{dates[0]} to {dates[-1]}")
         changes = [("visit", str(places.FILE), gone, new)] if gone or new else []
+        changes += [("border", str(places.FILE), shut, open_)] if shut or open_ else []
+        changes += [("tick border", str(checks.DIR / "border.toml"), unlook, look)] if look else []
         changes += [("tick countries", str(checks.DIR / "countries.toml"), went, came)] if came else []
         changes += [("town", str(towns.FILE), out, into)] if out or into else []
         changes += [("tick towns", str(checks.DIR / "towns.toml"), untick, tick_t)] if tick_t else []
         if n := len({_town(e)[:2] for e in into}):
             what += f"; {n} town{'' if n == 1 else 's'}"
-        return self.desk.edits.make(what, changes, group=GROUP)["id"]
+        # a town out of the other list that was not there: that list does not ask for it again
+        what += by
+        other = [answer] * bool(answer) + [compare.asked_of(e["video"], "town", f"{e['name']} {e['country']}") for e in out if e.get("from") == compare.SOURCE] + (settles or [])
+        return self.desk.edits.make(what, changes, group=GROUP, **({"answer": "\n".join(other)} if other else {}))["id"]
 
     @staticmethod
     def _of(codes, old, n):
@@ -342,12 +355,6 @@ class Where:
         if n > 1 and any(was.get(c) == "stream" for c in codes):
             return was | codes
         return {c: k for c, k in was.items() if n > 1 and k == "transit"} | codes
-
-    def aside(self, asked):
-        """"I do not know": the stay is not asked again until somebody opens it."""
-        yid = _videos({"videos": [asked.get("video")]})[0]
-        self.desk.edits.leave(f"where:{yid}", asked.get("aside") is not False)
-        return self.list()
 
     def nobody(self, asked):
         """A country that something names, and nobody was there: it is not shown again."""
@@ -429,6 +436,10 @@ def _state(s, yid, aside):
     return "checked" if s["checked"] else "aside" if f"where:{yid[s['videos'][0]]}" in aside else "clear" if s["clear"] else "open"
 
 
+def _sheets(rows):
+    return sorted(Counter(r["from"][:4] for r in rows if _on_sheet(r)).items())
+
+
 def _on_sheet(row):
     """`row`: a stay as `list` shows it."""
     return row["state"] == "clear" or row["state"] == "checked" and bool(row["code"]) and not row["towns"]
@@ -438,6 +449,29 @@ def _known(yids, about):
     if missing := [y for y in yids if y not in about]:
         raise Refused(404, f"no such stream: {missing[0]}")
     return yids
+
+
+def _parts(said, yids):
+    """[(second or None, code), ...] of an answer that says from when on a stream was where; None without one."""
+    if said is None:
+        return None
+    if len(yids) != 1 or not isinstance(said, list) or not 0 < len(said) <= MOST:
+        raise Refused(400, "no such parts")
+    out = []
+    for i, row in enumerate(said):
+        t, code = row if isinstance(row, list) and len(row) == 2 else (None, None)
+        if code not in places.world():
+            raise Refused(400, "no such country")
+        try:
+            t = moments.seconds(t) if i and t not in (None, "") else None if i else 0
+        except (TypeError, ValueError):
+            raise Refused(422, "A time looks like 2:09:18.", f"from-{i}")
+        if out and out[-1][1] == code:
+            raise Refused(422, f"{_name(code)} stands there twice, one after the other.", f"from-{i}")
+        if t is not None and out and out[-1][0] is not None and t <= out[-1][0]:
+            raise Refused(422, "Each country begins later than the one before it.", f"from-{i}")
+        out.append((t, code))
+    return out
 
 
 def _town(e):
@@ -488,7 +522,7 @@ def _spread(have, most):
 
 def _videos(asked):
     yids = asked.get("videos")
-    if not isinstance(yids, list) or not 0 < len(yids) <= 10_000 or not all(isinstance(y, str) and checks.diary.YID_RE.fullmatch(y) for y in yids):
+    if not isinstance(yids, list) or not 0 < len(yids) <= 10_000 or not all(isinstance(y, str) and checks.diary.KEY_RE.fullmatch(y) for y in yids):
         raise Refused(400, "no such streams")
     return list(dict.fromkeys(yids))
 

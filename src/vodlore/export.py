@@ -24,9 +24,9 @@ from collections import defaultdict
 from pathlib import Path
 
 from . import archive, db, geo as geo_mod, theme, tiles as tiles_mod, tokens as tokens_mod
-from . import achievements as achievements_mod, clips as clips_mod, counters as counters_mod, landing, listen
-from . import country as country_mod, feed, frames, goal as goal_mod, guess, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
-from . import overrides, shots, sights, stats as stats_mod, takeout, team, ui
+from . import achievements as achievements_mod, borders, clips as clips_mod, counters as counters_mod, landing, listen
+from . import country as country_mod, elsewhere, feed, frames, goal as goal_mod, guess, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
+from . import news, overrides, shots, sights, stats as stats_mod, takeout, team, ui
 from . import translated, trips as trips_mod, world, year as year_mod
 from .search import Around, read_stopwords, slugify
 from .subs import track_lang
@@ -324,9 +324,12 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
         for code, page in country_mod.build(conn, root, diary["data/places.json"], trips, never, geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), own).items():
             w.emit(f"{country_mod.FOLDER}/{code}.json", dumps(page))
 
-    game = guess.build(conn, diary["data/places.json"]["countries"], set(shown), set(large), today, dry, guess.shots(own, guess.taken_out(root))) if "data/places.json" in diary and cfg.features.get("guess") is not False else None
+    game = guess.build(conn, diary["data/places.json"]["countries"], set(shown), set(large), today, dry, guess.shots(own, guess.taken_out(root), places_mod.parts(conn)), borders.waiting(conn),
+                       guess.spots(conn, diary["data/places.json"], trips, own, guess.taken_out(root))) if "data/places.json" in diary and cfg.features.get("guess") is not False else None
     if game:
         w.emit(guess.NAME, dumps(game))
+    if told := news.shown(conn, root):
+        w.emit(news.NAME, dumps(told))
 
     totals, spread = _nonhidden_totals(conn)
     # a word that entered or left the stopword list gains or loses its files
@@ -353,6 +356,10 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
         meta["doors"] = doors
     if cfg.live:
         meta["live"] = cfg.live  # where the channel is live; whether it is now stands in live.json, which the server writes (D-218)
+    if cfg.recordings.get("kick"):
+        meta["kick"] = cfg.recordings["kick"]     # Kick's address of a recording has the channel in it
+    if theirs := elsewhere.credit(conn, root):
+        meta["from"] = theirs
     if tiles["world"]:
         meta["world_tiles"] = maps[tiles["world"]]  # the globe base under data/tiles/ (D-068)
     if tiles["satellite"]:
@@ -373,6 +380,8 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
         meta["countries"] = sum(1 for c in diary["data/places.json"]["countries"] if c[4])
     if game:
         meta["guess"] = len(game["days"])         # there is a game: the first page leads to it
+    if told:
+        meta["news"] = len(told["changes"]) + len(told["answers"])
     if "data/moments.json" in diary:
         meta["moments"] = len(diary["data/moments.json"])
     if "data/recap.json" in diary:
@@ -444,6 +453,8 @@ def _copy_shell(w, conn, site, seen):
     for f in sorted((shell / "lang").glob("*.json")):          # the words of the other languages (D-140)
         w.emit(f"lang/{f.name}", f.read_bytes())
     w.emit("icon.svg", preview.icon(site))
+    for name, data in preview.icons(site).items():
+        w.emit(name, data)
     # the map page's library, fonts and icons, unchanged (D-059); no other page loads them
     for f in sorted((shell / "vendor").rglob("*")):
         if f.is_file():
@@ -496,7 +507,7 @@ def diary_pending(conn, site_dir, limit, cfg=None):
 
 def _emit_singles(conn, w, trips, tiles, maps, tdir, quiet, shown, hold, site):
     videos, timeline, titles, blocked = {}, {}, [], takeout.blocked_of(conn)
-    into = translated.of_site(conn)
+    into, at = translated.of_site(conn), elsewhere.of_site(conn)
     for vid, yid, title, date, dur, rm, subs_path, cuts, held in conn.execute(
             f"SELECT id, youtube_id, {EFF_TITLE}, {EFF_DATE}, duration, "
             f"yt_removed_at IS NOT NULL, "
@@ -505,10 +516,13 @@ def _emit_singles(conn, w, trips, tiles, maps, tdir, quiet, shown, hold, site):
         cols = [c for (c,) in conn.execute(
             "SELECT collection_id FROM video_collections WHERE video_id=? "
             "ORDER BY collection_id", (vid,))]
-        entry = {"yt": yid, "title": takeout.clean(title, blocked), "date": date, "dur": int(dur or 0),
+        entry = {} if elsewhere.is_own(yid) else {"yt": yid}       # without: YouTube does not have it (D-227)
+        entry |= {"title": takeout.clean(title, blocked), "date": date, "dur": int(dur or 0),
                  "cols": cols}
         if rm:
             entry["rm"] = 1
+        if vid in at:
+            entry["at"] = at[vid]
         if vid in shown:
             entry["pic"] = shown[vid]     # 2: there is a large one, too (D-150)
         lang = track_lang(subs_path)  # the indexed track's language (D-066)
@@ -768,6 +782,6 @@ def _scope_matcher(conn, dirty_words, dirty_vids):
         return base in ("data/meta.json", "data/videos.json", "data/timeline.json",
                         "data/titles.json", "data/collections.json", "data/trips.json",
                         "data/places.json", "data/countries.geojson", world.NAME, "data/stats.json",
-                        "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME, guess.NAME,
+                        "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME, guess.NAME, news.NAME,
                         "data/ngrams.json")  # no longer written (D-085): goes away
     return in_scope

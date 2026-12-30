@@ -2,6 +2,7 @@
 
 import pytest
 
+from tests.helpers import was_in
 from tests.test_admin import files
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
 from tests.test_stays import arch, chapter  # noqa: F401  (fixture: ten days in Japan, Taiwan, and at home)
@@ -28,12 +29,12 @@ def test_the_sheet_holds_what_needs_no_closer_look(desk, arch):  # noqa: F811
     assert [(t["name"], t["videos"], t["sure"]) for t in first["towns"]] == [("Osaka", [yid(13)], True)]
     assert first["towns"] == desk.where.stay(yid(11))["towns"], "the same as on the page of the stay"
     assert second["name"] == "Taiwan"
-    desk.where.aside({"video": yid(15)})
+    desk.questions.later({"kind": "stay", "key": yid(15)})
     assert [r["name"] for r in desk.where.sheet("2024")["rows"]] == ["Japan"], "left for later is not asked here"
     right(desk, JP, "JP")
     [row] = desk.where.sheet("2024")["rows"]
     assert (row["name"], row["state"]) == ("Japan", "checked"), "its towns are not checked"
-    desk.where.right({"videos": JP, "codes": [["JP", False]], "towns": [], "who": "Ana"})
+    was_in(desk, {"videos": JP, "codes": [["JP", False]], "towns": [], "who": "Ana"})
     assert desk.where.sheet("2024")["rows"] == [] and desk.where.list()["sheets"] == []
 
 
@@ -127,6 +128,6 @@ def test_a_year_is_confirmed_with_one_press(page, arch, open_desk):  # noqa: F81
     page.wait_for_function("() => document.getElementById(\x27sheet-count\x27)?.textContent === \x272 of 2 stays, 10 streams\x27")
     assert files(root) == before
     page.get_by_role("link", name="Look closer: Japan").click()
-    page.locator("#stay").wait_for()
+    page.locator("#question", has_text="Was this Japan?").wait_for()
     assert_clean(page)
 

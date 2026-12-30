@@ -46,6 +46,7 @@ def test_the_list_holds_what_is_asked_for(page):
     assert ask(page, "trip1") == [C, A], "the last day first"
     assert ask(page, "all", q="ferry") == [D] and ask(page, "all", q="2024-03") == [B, D, A]
     assert ask(page, "nothing-like-it") == []
+    assert ask(page, "all", q=f"https://youtu.be/{A}?t=60") == ask(page, "all", q=f"https://www.youtube.com/watch?v={A}") == [A], "a pasted link finds its stream"
     said = page.list({"in": "all", "n": "2"})
     assert said["of"] == 5 and len(said["list"]) == 2
     assert next(s for s in page.list({"in": "all"})["list"] if s["video"] == A)["in"] == [{"slug": "trip1", "title": "Trip One", "day": 1, "part": None}]

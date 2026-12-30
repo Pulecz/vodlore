@@ -89,5 +89,6 @@ class TeamList:
             raise Refused(409, f"The server: {e}." if isinstance(e, sending.Silent) else f"{e}.")
         except sqlite3.Error as e:
             raise Refused(409, f"The archive's database can not be used now: {e}")
+        self.desk.inbox.take()
         return self.list() | {"done": done}
 

@@ -8,7 +8,7 @@ challenges leave fresh streams out, and `later` names those: no photo of one lea
 import datetime
 from collections import defaultdict
 
-from . import moments, recap, stats, takeout
+from . import elsewhere, moments, recap, stats, takeout
 from .report import EFF_DATE, EFF_TITLE
 
 NAME = "data/years.json"
@@ -76,7 +76,10 @@ def _year(conn, year, rows, waiting, first_seen, blocked, quiet):
            "longest": [[vid, round(dur), n] for dur, vid, n in longest]}
     if words := sum(r[4] or 0 for r in rows):
         out["words"], out["different"] = words, recap._different(conn, vids)
-    if silent := sum(r[4] is None for r in rows):
+    own = {vid for (vid,) in conn.execute(f"SELECT id FROM videos WHERE youtube_id {elsewhere.OWN}")} & vids
+    if own:
+        out["absent"] = len(own)               # YouTube does not have them (D-227)
+    if silent := sum(r[4] is None and r[0] not in own for r in rows):
         out["silent"] = silent
     if weeks := stats.weeks_of(by_day):
         week = min(weeks, key=lambda w: (-weeks[w], w))

@@ -7,6 +7,8 @@ address, which only the operator knows: `preview` under `[site]` is that picture
 
 import html
 import re
+import struct
+import zlib
 
 from . import feed
 from .diary import OUTSIDE_RE
@@ -21,6 +23,7 @@ ABOUT = {
     "trip.html": ("Trips", "Each trip or series in numbers: its days, its hours and what was said."),
     "moments.html": ("Moments", "Chosen moments. Each opens the video at that second."),
     "team.html": ("The team", "Where the team says yes or no to what people send."),
+    "news.html": ("What's new", "What changed on this site, and what people asked for."),
     "help.html": ("How this site works", "A short part for each page, with examples to press."),
     "guess.html": ("Which country is this?", "Ten pictures a day, the same for everybody: tap on the globe where each one is."),
 }
@@ -141,9 +144,38 @@ def head(page, text, site, n, since):
     return text.replace(old, "\n".join(tags)).replace(ICON, '<link rel="icon" href="icon.svg">')
 
 
+def accent_of(site):
+    colors = site.get("colors", {})
+    return colors.get("accent") or colors.get("dark", {}).get("accent") or ACCENT
+
+
 def icon(site):
     """A play mark in the site's accent colour (theme.py has checked that it is one)."""
-    colors = site.get("colors", {})
-    accent = colors.get("accent") or colors.get("dark", {}).get("accent") or ACCENT
+    accent = accent_of(site)
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
             f'<rect width="32" height="32" rx="7" fill="{accent}"/><path d="M11 8l14 8-14 8z" fill="#fff"/></svg>\n')
+
+
+def png(site, size, corner=7):
+    """The same mark as a picture of `size` pixels, for who asks for no SVG. Each row is measured at four heights."""
+    ink = accent_of(site)[1:]
+    ink = bytes.fromhex(ink if len(ink) == 6 else "".join(c * 2 for c in ink))
+    one, rows = 32 / size, bytearray()
+
+    def cover(spans):
+        """How much of each pixel of a row lies in `spans`, one (from, to) for each height, in pixels."""
+        return [sum(max(0, min(b, x + 1) - max(a, x)) for a, b in spans) / 4 for x in range(size)]
+    for y in range(size):
+        at = [(y + (n + .5) / 4) * one for n in range(4)]
+        cut = [corner - (corner ** 2 - max(0, corner - min(h, 32 - h)) ** 2) ** .5 for h in at]
+        back, mark = cover([(c / one, size - c / one) for c in cut]), cover([(11 / one, (11 + max(0, 14 - 1.75 * abs(h - 16))) / one) for h in at])
+        rows += b"\0" + b"".join(bytes([*(round(c + (255 - c) * m) for c in ink), round(255 * b)]) for b, m in zip(back, mark))
+    part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))  # noqa: E731
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) + part(b"IDAT", zlib.compress(bytes(rows), 9)) + part(b"IEND", b"")
+
+
+def icons(site):
+    """{name: bytes} of what browsers and link previews ask for by themselves, whatever the page says."""
+    small = png(site, 32)
+    return {"favicon.ico": struct.pack("<HHHBBBBHHII", 0, 1, 1, 32, 32, 0, 0, 1, 32, len(small), 22) + small,
+            "apple-touch-icon.png": png(site, 180, corner=0)}            # a phone rounds it by itself

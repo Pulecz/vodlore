@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, archive, collections as collections_mod, db
 from . import export as export_mod, fetch as fetch_mod, geo, indexer, ingest as ingest_mod
-from . import clips, frames, listen, live_setup, moments, nights, pictures, places, reading, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, tokens, translate, twitch
+from . import clips, compare, edits, frames, listen, live_setup, moments, nights, pictures, places, reading, recordings, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, tokens, translate, twitch
 from . import happened, recap, sending, settle, trust, ui
 
 
@@ -67,7 +67,7 @@ def cmd_discover(args):
     root, cfg, conn = _open_archive(args)
     _apply_cookies(args, cfg)
     with archive.Lock(root):
-        fetch_mod.discover(conn, cfg, many=args.many_removed)
+        fetch_mod.discover(conn, cfg, root, many=args.many_removed)
         settle.corrections(conn, cfg, root)  # new rows may match pending override entries
     conn.close()
 
@@ -84,6 +84,7 @@ def cmd_fetch(args):
     root, cfg, conn = _open_archive(args)
     _apply_cookies(args, cfg)
     with archive.Lock(root):
+        recordings.look(conn, cfg)
         settle.corrections(conn, cfg, root)
         fetch_mod.fetch(conn, cfg, root, limit=args.limit, retry_none=args.retry_none,
                         retry_unavailable=args.retry_unavailable)
@@ -108,7 +109,8 @@ def cmd_update(args):
     for sentence in archive.git_tells(root):
         ui.warn(sentence)
     with archive.Lock(root):
-        fetch_mod.discover(conn, cfg)
+        fetch_mod.discover(conn, cfg, root)
+        recordings.look(conn, cfg)
         doubt = fetch_mod.in_doubt(conn)
         if sending.ready(root):
             sending.tell(conn, root)
@@ -313,6 +315,28 @@ def cmd_listen(args):
                              lang=args.lang, dry=args.dry_run)
     conn.close()
     sys.exit(1 if done["why"] else None)
+
+
+def cmd_compare(args):
+    root, cfg, conn = _open_archive(args)
+    with archive.Lock(root):
+        settle.corrections(conn, cfg, root)
+        settle.files(conn, root)
+        said = compare.load(root, args.name) if args.name else compare.kept(root)
+        if not said:
+            raise SystemExit(f"compare: there is no list yet; name the streamer, the last part of {compare.HOME}/streamer/NAME")
+        both = compare.Both(conn, said, compare.told(edits.Edits(root)), again=args.again)
+        compare.report(both)
+        if args.write:
+            done = compare.write(conn, root, both)
+            settle.corrections(conn, cfg, root)
+            settle.files(conn, root)
+            n = compare.recordings(conn, compare.Both(conn, said))
+            print(f"compare: {done['what'] if done else 'nothing was missing'}; {n} recordings noted. `vodlore export` brings it to the site, and Undo in "
+                  "`vodlore admin` takes it back" if done or n else "compare: nothing was missing")
+        else:
+            print("compare: nothing was changed; `vodlore compare --write` fills what is missing")
+    conn.close()
 
 
 def cmd_twitch(args):
@@ -585,6 +609,12 @@ def main(argv=None):
     li.add_argument("--sound", action="store_true", help="only load the sound of these streams again, to check their words in `vodlore admin`")
     li.set_defaults(func=cmd_listen)
 
+    co = sub.add_parser("compare", help="what the list of VODFrogs knows about the streams and this archive does not: "
+                        "streams without a video, countries, towns; it only says how many")
+    co.add_argument("name", nargs="?", metavar="NAME", help="load the list first: the last part of vodfrogs.com/streamer/NAME")
+    co.add_argument("--write", action="store_true", help="fill what is missing, as one change with one Undo; nothing that is here is changed")
+    co.add_argument("--again", action="store_true", help="also the streams that somebody took off the site before")
+    co.set_defaults(func=cmd_compare)
     tw = sub.add_parser("twitch", help="find what viewers clipped live in the published videos, as "
                         "proposals for moments; no account or key")
     tw.add_argument("channel", metavar="CHANNEL", help="the name in twitch.tv/NAME")

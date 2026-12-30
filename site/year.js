@@ -145,7 +145,8 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
     byId("year-months").replaceChildren(...(matchMedia("(max-width: 640px)").matches && now.runs ? cards.reverse() : cards));
     byId("year-rest").replaceChildren(...rest(now));
     byId("year-note").textContent = say("Counted when this site was last built.") + (now.o.silent
-      ? ` ${say("A video without captions counts for hours and not for words ({n} of {all}).", { n: now.o.silent, all: now.o.videos })}` : "");
+      ? ` ${say("A video without captions counts for hours and not for words ({n} of {all}).", { n: now.o.silent, all: now.o.videos - (now.o.absent || 0) })}` : "") + (now.o.absent
+      ? ` ${say("{n} streams are not on YouTube: they count for hours, too.", { n: now.o.absent })}` : "");
   }
 
   // --- everything that the page and the show tell of a year ---------------------------------

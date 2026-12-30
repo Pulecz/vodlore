@@ -6,7 +6,7 @@ let wishes = null;         // what the program said last: {countries, unread, wo
 
 async function openWishes(code) {
   if (!wishes) byId("page-wishes").replaceChildren(panel("Ideas", [], el("p", { className: "muted", role: "status" }, "Reading ...")));
-  [wishes] = await Promise.all([ask(code ? `wishes?country=${encodeURIComponent(code)}` : "wishes"), readIdeas(), readTeam()]);
+  [wishes] = await Promise.all([ask(code ? `wishes?country=${encodeURIComponent(code)}` : "wishes"), readIdeas()]);
   drawWishes();
 }
 
@@ -14,7 +14,7 @@ const readWishes = () => openWishes(wishes?.code);
 
 function drawWishes() {
   const focus = document.activeElement?.id;
-  byId("page-wishes").replaceChildren(ideasPanel(), ...teamPanel(), wishLands(), ...(wishes.code ? [wishLand()] : []));
+  byId("page-wishes").replaceChildren(ideasPanel(), wishLands(), ...(wishes.code ? [wishLand()] : []));
   if (focus) byId(focus)?.focus();
 }
 

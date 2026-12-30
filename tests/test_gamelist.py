@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from tests.helpers import give_pictures, seed_archive
+from tests.helpers import give_pictures, go, seed_archive
 from tests.test_admin import files
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
 from vodlore import admin, export, frames, guess, indexer, places
@@ -131,7 +131,7 @@ def test_by_hand(page, arch):  # noqa: F811
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     try:
         page.goto(server.address)
-        page.get_by_role("link", name="Game", exact=True).click()
+        go(page, "game")
         days = page.locator("#page-game section[id^=game-2]")
         days.first.wait_for()
         assert days.count() == 5 and days.first.locator(".game-ten > li").count() == 10

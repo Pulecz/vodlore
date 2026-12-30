@@ -1008,8 +1008,10 @@ def returns(conn):
     """Ids of the videos whose minutes about hotels stay hidden (D-196): those in a town that the streamer came
     back to, because the next stay may be in the same bed, and those whose town nobody wrote down, because that
     is not known of them. A stream in several towns stays hidden when one of them is such a town."""
-    stays = Stays(conn)
-    out = {vid for (vid,) in conn.execute("SELECT id FROM videos WHERE id NOT IN (SELECT video_id FROM towns)")}
+    from . import checks  # local: it reads the tables of modules that import this one
+    stays, sure = Stays(conn), checks.holding(conn, "towns").keys()
+    sure |= {vid for (vid,) in conn.execute("SELECT video_id FROM towns GROUP BY video_id HAVING MAX(source)=''")}      # D-228: the word of a list alone opens nothing
+    out = {vid for (vid,) in conn.execute("SELECT id FROM videos")} - sure | {vid for (vid,) in conn.execute("SELECT id FROM videos WHERE id NOT IN (SELECT video_id FROM towns)")}
     for spot, vids in stays.spots.items():
         if came_back(*stays.of(*spot)):
             out |= vids

@@ -44,11 +44,10 @@ function drawYear() {
   const focus = document.activeElement?.id, n = chosenOf(year);
   const pick = el("select", { id: "year-pick", ariaLabel: "Year", onchange: () => { window.location.hash = `#year/${pick.value}`; } },
     ...year.years.map((y) => el("option", { value: y, selected: y === year.year }, y)));
-  byId("page-year").replaceChildren(el("div", { id: "year-pending" }),
+  byId("page-year").replaceChildren(
     panel(`What the page of ${year.year} tells`, [pick], el("p", { className: "small" },
       n ? `${plural(n, "moment")} chosen. ${n < ENOUGH ? `About ${ENOUGH} make a good show.` : "That is enough for a show."}` : `No moment is chosen yet, so the page has numbers only. About ${ENOUGH} make a good show.`)),
     momentsPanel(), el("div", { className: "columns" }, el("div", { className: "wide" }, wordsPanel()), el("div", { className: "side" }, missingPanel())));
-  drawPending();
   if (focus) byId(focus)?.focus();
 }
 

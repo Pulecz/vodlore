@@ -1,5 +1,5 @@
-// Who says yes or no to what people send to the site (T-118), and what the server has. On the page "Ideas", once
-// `vodlore receive setup` was run.
+// Who says yes or no to what people send to the site (T-118), and what the server has, once `vodlore receive setup`
+// was run.
 "use strict";
 
 let crew = { ready: false };      // what the program said last: {ready, team, waiting, at, site}
@@ -9,11 +9,16 @@ async function readTeam() {
   crew = await ask("team");
 }
 
-function teamPanel() {
-  if (!crew.ready) return [];
+async function openTeam() {
+  await readTeam();
+  drawPeopleCount();
+  if (!crew.ready) {
+    byId("page-team").replaceChildren(panel("The team", [], el("p", {}, "The site takes nothing from people yet. The manual says how to switch that on, in its part \"The team and what people send\".")));
+    return;
+  }
   crewBox ||= makeTeam();
   crewBox.draw();
-  return [crewBox.box];
+  byId("page-team").replaceChildren(crewBox.box);
 }
 
 function makeTeam() {
@@ -35,8 +40,7 @@ function makeTeam() {
 
   async function answer(i, yes) {
     crew = await ask("sent-away", { id: i.id, yes });
-    await readIdeas();
-    drawWishes();
+    draw();
     keep(await ask("state"));
     tell(yes ? `${i.name} is taken away.` : `${i.name} stays.`, false, crew.saved || undefined);
   }
@@ -56,12 +60,12 @@ function makeTeam() {
   const box = panel("The team", [doing("Ask the server", async () => {
     const { done, ...said } = await ask("ask-server", {});
     crew = said;
-    await readIdeas();
-    drawWishes();
+    draw();
+    drawPeopleCount();
     keep(await ask("state"));
     tell(`Taken: ${plural(done.ideas, "idea")}, ${plural(done.changes, "file")} with changes. ${done.gone ? `The team took ${plural(done.gone, "idea")} away. ` : ""}${crew.waiting ? `${plural(crew.waiting, "thing")} ${crew.waiting === 1 ? "waits" : "wait"} for the team.` : "Nothing waits."}`);
   }, { id: "team-ask" })],
-    el("p", { className: "small" }, "What people send to the site waits until one of these says yes. Ideas then come into the list above, changes to the page \"Waiting\". The server learns of a change of this list when it is asked, and with each update."),
+    el("p", { className: "small" }, "What people send to the site waits until one of these says yes. Ideas then come to the page \"Ideas\", changes to the page \"Start\". The server learns of a change of this list when it is asked, and with each update."),
     state, asks, list, el("div", { className: "row end" }, field("Name", name), field("Number at Discord", number), doing("Put on the list", async () => {
       await send("person", { name: name.value, number: number.value }, `${name.value.trim()} is on the team, once the server was asked.`);
       name.value = number.value = "";

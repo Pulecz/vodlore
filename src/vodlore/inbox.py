@@ -10,15 +10,19 @@ place inside a hidden zone.
 import difflib, hashlib, json
 from pathlib import Path
 
-from . import counters, edits, fixes, geo, moments, nights, recap, suggestions, takeout
+from . import checks, counters, edits, fixes, geo, moments, nights, places, recap, stays, suggestions, takeout, towns
 from .door import Refused
 from .report import EFF_DATE, EFF_TITLE
 
 HIDDEN_PLACE = "This place lies where something is hidden, so it can not go on the site. Better not tell {} why: the reason gives it away."
 HIDDEN_MINUTE = "This minute is kept off the site, so the change can not go on it. Better not tell {} why: the reason gives it away."
-TAGS = {"subtitle": "Subtitle", "moment": "Moment", "place": "Place", "count": "Count", "challenge": "Challenge"}
+TAGS = {"subtitle": "Subtitle", "moment": "Moment", "place": "Place", "count": "Count", "challenge": "Challenge", "where": "Where"}
 
+AT_ONCE = 20                 # corrections of countries that one look at the server takes without the owner
 NEAR = 60                    # seconds: two helpers who count the same thing do not press at the same one
+
+
+SENT = "sent-"               # how a file begins that came from the server, after a yes of the team (sending.py)
 
 
 class No(Exception):
@@ -72,7 +76,7 @@ class Inbox:
             if left:
                 out.append({"from": who, "name": name, "of": len(keys), "done": len(keys) - len(left),
                             "changes": [self._shown(k, c, who) for k, c in list(left.items())[:20]]})
-            elif f"told:{found['id']}" not in told and (text := self._answer(found["from"], keys)):
+            elif f"told:{found['id']}" not in told and not (found["id"].startswith(SENT) and all(c["kind"] == "where" for c in keys.values())) and (text := self._answer(found["from"], keys)):
                 answers.append({"id": found["id"], "from": who, "name": name, "text": text})
         return {"files": out, "answers": answers}
 
@@ -91,6 +95,26 @@ class Inbox:
             lines.append(f"Not taken: {left}. That is no judgement of your work, and there is not always a reason we can give.")
         return "\n".join(lines)
 
+    def take(self):
+        """What the team said about countries and towns counts at once, each as a change with its Undo, unless something here says
+        something else: then the first page asks (D-235). A file that somebody opened here had no yes of the team. How many."""
+        done, answered = 0, self.desk.edits.answered()
+        for _, found in self._files():
+            for c in found["changes"] if found["id"].startswith(SENT) else ():
+                if c["kind"] != "where" or suggestions.key(c) in answered or done == AT_ONCE:
+                    continue
+                try:
+                    row = self._where(c | {"from": found["from"]})
+                    if not row["doubt"]:
+                        row["write"]({"by": f", from {found['from'] or 'somebody'}", "answer": suggestions.key(c)})
+                        answered.add(suggestions.key(c))
+                        done += 1
+                except (No, Refused):                    # the desk shows it, with the reason
+                    continue
+        if done:
+            self.desk.reread_ticks()
+        return done
+
     def _change(self, asked):
         want = asked.get("key")
         for _, found in self._files():
@@ -104,7 +128,7 @@ class Inbox:
     def _shown(self, key, c, who):
         row = {"key": key, "tag": TAGS[c["kind"]], "where": "", "video": c.get("video"), "t": c.get("t"), "note": c["note"], "why": None}
         try:
-            row |= getattr(self, f"_{c['kind']}")(c)
+            row |= getattr(self, f"_{c['kind']}")(c | {"from": who})
         except No as e:
             row |= {"before": e.args[1], "after": e.args[2], "where": e.args[3], "why": e.args[0].format(who)}
         row.pop("write", None)
@@ -116,15 +140,17 @@ class Inbox:
         if key in self.desk.edits.answered():
             raise Refused(409, "This change was answered already.")
         try:
-            write = getattr(self, f"_{c['kind']}")(c)["write"]
+            write = getattr(self, f"_{c['kind']}")(c | {"from": who})["write"]
         except No as e:
             raise Refused(409, e.args[0].format(who))
         write({"by": f", from {who}", "answer": key})
+        if c["kind"] == "where":
+            self.desk.reread_ticks()
         return self.list()
 
     def refuse(self, asked):
         c, who = self._change(asked)
-        what = c.get("now") or c.get("title") or c.get("name") or (self._name_of(c) if "counter" in c else f"nobody said \"{c['was']}\"")
+        what = _spot(c["parts"], c["towns"] or ()) if c["kind"] == "where" else c.get("now") or c.get("title") or c.get("name") or (self._name_of(c) if "counter" in c else f"nobody said \"{c['was']}\"")
         self.desk.edits.make(f"Refused: {TAGS[c['kind']].lower()} \"{_short(what)}\", from {who}", [], answer=suggestions.key(c))
         return self.list()
 
@@ -223,6 +249,8 @@ class Inbox:
             return f"\"{c['was']}\" is now \"{c['now']}\"" if c["now"] else f"\"{c['was']}\" is gone, nobody said it"
         if c["kind"] == "count":
             return f"one more for \"{self._name_of(c)}\""
+        if c["kind"] == "where":
+            return f"where it was: {_spot(c['parts'], c['towns'] or ())}"
         return f"the {c['kind']} \"{c['name' if c['kind'] == 'place' else 'title']}\""
 
     def _count(self, c):
@@ -275,6 +303,57 @@ class Inbox:
             self.desk.counting.challenge(asked, **how)
         return {"before": before, "after": after, "where": where, "write": write}
 
+    def _where(self, c):
+        """In which country a stream was from when on, and in which towns. `doubt`: what here says something else."""
+        yid, new, world = c["video"], [(t, code) for t, code in c["parts"]], places.world()
+        after = [[_spot(new, c["towns"] or ()), True]]
+        with self.desk.db() as conn:
+            vid, length = conn.execute("SELECT id, duration FROM videos WHERE youtube_id=?", (yid,)).fetchone() or (None, None)
+            kinds = {"stream": [], "transit": []}
+            for code, kind in conn.execute("SELECT country, kind FROM visits WHERE video_id=? ORDER BY country", (vid,)):
+                kinds[kind].append(code)
+            lies = [(code, name) for code, name in conn.execute("SELECT country, name FROM towns WHERE video_id=? ORDER BY country, name", (vid,))]
+            old = places.parts(conn).get(vid) or [(None if i else 0, code) for i, code in enumerate(kinds["stream"])]
+            before = [[_spot(old, lies) if old else "nobody has said it yet", False]]
+            where = self._stream({**c, "t": -1}, before, after)
+            if lost := next((code for _, code in new if code not in world), None):
+                raise No(f"There is no country with the code {lost} in the list.", before, after, where)
+            if any(t and length and t >= length for t, _ in new):
+                raise No("The stream is not that long.", before, after, where)
+            named, unknown = [], []
+            for code, name in c["towns"] or ():
+                meant = towns.named(code, name)
+                named += [{"code": code, "name": meant[0].name, "at": [meant[0].lat, meant[0].lon], "videos": [yid]}] if meant else []
+                unknown += [] if meant else [f"{name}, {world[code][0]}"]
+            doubt = self._against(conn, vid, new, old, None if c["towns"] is None else {(t["code"], t["name"]) for t in named}, lies)
+        doubt += [f"Not in the list of towns, and left out: {'; '.join(unknown)}."] if unknown else []
+
+        def write(how):
+            asked = {"videos": [yid], "parts": [[t, code] for t, code in new], "codes": [[code, True] for code in kinds["transit"] if code not in {x for _, x in new}], "who": (c["from"] or "somebody")[:40]}
+            if self.desk.questions.write(asked | ({} if c["towns"] is None else {"towns": named}), **how) is None:
+                self.desk.edits.make(f"It was so already: {_short(_spot(new, ()))}{how['by']}", [], answer=how["answer"])
+        return {"before": before, "after": after, "where": where, "write": write, "doubt": " ".join(doubt) or None}
+
+    @staticmethod
+    def _against(conn, vid, new, old, named, lies):
+        """The sentences of what says something else than `new`: somebody's check, a chapter, the local model."""
+        codes, name, out = {code for _, code in new}, lambda x: places.world()[x][0], []
+        ticks = {point: checks.holding(conn, point).get(vid) for point in ("countries", "towns", "border")}
+        if ticks["countries"] and {code for _, code in old} != codes:
+            day, by = ticks["countries"]
+            out.append(f"{by} checked it on {day}: {_spot(old, ()) if old else 'in no country'}.")
+        elif ticks["border"] and [*old] != new:
+            out.append(f"{ticks['border'][1]} looked at the border on {ticks['border'][0]}: {_spot(old, ())}.")
+        if named is not None and ticks["towns"] and (gone := [town for code, town in lies if code in codes and (code, town) not in named]):
+            out.append(f"{ticks['towns'][1]} said {', '.join(gone)} on {ticks['towns'][0]}.")
+        for t, title in conn.execute("SELECT t, title FROM chapters WHERE video_id=? ORDER BY t", (vid,)):
+            other = stays.named_in(title or "")
+            if other and not other & codes and not stays.NEXT_RE.search(stays.fold(title)):
+                out.append(f"A chapter names {name(min(other))}: \"{_short(title)}\", {takeout.clock(int(t))}.")
+                break
+        row = conn.execute("SELECT country FROM read_where WHERE video_id=? AND certainty='sure' AND country<>''", (vid,)).fetchone()
+        return out + ([f"The model on this computer read {name(row[0])}, and is sure."] if row and row[0] not in codes and row[0] in places.world() else [])
+
     def _map(self, slug):
         """(title, the hidden zones, {(name, lat, lng): how the desk names it}) of the places that
         the site shows of a trip; None without such a trip. A big trip takes a second to read, so
@@ -311,6 +390,15 @@ class Inbox:
         if length and c["t"] > length:
             raise No("The stream is not that long.", before, after, where)
         return where
+
+
+def _spot(parts, lies):
+    """"France, from 2:09:18 on Italy (Sanremo)" for [(second or None, code)] and [(code, town)]"""
+    out, world = "", places.world()
+    for i, (t, code) in enumerate(parts):
+        here = [town for c, town in lies if c == code]
+        out += ("" if not i else ", then " if t is None else f", from {takeout.clock(t)} on ") + (world[code][0] if code in world else code) + (f" ({', '.join(here)})" if here else "")
+    return out
 
 
 def _marked(text, other):

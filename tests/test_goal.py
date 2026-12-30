@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from tests.helpers import A, B, C, seed_archive
+from tests.helpers import A, B, C, seed_archive, was_in
 from tests.test_admin import files
 from tests.test_stays import arch as ten_days, chapter  # noqa: F401  (fixture)
 from vodlore import admin, edits, export, goal, places, stays
@@ -145,7 +145,7 @@ def test_a_country_that_only_a_chapter_names_is_offered_once(desk, ten_days):  #
     assert [(r["code"], r["video"], r["t"], r["text"], r["by"]) for r in count["lost"]] == [
         ("VA", "day00000013", 60, "The Vatican in one hour", "chapter"), ("PE", "day00000016", 0, "Thinking of Peru", "chapter")]
     assert [c["code"] for c in count["lost"][0]["with"]] == ["JP"] and count["found"] == 0 and count["proposed"] == 2
-    said = desk.where.right({"videos": ["day00000013"], "codes": [["JP", False], ["VA", False]], "who": "Ana"})
+    said = was_in(desk, {"videos": ["day00000013"], "codes": [["JP", False], ["VA", False]], "who": "Ana"})
     assert places.read(root)[0] == {"day00000013": {"JP": "stream", "VA": "stream"}}
     assert [r["code"] for r in said["count"]["lost"]] == ["PE"] and said["count"]["found"] == 2
     assert desk.where.nobody({"code": "PE"})["count"]["lost"] == [] and len(desk.where.nobody({"code": "PE", "aside": False})["count"]["lost"]) == 1

@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from tests.helpers import A, B, C, give_pictures, seed_archive, write_srt
+from tests.helpers import A, B, C, give_pictures, go, seed_archive, write_srt
 from tests.test_admin import files
 from tests.test_browser import browser, goto, page, searched  # noqa: F401
 from tests.test_desk import SPEAKS, line, said, tube
@@ -54,7 +54,7 @@ def new_counter(page, name, words, every=False):  # noqa: F811
 
 def written(page):  # noqa: F811
     """Put it on the site, as the operator does."""
-    page.get_by_role("link", name="Waiting").click()
+    go(page, "start")
     page.click("#write")
     page.get_by_text("Every change is on the site").wait_for(timeout=60_000)
 
@@ -90,7 +90,7 @@ def test_two_counters_and_a_challenge_from_the_first_press_to_the_site(page, des
     said(page, "Counted.")
     assert page.locator("#lines .plus[aria-pressed=true]").count() == 2
     checked(page)
-    page.get_by_role("link", name="Counters").click()
+    go(page, "counters")
     row = page.locator("#counters li", has_text="Cats petted")
     row.locator(".how-many", has_text="3").wait_for()
     row.get_by_role("button", name="Put it on the site: Cats petted").click()
@@ -135,7 +135,7 @@ def test_two_counters_and_a_challenge_from_the_first_press_to_the_site(page, des
 
     page.goto(desk["url"])
     page.get_by_role("button", name="Undo all of it").click()
-    page.wait_for_function("() => document.querySelectorAll('#page-waiting .side [aria-label^=\"Undo:\"]').length === 0")
+    page.wait_for_function("() => document.querySelectorAll('#page-start .side [aria-label^=\"Undo:\"]').length === 0")
     assert files(desk["root"]) == desk["files"]
     assert page.log["errors"] == []
 
@@ -182,12 +182,14 @@ def test_a_form_that_is_not_saved_stays(page, desk):  # noqa: F811
     page.get_by_label("Its name").fill("Buses missed")
     page.get_by_role("button", name="New challenge").click()
     said(page, "The open form is not saved")
-    page.get_by_role("link", name="Waiting").click()
+    go(page, "start")
     page.locator("#pending").wait_for()
-    page.get_by_role("link", name="Counters").click()
+    go(page, "counters")
     assert page.get_by_label("Its name").input_value() == "Buses missed"
+    go(page, "start")
     page.click("#close")
     said(page, "Something is not saved yet")
+    go(page, "counters")
     page.get_by_role("button", name="Leave it").click()
     new_counter(page, "Buses missed", "")
     page.get_by_role("button", name="Change Buses missed").click()

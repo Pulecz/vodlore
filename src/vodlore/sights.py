@@ -17,7 +17,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from . import diary, nights, proposals, takeout, ui
+from . import diary, nights, places, proposals, takeout, ui
 from .diary import Broken
 from .tokenizer import fold
 
@@ -149,10 +149,12 @@ def towns(conn, never=(), waiting=(), quiet=()):
 def best(conn, codes, never=(), waiting=(), quiet=(), most=6):
     """{country: [(video id, second, title)]} of the chapters with the most unusual names, one of a stream;
     `codes`: {video id: [country, ...]}. A place, or a line about somewhere else, is none of them."""
+    pieces = places.parts(conn)
     score, of = proposals.rare([x for (x,) in conn.execute("SELECT title FROM chapters")]), defaultdict(list)
     for vid, t, title in _lines(conn, never, waiting, quiet):
-        if len(codes.get(vid, ())) == 1 and title in score and not read(title) and not ELSEWHERE.search(fold(title)):
-            of[codes[vid][0]].append((-score[title], vid, t, title))
+        code = places.code_at(codes.get(vid, ()), pieces.get(vid), t)
+        if code and title in score and not read(title) and not ELSEWHERE.search(fold(title)):
+            of[code].append((-score[title], vid, t, title))
     out = {}
     for code, rows in of.items():
         seen = set()

@@ -12,7 +12,8 @@ from .door import Refused
 from .report import EFF_DATE, EFF_TITLE
 
 GROUP = "checks"             # of the log, beside the 300 other changes
-# point -> (what it is called, the page of the desk on which it is looked at)
+# point -> (what it is called, the page of the desk on which it is looked at). The tick "border" is not here: only a
+# few streams ever ask for it (borders.py)
 POINTS = {"countries": ("Countries", "where"), "towns": ("Towns", "where"), "day": ("Date, day and trip", "streams"), "challenges": ("Challenges", "streams"),
           "moments": ("Moments and chapters", "streams"), "subtitles": ("Subtitles", "subtitles"), "private": ("Private places", "streams")}
 HERE = [p for p, (_, page) in POINTS.items() if page != "where"]      # what is ticked on the page of a stream; the rest is said on "Where"

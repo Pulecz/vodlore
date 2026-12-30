@@ -188,6 +188,10 @@ halt_after_consecutive_rate_limits = 3
 retry_none_days = 14    # 'none' rows younger than this auto-retry (caption lag)
 error_attempts = 5      # consecutive failures before 'unavailable'
 
+# [recordings]          # `fetch` also asks the public lists of these for streams that YouTube does not have yet
+# twitch = "mara"       # the name of the channel as it stands in its address
+# kick = "mara"
+
 # [live]                # the pages say when the channel is live now; first see "Live now" in the manual
 # twitch = "mara"       # the name of the channel as it stands in its address
 # kick = "mara"
@@ -212,6 +216,7 @@ KNOWN_KEYS = {
     "translate": {"model", "url", "into"},
     "listen": {"keep_sound_gb"},
     "live": {"twitch", "kick"},
+    "recordings": {"twitch", "kick"},
     "ytdlp": {"extra_args", "cookies", "sleep_min", "sleep_max",
               "halt_after_consecutive_rate_limits", "retry_none_days", "error_attempts"},
 }
@@ -234,6 +239,7 @@ class Config:
     translate_into: list = field(default_factory=list)  # [{"lang", "collections"?}, ...]
     keep_sound: int = 5_000_000_000  # [listen] keep_sound_gb, in bytes (D-142)
     live: dict = field(default_factory=dict)  # {"twitch": name, "kick": name}, in the order of the file (D-218)
+    recordings: dict = field(default_factory=dict)  # the same: whose lists of recordings `fetch` asks for (D-229)
     site: dict = field(default_factory=dict)
     features: dict = field(default_factory=dict)
     extra_args: list = field(default_factory=list)
@@ -266,12 +272,12 @@ def read_settings(path):
         return tomllib.loads(plain_bytes(path, MAX_SETTINGS).decode("utf-8"))
     except RecursionError as e:
         raise ValueError("it is nested without an end") from e
-def _live(path, said):
-    """The channels in `[live]`: names as they stand in their addresses."""
-    for key in KNOWN_KEYS["live"] & set(said):
+def _channels(path, section, said):
+    """The channels in `[live]` or `[recordings]`: names as they stand in their addresses."""
+    for key in KNOWN_KEYS[section] & set(said):
         if not isinstance(said[key], str) or not CHANNEL.fullmatch(said[key].lower()):
-            raise SystemExit(f"{path}: live.{key} = {said[key]!r}: the name of the channel as it stands in its address, without the rest of it")
-    return {k: v.lower() for k, v in said.items() if k in KNOWN_KEYS["live"]}
+            raise SystemExit(f"{path}: {section}.{key} = {said[key]!r}: the name of the channel as it stands in its address, without the rest of it")
+    return {k: v.lower() for k, v in said.items() if k in KNOWN_KEYS[section]}
 
 
 def load_config(path):
@@ -304,7 +310,7 @@ def load_config(path):
     ch, pa, ex, cl, yt = (raw.get(s, {}) for s in
                           ("channel", "parse", "export", "clips", "ytdlp"))
     cfg.urls = list(ch.get("urls", cfg.urls))
-    cfg.live = _live(path, raw.get("live", {}))
+    cfg.live, cfg.recordings = (_channels(path, s, raw.get(s, {})) for s in ("live", "recordings"))
     cfg.sub_lang = ch.get("sub_lang", cfg.sub_lang)
     cfg.title_date = bool(ch.get("title_date", cfg.title_date))
     cfg.collapse_gap = float(pa.get("collapse_gap", cfg.collapse_gap))

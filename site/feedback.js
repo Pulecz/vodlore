@@ -1,5 +1,5 @@
 // "Feedback" (T-185): the box that the button in the header opens. Anybody can write, with a login or without one. It
-// goes to the program below send/, which shows it to the team alone. A login is there on a site with `send = true`. Without a login the browser first does a short
+// goes to the program below send/, which shows it to the team; the operator can put it on the page "What's new" with an answer. A login is there on a site with `send = true`. Without a login the browser first does a short
 // calculation about this very text: a person does not notice it, and whoever sends thousands does.
 "use strict";
 
@@ -44,7 +44,7 @@ function openFeedback(button, draft) {
   form.append(label, trap, who_, row);
   box.append(elem("h2", "", say("Feedback")), form);
 
-  const showWho = () => who_.replaceChildren(say("Only the team reads it. The address of this page goes with it."), " ", ...(who ? [say("You are {name}.", { name: who.name })] : features.send !== true ? [say("Nobody can answer you here.")] : [say("Without a login nobody can answer you."), " ", press(say("Log in with Discord"), () => {
+  const showWho = () => who_.replaceChildren(say("The team reads it, with the address of this page. It can stand with an answer on the page \"What's new\", without your name."), " ", ...(who ? [say("You are {name}.", { name: who.name })] : features.send !== true ? [] : [say("With a login the team can also write to you."), " ", press(say("Log in with Discord"), () => {
     try { sessionStorage.setItem(here("feedback"), JSON.stringify({ text: text.value, page })); } catch (_) { /* the text is written once more */ }
     toLogin();
   }, "link")]));
@@ -84,7 +84,7 @@ function openFeedback(button, draft) {
         return send(await proofOf(body, await askTeam("proof")));
       });
       text.value = "";
-      told.textContent = say("Sent. Thank you.");
+      told.replaceChildren(say("Sent. Thank you."), " ", pageLink("news.html", say("Answers stand on \"What's new\".")));
     } catch (x) {
       if (!(x instanceof NotNow)) throw x;
       told.textContent = x.message;

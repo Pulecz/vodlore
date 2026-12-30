@@ -316,12 +316,14 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     for (const b of document.querySelectorAll(".hm-year")) {
       b.setAttribute("aria-pressed", String(b.textContent === state.y));
     }
-    const all = Object.keys(videos).length;
+    const all = Object.keys(videos).length, absent = Object.values(videos).filter((v) => !v.yt).length;
     facets.classList.toggle("filtered", filtered());
     document.getElementById("f-clear").hidden = !filtered();
     document.getElementById("f-count").textContent =
       [pat && !entries.length ? say("No title and no chapter has it.") : pat ? plural(entries.length, "video has it in the title or a chapter", "videos have it in the title or a chapter")
-        : filtered() ? say("{n} of {all}", { n: entries.length, all: plural(all, "video") }) : plural(all, "video, the newest first", "videos, the newest first"),
+        : filtered() ? say("{n} of {all}", { n: entries.length, all: plural(all, absent ? "stream" : "video") })
+          : absent ? say("{videos} and {streams} without one, the newest first", { videos: plural(all - absent, "video"), streams: plural(absent, "stream") })
+            : plural(all, "video, the newest first", "videos, the newest first"),
         state.week ? say("week from {day}", { day: longDay(weekStart(...state.week.split("-").map(Number))) }) : ""].filter(Boolean).join(", ");
     const land = document.getElementById("to-country");
     land.hidden = !state.p;
@@ -550,6 +552,8 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     li.append(text);
     line.append(elem("span", "when", v.date || say("undated")));
     if (part) line.append(elem("span", "nth", say("part {n}", { n: part })));
+    if (!v.yt && !v.at) line.append(elem("span", "none", say("no video")));
+    line.append(...placeLinks(v, 0));
     if (!meta.pictures && v.dur) line.append(elem("span", "", fmtTs(v.dur)));
     const chapters = chaptersOf.get(id) || [], hits = pat ? chapterHits(id, pat) : [];
     const below = elem("div", "stream-chapters");       // the matching ones, or all after a press
@@ -566,7 +570,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       });
       line.append(b);
     }
-    line.append(...onTrip(id, chosenTrip()));
+    line.append(...onTrip(id, chosenTrip()), kept("team", false) ? whereButton(v, () => text) : "");       // the team corrects it from the list
     if (id === newest && !filtered()) line.append(playButton(v, 0, title || v.date, true));
     li.append(below);
     return li;

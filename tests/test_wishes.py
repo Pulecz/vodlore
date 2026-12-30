@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from tests.helpers import write_srt
+from tests.helpers import go, write_srt
 from tests.test_admin import files
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
 from tests.test_stays import arch  # noqa: F401  (fixture: ten days in Japan, Taiwan, and at home)
@@ -147,7 +147,7 @@ def test_a_wish_is_kept_refused_and_taken_back(page, said):  # noqa: F811
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     try:
         page.goto(server.address)
-        page.get_by_role("link", name="Ideas", exact=True).click()
+        go(page, "wishes")
         page.get_by_role("link", name="Peru 1").click()
         page.locator("#wishes-land h2", has_text="Peru").wait_for()
         assert page.locator("#wishes-lines li").count() == 1

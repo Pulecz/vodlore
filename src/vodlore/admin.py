@@ -9,7 +9,7 @@ presses "Put them on the site", which runs `vodlore index` and `vodlore export`.
 import contextlib, datetime, functools, hashlib, io, json, math, os, re, sqlite3, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import archive, chapters, checklist, checks, collections, counters, counting, db, door, edits, fanlist, fixes, gamelist, geo, goal, guess, happened, idealist, ideas, inbox, moments, nights, overrides, placelist, places, proposals, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, townless, trips, twitch, where, wishes, wishlist, yearly
+from . import archive, chapters, checklist, checks, collections, counters, counting, db, differences, door, edits, fanlist, fixes, gamelist, geo, goal, guess, happened, idealist, ideas, inbox, moments, news, newslist, nights, overrides, placelist, places, proposals, questions, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, townless, trips, twitch, where, wishes, wishlist, yearly
 from .door import Refused
 from .export import data_dir_resolver
 from .listen import HEARD, is_heard
@@ -38,12 +38,15 @@ class Desk:
         self.years = yearly.Years(self)
         self.where = where.Where(self)
         self.townless = townless.Townless(self)
+        self.differences = differences.Differences(self)
+        self.questions = questions.Questions(self)
         self.wishlist = wishlist.Wishlist(self)
         self.placelist = placelist.Placelist(self)
         self.gamelist = gamelist.Gamelist(self)
         self.idealist = idealist.IdeaList(self)
         self.fanlist = fanlist.FanMaps(self)
         self.teamlist = teamlist.TeamList(self)
+        self.newslist = newslist.NewsList(self)
         self.happened = happened.Reading(self)
         self.checklist = checklist.Checklist(self)
         self.job = Job(root)
@@ -82,6 +85,12 @@ class Desk:
                              for i in self.edits.today()],
                     "pending": [i["what"] if not i["undone"] else f"Taken back: {i['what']}" for i in pending],
                     "site": self.see(), "settings": settings, "job": self.job.state(), "command": self.command}
+
+    def pending(self):
+        """The part of state() that the bar on top shows, for the pages that change something every few seconds."""
+        with self.db() as conn:
+            left = self.edits.waiting(edits.runs(conn))
+        return {"pending": [i["what"] if not i["undone"] else f"Taken back: {i['what']}" for i in left], "job": self.job.state()}
 
     def waiting(self, conn, cfg):
         """[{key, head, text, button, copy or list}]: what a person has to look at."""
@@ -647,7 +656,7 @@ def broken_files(root):
     out = []
     root = Path(root)
     files = [(overrides.FILE, "cut"), (nights.FILE, "private"), ("data/diary/moments.toml", "moment"),
-             (str(counters.FILE), "counter"), (str(recap.FILE), "challenge"), (str(places.FILE), "visit"), (str(towns.FILE), "town"), (str(goal.FILE), "goal"), (str(wishes.FILE), "wish"), (str(ideas.FILE), "idea"), (str(team.TEAM), "person"), (str(sights.FILE), "sight"), (str(guess.FILE), "picture")]
+             (str(counters.FILE), "counter"), (str(recap.FILE), "challenge"), (str(places.FILE), "visit"), (str(towns.FILE), "town"), (str(goal.FILE), "goal"), (str(wishes.FILE), "wish"), (str(ideas.FILE), "idea"), (str(team.TEAM), "person"), (str(sights.FILE), "sight"), (str(guess.FILE), "picture"), (str(news.FILE), "answer")]
     files += [(str(checks.DIR / f"{p}.toml"), f"tick {p}") for p in checks.POINTS]
     files += [(str(p.relative_to(root)), "fix") for p in sorted((root / fixes.DIR).glob("*.toml"))]
     files += [(str(p.relative_to(root)), "chapter") for p in sorted((root / chapters.DIR).glob("*.toml"))]
@@ -689,7 +698,7 @@ def _fixes(yid):
 
 def _yid(asked):
     yid = asked.get("video")
-    if not isinstance(yid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", yid):
+    if not isinstance(yid, str) or not checks.diary.KEY_RE.fullmatch(yid):
         raise Refused(400, "no such stream")
     return yid
 
@@ -728,7 +737,7 @@ def _line_of(text):
 FILES = {"": ("admin_page/index.html", "text/html"), "door.js": ("setup_page/door.js", "text/javascript"),
          "player.js": ("site/player.js", "text/javascript"),
          "app.css": ("site/app.css", "text/css"), "admin.css": ("admin_page/admin.css", "text/css"),
-         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "where", "sheet", "townless", "happened", "wishes", "ideas", "team", "feedback", "placelist", "game")}}
+         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "check", "countries", "sheet", "happened", "wishes", "ideas", "team", "news", "feedback", "placelist", "game")}}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
          ".pbf": "application/x-protobuf"}
 
@@ -757,7 +766,7 @@ class Handler(door.Handler):
             return root / tiles.TILES / m[1], "application/octet-stream"
         if m := re.fullmatch(r"pictures/((?:at/[A-Za-z0-9_-]{11}_[0-9]{1,9}(?:_[0-9]{1,9})?|[A-Za-z0-9_-]{11})\.jpg)", name):
             return root / "data/pictures" / m[1], "image/jpeg"
-        if m := re.fullmatch(r"sound/([A-Za-z0-9_-]{11})", name):
+        if m := re.fullmatch(rf"sound/({checks.diary.KEY_RE.pattern})", name):
             path = sounds.of(root, m[1])
             return path and (path, sounds.TYPES[path.suffix])
         if name.startswith("vendor/"):
@@ -769,22 +778,24 @@ class Handler(door.Handler):
     def get(self, name, query):
         d = self.server.desk
         kind, _, rest = name.partition("/")
-        if kind == "subs" and re.fullmatch(r"[A-Za-z0-9_-]{11}", rest):
+        if kind == "subs" and checks.diary.KEY_RE.fullmatch(rest):
             return lambda: d.subs(rest), True
         if kind == "trip" and re.fullmatch(r"[a-z0-9-]{1,64}", rest):
             return lambda: d.trip(rest), True
-        if kind == "stream" and re.fullmatch(r"[A-Za-z0-9_-]{11}", rest):
+        if kind == "stream" and checks.diary.KEY_RE.fullmatch(rest):
             return lambda: d.streams_page.stream(rest), True
-        if kind == "happened" and re.fullmatch(r"[A-Za-z0-9_-]{11}", rest):
+        if kind == "happened" and checks.diary.KEY_RE.fullmatch(rest):
             return lambda: d.happened.of(rest), True
-        if kind == "stay" and re.fullmatch(r"[A-Za-z0-9_-]{11}", rest):
-            return lambda: d.where.stay(rest), True
         if name == "checklist":
             return lambda: d.checklist.overview(query), False
         if name == "where":
             return d.where.list, True
-        if name == "townless":
-            return d.townless.list, True
+        if name == "pending":
+            return d.pending, True
+        if name == "check":
+            return d.questions.list, True
+        if kind == "question" and (m := re.fullmatch(rf"([a-z]+)/((?:[a-z]+\.)?(?:{checks.diary.KEY_RE.pattern}))", rest)):
+            return lambda: d.questions.question(m[1], m[2]), True
         if kind == "sheet" and re.fullmatch(r"[0-9]{4}", rest):
             return lambda: d.where.sheet(rest), True
         if name == "sort":
@@ -797,6 +808,8 @@ class Handler(door.Handler):
             return lambda: d.idealist.list(query), False
         if name == "team":
             return d.teamlist.list, True
+        if name == "news":
+            return d.newslist.list, False
         if name == "feedback":
             return d.teamlist.feedback, False
         if name == "placelist":
@@ -808,8 +821,7 @@ class Handler(door.Handler):
         if name in ("year", "month"):
             return lambda: {"year": d.years.list, "month": d.years.month}[name](query), False
         return {"state": (d.state, True), "counters": (d.counting.list, True), "suggested": (d.inbox.list, True), "asked": (d.asked, False), "proposed": (d.proposed, False), "trips": (d.trips, True),
-                "job": (d.job.state, False), "elsewhere": (lambda: d.elsewhere(_asked(query)), False), "streams": (lambda: d.streams(query.get("q")), False),
-                "find": (lambda: d.where.find(query), False)}.get(name)
+                "job": (d.job.state, False), "elsewhere": (lambda: d.elsewhere(_asked(query)), False), "streams": (lambda: d.streams(query.get("q")), False)}.get(name)
 
     def post(self, name, asked):
         d = self.server.desk
@@ -819,9 +831,9 @@ class Handler(door.Handler):
         do = do or {n: getattr(d.streams_page, n) for n in ("put", "out", "about", "chapters", "moment")}.get(name)
         do = do or {n: getattr(d.counting, n) for n in ("counter", "count", "challenge")}.get(name)
         do = do or {n: getattr(d.years, n) for n in ("pick", "word")}.get(name)
-        do = do or {n: getattr(d.where, n) for n in ("right", "rights", "aside", "goal", "own", "never", "nobody", "towns")}.get(name)
-        do = do or {"named": d.townless.named, "town": d.townless.put}.get(name)
-        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "game-picture": d.gamelist.picture, "person": d.teamlist.person, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away, "heard": d.teamlist.feedback}.get(name)
+        do = do or {n: getattr(d.where, n) for n in ("rights", "goal", "own", "never", "nobody", "towns")}.get(name)
+        do = do or {"named": d.townless.named, "town": d.townless.put, "differ": d.differences.answer, "said": d.questions.said, "later": d.questions.later}.get(name)
+        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "game-picture": d.gamelist.picture, "person": d.teamlist.person, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away, "heard": d.teamlist.feedback, "news-put": d.newslist.put}.get(name)
         do = do or {"tick": d.checklist.tick, "letread": d.happened.start, "noline": d.happened.refuse}.get(name)
         return do and (lambda: do(asked))
 

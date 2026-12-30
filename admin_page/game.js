@@ -27,13 +27,17 @@ function drawGame() {
     ...(out.length ? [panel("Taken out", [], el("ul", { className: "game-pictures", id: "game-out", ariaLabel: "Taken out" }, ...out.map(gameOut)))] : []));
 }
 
-function gameDay({ day, ten }) {
-  const box = panel(longDay(day), [], el("ol", { className: "game-ten" }, ...ten.map((q) => el("li", {},
-    el("div", { className: "text" }, el("b", {}, q.country), el("span", { className: "muted small" }, `${q.title || q.video}, ${q.date ? longDay(q.date) : "no date"}`)),
-    q.pictures.length ? el("ul", { className: "game-pictures" }, ...q.pictures.map((p) => gamePicture(q, p)))
-      : el("p", { className: "muted small" }, "It is asked with the picture of the stream.")))));
+function gameDay({ day, ten, exact }) {
+  const box = panel(longDay(day), [], gameTen(ten), ...(exact.length ? [el("h3", {}, "Where exactly was this?"), gameTen(exact)] : []));
   box.id = `game-${day}`;
   return box;
+}
+
+function gameTen(ten) {
+  return el("ol", { className: "game-ten" }, ...ten.map((q) => el("li", {},
+    el("div", { className: "text" }, el("b", {}, q.place ? `${q.place}, ${q.country}` : q.country), el("span", { className: "muted small" }, `${q.title || q.video}, ${q.date ? longDay(q.date) : "no date"}`)),
+    q.pictures.length ? el("ul", { className: "game-pictures" }, ...q.pictures.map((p) => gamePicture(q, p)))
+      : el("p", { className: "muted small" }, "It is asked with the picture of the stream."))));
 }
 
 function gamePicture(q, { t, file }) {

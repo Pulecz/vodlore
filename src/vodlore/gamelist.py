@@ -7,7 +7,7 @@ too few. An answer is one block in data/diary/game.toml with its Undo.
 The days are drawn here as the next export draws them, and nothing is written down: what this page shows is what the
 site will have."""
 
-from . import edits, export, fixes, guess, pictures, places
+from . import borders, edits, export, fixes, geo, guess, nights, pictures, places
 from .door import Refused
 from .geo import fresh, place_limit
 from .report import EFF_DATE, EFF_TITLE
@@ -27,7 +27,7 @@ class Gamelist:
             raise Refused(409, f"{guess.FILE} can not be read: {e}. Correct it by hand first.")
 
     def list(self, query=None):
-        """{days: [{day, ten: [{video, title, date, country, pictures: [{t, file}]}]}], left, out}: `out` what was taken out."""
+        """{days: [{day, ten: [{video, title, date, country, pictures: [{t, file}]}], exact: [the same with `place`]}], left, out}: `out` what was taken out."""
         try:
             shown = max(1, min(guess.AHEAD, int((query or {}).get("days") or DAYS)))
         except ValueError:
@@ -40,12 +40,16 @@ class Gamelist:
             here = export.own_pictures(conn, limit, cfg, root)
             visited = places.build(conn, fresh(conn, limit)) or {"countries": []}
             game = guess.build(conn, visited["countries"], set(pictures.ready(conn, root)), set(pictures.ready(conn, root, pictures.LARGE)),
-                               dry=True, seen=guess.shots(here, out))
+                               dry=True, seen=guess.shots(here, out, places.parts(conn)), skip=borders.waiting(conn),
+                               exact=guess.spots(conn, visited, geo.build(conn, limit, nights.on(cfg)), here, out))
             about = {vid: {"video": y, "title": title, "date": date} for vid, y, title, date in conn.execute(f"SELECT id, youtube_id, {EFF_TITLE}, {EFF_DATE} FROM videos")}
         names, days = places.world(), (game or {"days": []})["days"]
         name_of = {(about[vid]["video"], t): f"at/{path.name}" for (vid, t), path in here.items()}
-        return {"days": [{"day": guess.day_of(game, n), "ten": [about[q[0]] | {"country": names[q[1]][0], "pictures": [
-            {"t": t, "file": name_of[about[q[0]]["video"], t]} for t in (q[2] if len(q) > 2 else [])]} for q in ten]} for n, ten in enumerate(days[:shown])],
+
+        def asked(ten):
+            return [about[q[0]] | {"country": names[q[1]][0], "pictures": [{"t": t, "file": name_of[about[q[0]]["video"], t]} for t in (q[2] if len(q) > 2 else [])]} | ({"place": q[4]} if len(q) > 4 else {}) for q in ten]
+        exact = (game or {}).get("exact") or [[] for _ in days]
+        return {"days": [{"day": guess.day_of(game, n), "ten": asked(ten), "exact": asked(exact[n])} for n, ten in enumerate(days[:shown])],
             "left": max(0, len(days) - shown), "out": self._out(out, about.values(), name_of)}
 
     def _out(self, out, about, name_of):

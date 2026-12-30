@@ -2,38 +2,43 @@
 // compare. Each shows pictures of the place, and one taps on the globe where it was; the nearer, the more points. The
 // title comes after the answer, because many titles carry the flag. guess.json knows no more than the map does: a
 // stream whose place still waits is in none of its days.
+// guess.html?exact is the second game, "Where exactly was this?" (D-236): ten other streams, and the kilometres to the
+// place itself count. The result of the first one leads to it.
 "use strict";
 
 (async function () {
   const [meta, videos, collections] = await Promise.all(["meta", "videos", "collections"].map((n) => loadData(`${n}.json`)));
-  mountPage(meta, "Which country is this?", collections);
-  const byId = (id) => document.getElementById(id);
-  const drawn = meta.guess && features.guess !== false ? await loadData("guess.json", null) : null;
+  const byId = (id) => document.getElementById(id), wish = new URLSearchParams(location.search).has("exact");
+  const drawn = meta.guess && meta.features?.guess !== false ? await loadData("guess.json", null) : null;       // `features` is empty before mountPage
+  const exact = wish && Boolean(drawn?.exact);           // a small archive has the first game only
+  mountPage(meta, exact ? "Where exactly was this?" : "Which country is this?", collections);
   if (!drawn) {
     byId("guess-note").textContent = say("There is no game here: it needs ten streams with a picture in four countries.");
     byId("guess-note").hidden = false;
     return;
   }
-  const { day, next, ten: all } = guessToday(drawn, Date.now()), ten = all.filter(({ id }) => videos[id]);
+  const { day, next, ten: all } = guessToday(drawn, Date.now(), exact ? drawn.exact : drawn.days), ten = all.filter(({ id }) => videos[id]);
   const dayName = dayWords(day, { day: "numeric", month: "long" });
   const NEAR = 60, SMALL = 3, FINGER = 30;               // points of a yellow square; units and km of a country that a finger covers
   const TOWNS = 2;                                       // so many are named with a stream
   const STEP = 60, FINE = 8;                             // pixels that an arrow key turns the globe, with Shift the small one
-  const answers = savedAnswers();                        // {video id: [longitude, latitude, km, points]}
+  const KEPT = exact ? "guess-exact" : "guess", OTHER = drawn.exact && { href: exact ? "guess.html" : "guess.html?exact", ten: guessToday(drawn, Date.now(), exact ? drawn.days : drawn.exact).ten };
+  const answers = savedAnswers(KEPT);                    // {video id: [longitude, latitude, km, points]}
   const body = document.body.classList, host = byId("guess-map"), sure = byId("guess-sure");
   let ahead = null;                                      // the pictures of the next question, on their way already
   let spot = null, open = false;                         // the pin, and whether it can be moved
   let map = null, waiting = 0;
   const canGlobe = Boolean(meta.satellite_tiles) && features.satellite !== false;
   body.add(canGlobe ? "globe" : "flat");
+  byId("guess-title").textContent = say(exact ? "Where exactly was this?" : "Which country is this?");
   if (at() < ten.length) draw();                         // the outlines are 1.5 MB: the pictures do not wait for them
   const [land, known, library] = await Promise.all([landShapes(), loadData("places.json", null).catch(() => null), canGlobe && mapLibrary()]);
   const naming = countryNamer(), name = (code) => naming(code, land.get(code)?.name || code);
   if (at() < ten.length) map = theMap();
   draw();
 
-  function savedAnswers() {
-    const saved = kept("guess", null), good = (a) => Array.isArray(a) && a.length === 4 && a.every(Number.isFinite);
+  function savedAnswers(key) {
+    const saved = kept(key, null), good = (a) => Array.isArray(a) && a.length === 4 && a.every(Number.isFinite);
     return saved && saved.d === day && saved.a && !Array.isArray(saved.a) ? Object.fromEntries(Object.entries(saved.a).filter(([, a]) => good(a))) : {};
   }
 
@@ -58,12 +63,12 @@
   }
 
   function level([, , km, got]) {
-    return !km ? "good" : got >= NEAR ? "near" : "bad";
+    return (exact ? got === 100 : !km) ? "good" : got >= NEAR ? "near" : "bad";
   }
 
   function marks(here = -1) {
     const box = byId("guess-marks"), n = (what) => ten.filter(({ id }) => answers[id] && level(answers[id]) === what).length;
-    box.setAttribute("aria-label", say("{right} in the right country, {near} near it, {far} far away, {left} to go", { right: n("good"), near: n("near"), far: n("bad"), left: ten.filter(({ id }) => !answers[id]).length }));
+    box.setAttribute("aria-label", say(exact ? "{right} at the place, {near} near it, {far} far away, {left} to go" : "{right} in the right country, {near} near it, {far} far away, {left} to go", { right: n("good"), near: n("near"), far: n("bad"), left: ten.filter(({ id }) => !answers[id]).length }));
     box.replaceChildren(...ten.map(({ id }, i) => elem("i", answers[id] ? level(answers[id]) : i === here ? "here" : "")));
     byId("guess-sum").textContent = plural(points(), "point");
   }
@@ -104,7 +109,9 @@
     if (byId("guess-picture").querySelector("img")?.dataset.v !== id) show(ahead?.[0].dataset.v === id ? ahead : pictures(question));
     byId("guess-when").textContent = `${dayName},`;
     byId("guess-number").textContent = say("{n} of {all}", { n: n + 1, all: ten.length });
-    byId("guess-how").textContent = [say(canGlobe && (!map || map.set) ? "Tap the globe where this was. Drag to turn it." : "Tap on the map where this was."), n ? "" : say("The nearer, the more points.")].filter(Boolean).join(" ");
+    byId("guess-how").textContent = [say(canGlobe && (!map || map.set) ? "Tap the globe where this was. Drag to turn it." : "Tap on the map where this was."), n ? "" : say(exact ? "Zoom in: up to 25 km from the place it is 100 points." : "The nearer, the more points.")].filter(Boolean).join(" ");
+    byId("guess-other").hidden = n > 0 || !OTHER;
+    if (!n && OTHER) byId("guess-other").replaceChildren(pageLink(OTHER.href, say(exact ? "Or first: which country is this?" : "Or go straight to the exact place")));
     byId("guess-told").hidden = true;
     byId("guess-told").replaceChildren();
     byId("guess-ask").hidden = false;
@@ -167,7 +174,7 @@
       e.preventDefault();
       globe.turn(...to.map((n) => n * (e.shiftKey ? FINE : STEP)));
     });
-    return { ...globe, tell: (code, gap, place) => globe.tell(code, spot, place, place || (gap.km ? gap.at : null)) };
+    return { ...globe, tell: (code, gap, place) => globe.tell(code, spot, place, place || (gap.km ? gap.at : null), exact) };
   }
 
   function flatMap() {
@@ -206,10 +213,10 @@
         view.reset();
       },
       tell(code, gap) {
-        const { box } = land.get(code), [x, y] = onFlat(gap.at), [cx, cy] = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+        const { box } = land.get(code), [x, y] = onFlat(gap.at), [cx, cy] = exact ? [x, y] : [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
         paths.get(code).setAttribute("class", "there");
         svg.insertBefore(paths.get(code), ring);         // its border lies over those of its neighbours
-        if (isSmall(code)) {
+        if (exact || isSmall(code)) {
           for (const [k, v] of Object.entries({ cx, cy, r: 5 })) ring.setAttribute(k, v);
           ring.style.display = "";
         }
@@ -237,11 +244,16 @@
   }
 
   function answer(point) {
-    const question = ten[at()], { id, code } = question, gap = landGap(point, land.get(code).rings);
-    if (isSmall(code) && gap.km <= FINGER) gap.km = 0;
-    answers[id] = [Number(point[0].toFixed(3)), Number(point[1].toFixed(3)), Math.ceil(gap.km), guessPoints(gap.km)];
-    keep("guess", { d: day, a: answers });
+    const question = ten[at()], { id, code, place } = question, gap = exact ? { km: hav(point, place), at: place } : landGap(point, land.get(code).rings);
+    if (!exact && isSmall(code) && gap.km <= FINGER) gap.km = 0;
+    answers[id] = [Number(point[0].toFixed(3)), Number(point[1].toFixed(3)), exact ? Math.round(gap.km) : Math.ceil(gap.km), exact ? placePoints(gap.km) : guessPoints(gap.km)];
+    keep(KEPT, { d: day, a: answers });
     open = false;
+    if (exact) {
+      tell(question, null);
+      map.tell(code, gap, place);
+      return;
+    }
     const mine = gap.km ? [...land].find(([c, { rings }]) => c && c !== code && landGap(point, rings).km === 0)?.[0] : null;
     tell(question, mine);
     // a country that is a dot on the globe is shown by one where no town is known
@@ -250,7 +262,7 @@
 
   // "12 October 2025 - Lisbon - Coast ride", the trip as a link.
   function whenWhere(question) {
-    const v = videos[question.id], line = elem("span", "quiet"), towns = townsOf(question).map(([town]) => town);
+    const v = videos[question.id], line = elem("span", "quiet"), towns = exact ? [] : townsOf(question).map(([town]) => town);      // it was said above
     const trip = (v.cols || []).map((cid) => collections[cid]).find((c) => c?.kind === "trip");
     line.append([v.date ? longDay(v.date) : "", towns.slice(0, TOWNS).join(", ") + (towns.length > TOWNS ? "\u2026" : "")].filter(Boolean).join(" - "));
     if (trip) {
@@ -262,6 +274,7 @@
   }
 
   function howFar(question, mine) {
+    if (exact) return say("It was {place} in {country}.", { place: question.name, country: name(question.code) });
     const [lon, lat, km] = answers[question.id], town = townsOf(question)[0];
     if (km) return mine ? say("Your pin is in {country}, {n} km from the border.", { country: name(mine), n: km }) : say("Your pin is in the sea, {n} km from the country.", { n: km });
     return town ? say("Your pin is in the right country, {n} km from {town}.", { n: Math.round(hav([lon, lat], town[1])), town: town[0] }) : say("Your pin is in the right country.");
@@ -269,7 +282,7 @@
 
   function tell(question, mine) {
     const { id, code, at: seconds } = question, v = videos[id], told = byId("guess-told"), [, , km, got] = answers[id], title = streamName(v).name, t = seconds[0] || 0;
-    const head = say(km ? "It is {country}" : "Right, {country}", { country: name(code) }), how = howFar(question, mine);
+    const head = !exact ? say(km ? "It is {country}" : "Right, {country}", { country: name(code) }) : got === 100 ? say("Right there") : say("{n} km away", { n: fmtN(km) }), how = howFar(question, mine);
     const line = elem("div", "guess-answer"), gave = elem("span", `got quiet ${level(answers[id])}`), stream = elem("div", "guess-stream"), foot = elem("div", "guess-foot"), go = elem("button", "do-it", say(at() === ten.length ? "The result" : "Next"));
     gave.append(elem("b", "", fmtN(got)), " ", say(got === 1 ? "point" : "points"));
     line.append(elem("h3", "", head), gave);
@@ -283,7 +296,7 @@
     byId("guess-said").textContent = `${head}. ${plural(got, "point")}. ${how}`;
     told.replaceChildren(line, elem("p", "quiet", how), stream, foot);
     told.hidden = false;
-    byId("guess-ask").hidden = true;
+    byId("guess-ask").hidden = byId("guess-other").hidden = true;
     marks();
     body.add("told");
     go.focus({ preventScroll: true });
@@ -293,11 +306,12 @@
 
   function end() {
     const site = meta.site.title || say("Archive"), most = ten.length * 100;
-    byId("guess-day").textContent = say("Which country is this? {day}, the same ten for everybody", { day: dayName });
+    byId("guess-day").textContent = say(exact ? "Where exactly was this? {day}, the same ten for everybody" : "Which country is this? {day}, the same ten for everybody", { day: dayName });
+    otherGame();
     byId("guess-score").textContent = fmtN(points());
     byId("guess-of").textContent = say("of {all} points", { all: most });
     // Each number with its sign, and no word says which country it was.
-    const line = [say("{site}, which country is this? {day}", { site, day: dayName }), ...guessLines(ten.map(({ id }) => answers[id][3])), say("{n} of {all} points", { n: points(), all: most }), location.origin + location.pathname].join("\n");
+    const line = [say(exact ? "{site}, where exactly was this? {day}" : "{site}, which country is this? {day}", { site, day: dayName }), ...guessLines(ten.map(({ id }) => answers[id][3])), say("{n} of {all} points", { n: points(), all: most }), location.origin + location.pathname + (exact ? "?exact" : "")].join("\n");
     byId("guess-line").textContent = line;
     byId("guess-copy").onclick = () => copyLine(byId("guess-copy"), line, say("Copied"), say("copy this line"));
     if (map?.gone) map.gone();
@@ -307,13 +321,28 @@
     if (library) {
       world.hidden = false;
       world.prepend(box);
-      result = resultMap(box, meta, land, ten.map((q) => ({ pin: answers[q.id].slice(0, 2), place: townsOf(q)[0]?.[1] || land.get(q.code).middle, title: name(q.code) })),
+      result = resultMap(box, meta, land, ten.map((q) => ({ pin: answers[q.id].slice(0, 2), place: q.place || townsOf(q)[0]?.[1] || land.get(q.code).middle, title: whatPlace(q) })),
         (n) => [...byId("guess-ten").children].forEach((li, i) => li.classList.toggle("on", i === n)));
       world.hidden = !result;
     }
     byId("guess-ten").replaceChildren(...ten.map((q, i) => card(q, i, result && ((n) => { result.show(n); world.scrollIntoView({ block: "nearest" }); }))));
     byId("guess-more").onclick = () => byId("guess-ten").classList.remove("few");
     wait(Boolean(result));
+  }
+
+  function whatPlace(q) {
+    return exact ? `${q.name}, ${name(q.code)}` : name(q.code);
+  }
+
+  // The way to the other game of the day, or its points where it is played.
+  function otherGame() {
+    const box = byId("guess-second");
+    box.hidden = !OTHER;
+    if (!OTHER) return;
+    const had = savedAnswers(exact ? "guess" : "guess-exact"), left = OTHER.ten.filter(({ id }) => videos[id] && !had[id]).length, sum = OTHER.ten.reduce((n, { id }) => n + (had[id]?.[3] || 0), 0);
+    const go = pageLink(OTHER.href, say(exact ? "Which country is this?" : "Now the exact place"));
+    if (left) go.className = "do-it";
+    box.replaceChildren(go, elem("span", "side-meta", left ? say(exact ? "Ten other pictures, and only the country counts." : "Ten other pictures, and the kilometres to the place count.") : say("{n} of {all} points", { n: sum, all: OTHER.ten.length * 100 })));
   }
 
   // One of the ten in the result: what stream it was, when, in which town and on which trip. Its number shows it on the map.
@@ -328,8 +357,8 @@
     }
     shot.append(seconds.length ? pictureAt(id, t) : sizedPicture(id, v, "(max-width: 720px) 92px, 280px"), number);
     stream.title = title;                                // a long one is cut
-    what.append(elem("strong", "", name(code)), elem("span", "got", `${got} ${guessSign(got)}`), stream, whenWhere(question));
-    if (km) what.append(elem("span", "side-meta", say("{n} km away", { n: km })));
+    what.append(elem("strong", "", whatPlace(question)), elem("span", "got", `${got} ${guessSign(got)}`), stream, whenWhere(question));
+    if (km && got < 100) what.append(elem("span", "side-meta", say("{n} km away", { n: km })));
     li.append(shot, what);
     return li;
   }
@@ -341,7 +370,7 @@
       box.textContent = [say("The next ten come in {time}, for everybody at the same moment.", { time: spanText(left * 60) }), numbers ? say("Press a number to see where it was.") : ""].filter(Boolean).join(" ");
       waiting = setTimeout(wait, 20000, numbers);
     } else {
-      box.replaceChildren(pageLink("guess.html", say("The next ten are here.")));
+      box.replaceChildren(pageLink(exact ? "guess.html?exact" : "guess.html", say("The next ten are here.")));
     }
   }
 })();

@@ -7,6 +7,7 @@ and stays there. This one starts with the public copy.
 ## Index (newest first)
 | # | Date | Title | Commits | Decisions |
 |---|---|---|---|---|
+| 0018 | 2026-12-30 | One question at a time, days at a border, and a game by distance | this commit | D-227 to D-236 |
 | 0017 | 2026-12-30 | The tests run side by side | this commit | D-226 |
 | 0016 | 2026-12-30 | "Feedback" on every page, without a login | this commit | D-225 |
 | 0015 | 2026-12-30 | From cold to hot, a journey, and who is live | this commit | D-218, D-219, D-220, D-222, D-223, D-224 |

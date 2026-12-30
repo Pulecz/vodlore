@@ -177,7 +177,7 @@ def test_an_idea_from_the_message_to_the_page(page, arch):  # noqa: F811
     page.click("#idea-save")
     box.locator("#ideas li", has_text="Cave town, Georgia").wait_for()
     assert box.locator("#ideas .text").inner_text().split("\n")[:2] == ["Cave town, Georgia", "600 rooms in a cliff."]
-    assert page.locator("#close").bounding_box()["y"] < 20 and page.viewport_size["width"] == 1280, "the header is one line"
+    assert page.locator("#pending").bounding_box()["y"] < 25 and page.viewport_size["width"] == 1280, "the header is one line"
     assert box.get_by_label("What is it called?").input_value() == "", "ready for the next one"
     box.get_by_role("button", name="Change Cave town").click()
     box.get_by_label("Whose idea?").fill("Mika K.")

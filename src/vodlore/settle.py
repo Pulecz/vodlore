@@ -1,11 +1,12 @@
 """What the operator's own files say, brought into the database: every command that changes the
 archive does this first, and the admin's desk after each change."""
 
-from . import chapters, checks, collections, counters, db, geo, moments, overrides, places, recap, sounds, towns
+from . import chapters, checks, collections, counters, db, elsewhere, geo, moments, overrides, places, recap, sounds, towns
 
 
 def corrections(conn, cfg, root):
     """The corrections of single streams, the dates they change, and which are on the site."""
+    elsewhere.apply(conn, root)
     overrides.apply(conn, root)
     db.apply_title_dates(conn, cfg, root)
     db.apply_visibility(conn, cfg)

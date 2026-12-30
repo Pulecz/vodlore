@@ -5,7 +5,8 @@ the server who is on the team and which ideas the archive has, and takes what th
 
     an idea      into data/diary/ideas.toml, with an Undo on the desk. What the team takes away goes the same way: a few
                  at a time, and only what came from the server. For the others the desk asks
-    changes      into data/suggestions/, where the desk asks about each of them like about a file of a helper
+    changes      into data/suggestions/, where the desk asks about each of them like about a file of a helper; countries and
+                 towns count at once when nothing says something else (inbox.take)
 
 This side asks and the server answers, never the other way round. The server can be taken over, so what it says
 is read like the file of a stranger."""
@@ -400,7 +401,11 @@ def tell(conn, root):
     except (Silent, Broken, Refused, OSError) as e:          # `update` goes on without it, whatever it was
         ui.warn(f"receive: {str(e).rstrip('.')}. What people sent stays on the server until the next time")
         return False
+    from .admin import Desk                                  # it needs this file, so not above
+    taken = Desk(root).inbox.take() if done["changes"] else 0
     print(f"receive: {done['ideas']} idea(s) and {done['changes']} file(s) of changes taken, {done['gone']} taken away; {done['waiting']} wait for the team")
+    if taken:
+        print(f"receive: {taken} correction(s) of a country or a town count now; each has its Undo on the desk")
     if n := state(root)["feedback"]:
         print(f"receive: {n} text(s) of feedback to read; the desk shows them on the page \"Feedback\"")
     if done["asks"]:

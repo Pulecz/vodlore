@@ -16,7 +16,7 @@ the next one begins: stopping it loses at most the stream it works on.
 import datetime, hashlib, json, os, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 
-from . import sounds
+from . import elsewhere, recordings, sounds
 from .fetch import is_age_gate, is_bot_challenge, is_gone, run_ytdlp
 from .report import EFF_DATE, EFF_TITLE
 from .subs import parse_sub
@@ -30,6 +30,7 @@ LOAD_LOCK = ".vodlore-sound.lock"     # `listen --sound` runs beside a `listen` 
 HEARD = f"subs_path LIKE '{DIR}/%'"  # an SQL condition on videos
 OLDEST = (0, 4)                      # vid2text: the first that folds a sentence repeated in noise
 SOUND = "139/249/233/worstaudio"     # the smallest: 22 MB an hour
+SOUND_TWITCH = "Audio_Only/worstaudio/worst"      # 95 MB an hour, and there is nothing smaller
 PER_HOUR = 140_000_000               # bytes on the disk while one hour of a stream is worked on
 KEEP_FREE = 5_000_000_000
 WAITS = (0, 20, 60)                  # YouTube refuses the first ask and takes the same one later (S7)
@@ -64,15 +65,17 @@ def _left_out(root):
 
 def wanted(conn, cfg, root, ids=(), year=None, now=None):
     """[(id, youtube id, title, date, seconds)], newest first: streams on the site without words
-    that YouTube had time to caption. Named ids are taken as they are, a heard one again."""
+    that YouTube had time to caption, and those that only Twitch has yet (D-230). Named ids are taken as they are, a heard one again."""
     now = now or time.time()
     cols = f"id, youtube_id, {EFF_TITLE}, {EFF_DATE} d, duration"
+    at_twitch = f"(youtube_id {elsewhere.OWN} AND EXISTS (SELECT 1 FROM recordings r WHERE r.video_id=videos.id AND place='twitch' AND gone=0))"
     if ids:
-        rows = [conn.execute(f"SELECT {cols}, subs_status='none' OR {HEARD} FROM videos WHERE youtube_id=?", (y,)).fetchone()
+        rows = [conn.execute(f"SELECT {cols}, subs_status='none' OR {HEARD} OR {at_twitch} FROM videos WHERE youtube_id=?", (y,)).fetchone()
                 for y in ids]
         for y, r in zip(ids, rows):
             if r is None or not r[5]:
                 raise SystemExit(f"listen: {y} is not in the archive" if r is None else
+                                 f"listen: {y} has no video on YouTube, and Twitch has no recording of it" if elsewhere.is_own(y) else
                                  f"listen: {y} has captions of YouTube's, or was not asked for them yet (`vodlore fetch`)")
         return [r[:5] for r in rows]
     day = datetime.date.fromtimestamp(now)
@@ -80,18 +83,18 @@ def wanted(conn, cfg, root, ids=(), year=None, now=None):
     since = (day - datetime.timedelta(days=AGAIN)).isoformat()
     skip = {y for y, (when, _) in _left_out(root).items() if when > since}
     return [r for r in conn.execute(
-        f"SELECT {cols} FROM videos WHERE subs_status='none' AND off_site=0 AND yt_removed_at IS NULL AND duration > 0 "
-        "AND (d IS NULL OR d < ?) AND (? IS NULL OR substr(d, 1, 4) = ?) ORDER BY d DESC, id DESC",
+        f"SELECT {cols} FROM videos WHERE off_site=0 AND yt_removed_at IS NULL AND duration > 0 "
+        f"AND (subs_status='none' AND (d IS NULL OR d < ?) OR subs_path IS NULL AND {at_twitch}) AND (? IS NULL OR substr(d, 1, 4) = ?) ORDER BY d DESC, id DESC",
         (young, year, year)) if r[1] not in skip]
 
 
-def _sound(yid, into, ytdlp, sleeper):
-    """The file with a stream's sound. Raises Refused, or Gone with the reason."""
+def _sound(url, into, ytdlp, sleeper):
+    """The file with the sound of a stream at YouTube or Twitch. Raises Refused, or Gone with the reason."""
     for wait in WAITS:
         if wait:
             sleeper(wait)
-        code, out, err = run_ytdlp(["--no-playlist", "--no-progress", "-f", SOUND,
-                                    "-o", str(into / "sound.%(ext)s"), f"https://www.youtube.com/watch?v={yid}"], ytdlp)
+        code, out, err = run_ytdlp(["--no-playlist", "--no-progress", "-f", SOUND_TWITCH if "twitch.tv/" in url else SOUND,
+                                    "-o", str(into / "sound.%(ext)s"), url], ytdlp)
         files = [f for f in into.glob("sound.*") if f.suffix not in (".part", ".ytdl")]
         if code == 0 and len(files) == 1:
             return files[0]
@@ -101,6 +104,14 @@ def _sound(yid, into, ytdlp, sleeper):
         for f in into.iterdir():
             f.unlink()
     raise Refused(_reason(err, out))
+
+
+def _address(conn, yid):
+    if not elsewhere.is_own(yid):
+        return f"https://www.youtube.com/watch?v={yid}"
+    if url := recordings.at_twitch(conn, conn.execute("SELECT id FROM videos WHERE youtube_id=?", (yid,)).fetchone()[0]):
+        return url
+    raise Gone("Twitch has no recording of it any more")
 
 
 def _reason(err, out):
@@ -167,7 +178,7 @@ def listen(conn, cfg, root, ids=(), limit=None, year=None, lang=None, dry=False,
         with tempfile.TemporaryDirectory(prefix=".sound-", dir=home) as d:
             began = time.monotonic()
             try:
-                sound = _sound(yid, Path(d), ytdlp, sleeper)
+                sound = _sound(_address(conn, yid), Path(d), ytdlp, sleeper)
                 size, loaded = sound.stat().st_size, time.monotonic() - began
                 srt, tongue, sure = hear(sound, lang, vid2text)
                 words = sum(len(raw.split()) for _, raw in parse_sub(srt, cfg.collapse_gap, cfg.censor_token))
@@ -230,7 +241,7 @@ def load_sounds(conn, cfg, root, ids, ytdlp="yt-dlp", sleeper=time.sleep):
         with tempfile.TemporaryDirectory(prefix=".load-", dir=home) as d:
             began = time.monotonic()
             try:
-                sound = _sound(yid, Path(d), ytdlp, sleeper)
+                sound = _sound(_address(conn, yid), Path(d), ytdlp, sleeper)
             except (Refused, Gone) as e:
                 console.print(f"  {yid}  [red]no sound[/]  {escape(str(e))}", soft_wrap=True)
                 continue
@@ -246,7 +257,7 @@ def load_sounds(conn, cfg, root, ids, ytdlp="yt-dlp", sleeper=time.sleep):
 
 def _keep(conn, root, vid, yid, srt, lang, now):
     """Put the file in its place, then name it in the database. False when captions came meanwhile."""
-    (free,) = conn.execute(f"SELECT subs_status='none' OR {HEARD} FROM videos WHERE id=?", (vid,)).fetchone()
+    (free,) = conn.execute(f"SELECT subs_status='none' OR {HEARD} OR youtube_id {elsewhere.OWN} FROM videos WHERE id=?", (vid,)).fetchone()
     if not free:
         return False
     path = root / DIR / f"{yid}.{lang}.srt"

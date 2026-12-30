@@ -1,6 +1,7 @@
 """`[site.colors]` -> theme.css, and the site check's two gates on the stylesheet and tidy."""
 
 import json
+import zlib
 import shutil
 from pathlib import Path
 
@@ -57,11 +58,15 @@ def test_export_writes_theme_css_and_a_bad_colour_writes_nothing(tmp_path):
     cfg.site["colors"] = {"accent": "#112233"}
     export.export(conn, cfg, root)
     assert "--accent: #112233;" in (root / "site" / "theme.css").read_text(encoding="utf-8")
+    ico, touch = (root / "site/favicon.ico").read_bytes(), (root / "site/apple-touch-icon.png").read_bytes()
+    assert ico[:4] == b"\0\0\1\0" and ico[22:30] == touch[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(ico[14:18], "little") == len(ico) - 22
+    pixels = zlib.decompress(touch[touch.index(b"IDAT") + 4:-16])
+    assert len(pixels) == 180 * (1 + 180 * 4) and pixels[1:5] == b"\x11\x22\x33\xff" and pixels[90 * 721 + 1 + 90 * 4:][:4] == b"\xff" * 4, "the colour to the corner, and white in the middle"
     meta = json.loads((root / "site" / "data" / "meta.json").read_text(encoding="utf-8"))
     assert meta["site"] == {"title": "T"}
     assert export.export(conn, cfg, root, dry=True) == []
     cfg.site["colors"] = {}
-    assert sorted(export.export(conn, cfg, root, dry=True)) == [("write", "icon.svg"), ("write", "theme.css")]
+    assert sorted(export.export(conn, cfg, root, dry=True)) == [("write", name) for name in ("apple-touch-icon.png", "favicon.ico", "icon.svg", "theme.css")]
     conn.close()
 
 

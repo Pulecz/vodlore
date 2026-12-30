@@ -32,10 +32,11 @@
   <div id="guess-stage" hidden>
     <div id="guess-map" tabindex="0" role="application"></div>
     <section id="guess-panel" class="panel" aria-label="the question">
-      <div id="guess-head"><h2>Which country is this?</h2><span class="quiet"><span id="guess-when"></span> <span id="guess-number"></span></span></div>
+      <div id="guess-head"><h2 id="guess-title">Which country is this?</h2><span class="quiet"><span id="guess-when"></span> <span id="guess-number"></span></span></div>
       <div id="guess-picture"></div>
       <section id="guess-told" aria-label="the stream" hidden></section>
       <div id="guess-ask"><p id="guess-how" class="side-meta"></p><button id="guess-sure" class="do-it" type="button" hidden>This is my answer</button></div>
+      <p id="guess-other" class="side-meta" hidden></p>
       <div id="guess-row"><span id="guess-marks" class="guess-marks" role="img"></span><span id="guess-sum"></span></div>
     </section>
     <p id="guess-credit" hidden></p>
@@ -44,6 +45,7 @@
     <div id="guess-world" hidden><div id="guess-legend" class="panel"><span><b class="key-was">&nbsp;</b>where it was</span><span><b class="key-pin">&nbsp;</b>your pin</span></div></div>
     <div id="guess-result">
       <div id="guess-score-box"><p id="guess-day" class="side-meta"></p><h2><span id="guess-score"></span> <span id="guess-of" class="quiet"></span></h2></div>
+      <div id="guess-second" hidden></div>
       <div id="guess-share"><p id="guess-line" class="panel"></p><button id="guess-copy" class="do-it" type="button">Copy the result</button><p id="guess-next" class="side-meta"></p></div>
     </div>
     <ol id="guess-ten" class="few"></ol>

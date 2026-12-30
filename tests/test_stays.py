@@ -92,6 +92,8 @@ def test_a_route_outweighs_a_title(arch):
 
 def test_what_a_person_checked_stands_whatever_speaks_against_it(arch):
     root, _, conn = arch
+    chapter(conn, 11, "Japan at last")
+    chapter(conn, 13, "Back in Japan", "Japan again")
     places.add(conn, root, "VN", ["day00000012"])
     tick_all(conn, root, but=[f"day{n:08d}" for n in range(11, 21) if n not in (12, 20)])
     found = stays.propose(conn)

@@ -6,6 +6,7 @@ import threading
 import pytest
 
 from tests.front import KEY, Front
+from tests.helpers import go
 from tests.made_up_discord import PEOPLE
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
 from tests.test_send_page import people  # noqa: F401  (fixture)
@@ -56,7 +57,7 @@ def test_from_a_visitor_to_the_desk_and_away(page, people, front, arch):  # noqa
     ben.goto(front.site + "country.html?c=GE")
     ben.click("#feedback")
     said = ben.locator(BOX).inner_text()
-    assert "Only the team reads it." in said and "Nobody can answer you here." in said and "Log in" not in said
+    assert "The team reads it" in said and "without your name" in said and "Log in" not in said
     assert ben.evaluate("document.activeElement.tagName") == "TEXTAREA"
     ben.locator(f"{BOX} button.go").click()
     ben.get_by_text("Write something first.").wait_for()
@@ -68,22 +69,22 @@ def test_from_a_visitor_to_the_desk_and_away(page, people, front, arch):  # noqa
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     try:
         page.goto(server.address)
-        page.locator("#feedback-count", has_text="2").wait_for()
-        page.click("#to-feedback")
+        page.locator("#people-count", has_text="2").wait_for()
+        go(page, "feedback")
         rows = page.locator("#feedback-list > li")
         rows.first.wait_for()
         assert "The map is slow.\nAnd <b>I</b> miss the towns." in rows.first.inner_text() and rows.first.locator("a").get_attribute("href") == front.site + "country.html?c=GE"
         assert rows.nth(1).locator("a").count() == 1, "the address in the text is no link"
-        rows.first.get_by_role("button", name="Put it away").click()
-        page.locator("#said", has_text="Put away.").wait_for()
-        assert rows.count() == 1 and page.locator("#feedback-count").inner_text() == "1"
+        rows.first.get_by_role("button", name="Delete").click()
+        page.locator("#said", has_text="Deleted.").wait_for()
+        assert rows.count() == 1 and page.locator("#people-count").inner_text() == "1"
         page.locator("#said").get_by_role("button", name="Undo").click()
         rows.nth(1).wait_for()
         page.click("#feedback-all")
         assert page.evaluate("document.activeElement.id") == "feedback-sweep"
         page.click("#feedback-sweep")
         page.locator("#feedback-none").wait_for()
-        assert page.locator("#feedback-count").inner_text() == "" and page.log["errors"] == page.log["failed"] == []
+        assert page.locator("#people-count").inner_text() == "" and page.log["errors"] == page.log["failed"] == []
         ben.route("**/send/feedback", lambda r: r.fulfill(status=429, content_type="text/html", body="<h1>429 Too Many Requests</h1>"))
         ben.locator(f"{BOX} textarea").fill("The seventh in a minute")
         ben.locator(f"{BOX} button.go").click()
@@ -129,14 +130,14 @@ def test_a_login_in_the_middle_keeps_the_text_and_the_team_reads_it(people, fron
     rows.first.wait_for()
     assert "Ben" in rows.first.inner_text() and "Two words\nat once?" in rows.first.inner_text() and rows.first.locator("a").inner_text() == "words.html?q=hello"
     assert rows.count() == 4 and all("without a login" in rows.nth(n).inner_text() for n in (1, 2, 3))
-    rows.first.get_by_role("button", name="Put it away").click()
-    rows.first.get_by_text("Put away.").wait_for()
+    rows.first.get_by_role("button", name="Delete", exact=True).click()
+    rows.first.get_by_text("Deleted.").wait_for()
     rows.first.get_by_role("button", name="Undo").click()
     rows.first.get_by_role("button", name="Ignore this person").click()
     rows.first.get_by_role("button", name="Ignore them").click()
     ana.wait_for_function("document.querySelectorAll('#team-feedback .team-rows > li').length === 3")
-    ana.get_by_role("button", name="Put all 3 without a login away").click()
-    ana.get_by_role("button", name="Put them away").click()
+    ana.get_by_role("button", name="Delete all 3 without a login").click()
+    ana.get_by_role("button", name="Delete them").click()
     ana.locator("#team-feedback").wait_for(state="detached")
     assert_clean(ana)
     assert_clean(cleo)
@@ -147,7 +148,7 @@ def test_a_login_in_the_middle_keeps_the_text_and_the_team_reads_it(people, fron
 def test_the_box_on_a_screen(people, front, width):  # noqa: F811
     ben = people("Ben", viewport={"width": width, "height": 700})
     ben.add_init_script("localStorage.setItem('language', 'ko')")
-    for at in ("index.html", "words.html", "map.html", "year.html", "guess.html", "help.html"):
+    for at in ("index.html", "words.html", "map.html", "year.html", "guess.html", "help.html", "news.html"):
         ben.goto(front.site + at)
         button = ben.locator("#feedback")
         button.wait_for()
@@ -182,7 +183,7 @@ def test_no_button_and_no_question_without_the_switch(page, arch, tmp_path):  # 
         assert page.locator("#feedback").count() == 0 and not [u for u in page.log["requests"] if "/send/" in u or "feedback.js" in u]
         page.goto(server.address + "#feedback")
         page.get_by_text("The site has no button \"Feedback\" yet.").wait_for()
-        assert not page.locator("#to-feedback").is_visible()
+        assert page.inner_text("#people-count") == ""
         assert_clean(page)
     finally:
         server.shutdown(), server.server_close(), f.close()

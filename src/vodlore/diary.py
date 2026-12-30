@@ -10,6 +10,8 @@ from pathlib import Path
 DIR = Path("data") / "diary"
 LATEST = 10 ** 6              # seconds, 11 days: a later second is in no stream
 YID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
+OWN_RE = re.compile(r"[0-9]{6}\.[a-z0-9]{4}")                   # a stream that YouTube does not have (D-227)
+KEY_RE = re.compile(rf"{YID_RE.pattern}|{OWN_RE.pattern}")      # any stream
 OUTSIDE_RE = re.compile(r"https://[^\s\"'<>\\/?#]+(?:[/?#][^\s\"'<>\\]*)?")
 ADDRESS = 300                   # letters of an address
 HOST_RE = re.compile(r"(?:[^\W_](?:[\w-]{0,61}\w)?\.)+(?:[^\W\d_]{2,63}|xn--[a-z0-9-]{1,59})\.?", re.I)

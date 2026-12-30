@@ -13,7 +13,7 @@ import contextlib, difflib, fcntl, hashlib, json, os, re, time, tomllib
 from datetime import datetime
 from pathlib import Path
 
-from . import chapters, checks, collections, counters, diary, fixes, geo, goal, guess, ideas, moments, nights, overrides, places, recap, setup, sights, team, towns, wishes
+from . import chapters, checks, collections, counters, diary, elsewhere, fixes, geo, goal, guess, ideas, moments, news, nights, overrides, places, recap, setup, sights, team, towns, wishes
 from .door import Refused
 
 LOG = "data/desk.json"
@@ -39,7 +39,7 @@ class Blocks:
         return text + ("" if text.endswith("\n") else "\n") + "\n" + "\n".join(self.lines(entry)) + "\n"
 
     def lines(self, entry):
-        return [f"[[{self.section}]]", *(f"{k} = {_value(v)}" for k, v in entry.items())]
+        return [f"[[{self.section}]]" + (f"  # {entry['#']}" if entry.get("#") else ""), *(f"{k} = {_value(v)}" for k, v in entry.items() if k != "#")]
 
     def take(self, text, entry):
         return self.takes(text, [entry])
@@ -204,15 +204,16 @@ class Towns(Visits):
 
     @staticmethod
     def _entries(_, block):
-        return [{"video": yid, "name": block["name"], "country": block["country"], "at": list(map(float, block["at"]))} for yid in block["videos"]]
+        return [{"video": yid, "name": block["name"], "country": block["country"], "at": list(map(float, block["at"]))}
+                | ({"from": block["from"]} if block.get("from") else {}) for yid in block["videos"]]
 
     def adds(self, text, entries):
         text, groups = text or self.first + "\n", {}
         for e in entries:
-            groups.setdefault((e["country"], e["name"], *e["at"]), []).append(e)
+            groups.setdefault((e["country"], e["name"], *e["at"], e.get("from", "")), []).append(e)
         out = [] if text.endswith("\n") else [""]
-        for (code, name, *at), es in sorted(groups.items()):
-            out += towns.block(name, code, at, [(e["video"], e.get("#", "")) for e in es], "on the desk")
+        for (code, name, *at, source), es in sorted(groups.items()):
+            out += towns.block(name, code, at, [(e["video"], e.get("#", "")) for e in es], source or "on the desk", source)
         return text + "\n".join(out) + "\n"
 
 
@@ -339,7 +340,7 @@ def _value(v):
     if isinstance(v, bool):
         return str(v).lower()
     if isinstance(v, str):
-        return diary.quoted(v)
+        return "\"" + "\\n".join(diary.quoted(line)[1:-1] for line in v.split("\n")) + "\""         # a text of the page "What's new" has lines
     return "[" + ", ".join(map(_value, v)) + "]" if isinstance(v, (list, tuple)) else repr(v)
 
 
@@ -354,18 +355,18 @@ KINDS = {
     "challenge": Placed("challenge", recap.FIRST, recap.parse), "words": Placed("words", recap.FIRST, recap.parse),
     "goal": Blocks("goal", goal.FIRST, goal.parse), "own": Blocks("own", goal.FIRST, goal.parse), "never": Blocks("never", goal.FIRST, goal.parse),
     "sight": Blocks("sight", sights.FIRST, sights.parse), "picture": Blocks("picture", guess.FIRST, guess.parse),
-    "idea": Placed("idea", ideas.FIRST, ideas.parse),
+    "idea": Placed("idea", ideas.FIRST, ideas.parse), "change": Placed("change", news.FIRST, news.parse), "answer": Placed("answer", news.FIRST, news.parse), "stream": Blocks("stream", elsewhere.FIRST, elsewhere.parse),
     "person": Blocks("person", team.FIRST, team.parse_team),
-    "wish": Blocks("wish", wishes.FIRST, wishes.parse), "visit": Visits(), "town": Towns(), **{f"tick {p}": Ticks(p) for p in checks.POINTS}, "line": Lines(), "whole": Whole(), "cut": Cuts(), "member": Members(), **{k: Field(k) for k in ("title", "date", "hidden")},
+    "wish": Blocks("wish", wishes.FIRST, wishes.parse), "visit": Visits(), "border": Blocks("border", places.FIRST, places.parse), "town": Towns(), **{f"tick {p}": Ticks(p) for p in checks.POINTS}, "line": Lines(), "whole": Whole(), "cut": Cuts(), "member": Members(), **{k: Field(k) for k in ("title", "date", "hidden")},
 }
-_YID, _SLUG = "[A-Za-z0-9_-]{11}", "[a-z0-9-]{1,64}"
+_YID, _SLUG = f"(?:{diary.KEY_RE.pattern})", "[a-z0-9-]{1,64}"
 # The only files that a change of each kind writes. The log lies in the archive, and an archive can come from
 # somebody else: without this, "Undo" writes or deletes whatever file its log names.
 WHERE = {k: re.compile(v) for k, v in {
     **{k: re.escape(str(p)) for k, p in {
         "private": nights.FILE, "moment": moments.FILE, "counter": counters.FILE, "count": counters.FILE, "challenge": recap.FILE, "words": recap.FILE,
-        "goal": goal.FILE, "own": goal.FILE, "never": goal.FILE, "sight": sights.FILE, "picture": guess.FILE, "idea": ideas.FILE, "person": team.TEAM, "wish": wishes.FILE,
-        "visit": places.FILE, "town": towns.FILE, "cut": overrides.FILE, "title": overrides.FILE, "date": overrides.FILE, "hidden": overrides.FILE,
+        "goal": goal.FILE, "own": goal.FILE, "never": goal.FILE, "sight": sights.FILE, "picture": guess.FILE, "idea": ideas.FILE, "change": news.FILE, "answer": news.FILE, "person": team.TEAM, "wish": wishes.FILE,
+        "visit": places.FILE, "border": places.FILE, "town": towns.FILE, "stream": elsewhere.FILE, "cut": overrides.FILE, "title": overrides.FILE, "date": overrides.FILE, "hidden": overrides.FILE,
         **{f"tick {p}": checks.DIR / f"{p}.toml" for p in checks.POINTS}}.items()},
     "fix": f"{fixes.DIR}/{_YID}[.]toml", "chapter": f"{chapters.DIR}/{_YID}[.]toml", "member": f"{collections.DIR}/{_SLUG}[.]toml",
     "place": f"{geo.DIR}/{_SLUG}/{re.escape(geo.HAND_PLACES)}", "line": f"{geo.DIR}/{_SLUG}/{re.escape(geo.HAND_LINES)}",

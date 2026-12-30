@@ -22,7 +22,7 @@ from .tokenizer import fold, tokenize
 LIST = Path(__file__).with_name("placewords.txt")
 UNCLEAR = {"TR", "JO", "TD", "GN", "JE", "ML", "NE", "TG", "GE"}      # their English name is another word, too
 # The weights are those of spike S9: 59 streams that a person labelled.
-MOVE = 40.0             # what a border costs: so much must speak for it
+MOVE = 50.0             # what a border costs: so much must speak for it. Measured on 2,800 checked streams (B-7), as was that its length does not matter
 SAID_MOST = 12.0        # talk alone never outweighs a border: at home people talk about elsewhere
 TITLE, ROUTE, NOTED = 45.0, 200.0, 60.0      # the title names one country; a trip's route; somebody noted it, and no title says so
 CHAPTER, CHAPTERS = 20.0, 60.0      # a chapter's name names it, and all those of one stream together

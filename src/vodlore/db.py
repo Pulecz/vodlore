@@ -281,12 +281,29 @@ def _schema_v23(conn):
 # v24 (D-191): the days on which a scan that nobody trusts did not list a video, as JSON; a scan that lists it empties them
 SCHEMA_V24 = "ALTER TABLE videos ADD COLUMN missed TEXT;"
 
-# v25 (D-197, D-198): the ten pictures of each day of the game (guess.py), a day that was drawn stays as it is; and
+# v25 (D-197, D-198): the ten pictures of each day of the game (guess.py), a day that was drawn stays as it is, with 10 to 19 for the game by distance (D-236); and
 # what the site showed (0) and kept back (1) when the pictures of the team page were made (shots.py)
 SCHEMA_V25 = """
 CREATE TABLE guess_days (day TEXT NOT NULL, n INTEGER NOT NULL, video_id INTEGER NOT NULL, country TEXT NOT NULL,
   PRIMARY KEY (day, n)) WITHOUT ROWID;
 CREATE TABLE team_pictures (number INTEGER PRIMARY KEY, back INTEGER NOT NULL);
+"""
+
+# v26 (D-227 to D-229): streams that YouTube does not have. `unlisted`: the file that brought such a stream does not name
+# it any more. `source`: who said a town, "" for a person here. `recordings`: a stream at Twitch or Kick; `began`: its
+# first second, since 1970; `shifts`: how a second of the video becomes one of the recording, [] when nobody knows; `closed`: for subscribers; `missed`: lists in a row without it
+SCHEMA_V26 = """
+ALTER TABLE videos ADD COLUMN unlisted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE towns ADD COLUMN source TEXT NOT NULL DEFAULT '';
+CREATE TABLE recordings (place TEXT NOT NULL CHECK (place IN ('twitch','kick')), native TEXT NOT NULL, video_id INTEGER NOT NULL,
+  began INTEGER, shifts TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0, missed INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (place, native, video_id)) WITHOUT ROWID;
+"""
+
+# v27 (D-232): the borders that a stream crosses, each from its second, out of places.toml
+SCHEMA_V27 = """
+CREATE TABLE borders (video_id INTEGER NOT NULL, t INTEGER NOT NULL, gone TEXT NOT NULL, came TEXT NOT NULL,
+  PRIMARY KEY (video_id, t)) WITHOUT ROWID;
 """
 
 
@@ -310,7 +327,7 @@ def _schema_v12(conn):
 MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, _schema_v3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
               SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
               _schema_v12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
-              SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, _schema_v23, SCHEMA_V24, SCHEMA_V25]
+              SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, _schema_v23, SCHEMA_V24, SCHEMA_V25, SCHEMA_V26, SCHEMA_V27]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 FTS_DDL = ("CREATE VIRTUAL TABLE fts USING fts5(text, content='', contentless_delete=1,"
@@ -377,7 +394,8 @@ def _own_parts(conn, path):
 
 def _checked(conn, path):
     """An id becomes the name of files. SQLite's length() and GLOB end at a zero byte, so the bytes are counted, and none may be zero."""
-    (strange,) = conn.execute("SELECT COUNT(*) FROM videos WHERE LENGTH(CAST(youtube_id AS BLOB)) IS NOT 11 OR youtube_id GLOB '*[^-A-Za-z0-9_]*' "
+    (strange,) = conn.execute("SELECT COUNT(*) FROM videos WHERE LENGTH(CAST(youtube_id AS BLOB)) IS NOT 11 OR (youtube_id GLOB '*[^-A-Za-z0-9_]*' "
+                              "AND youtube_id NOT GLOB '[0-9][0-9][0-9][0-9][0-9][0-9].[a-z0-9][a-z0-9][a-z0-9][a-z0-9]') "
                               "OR instr(CAST(youtube_id AS BLOB), x'00')").fetchone()
     if strange:
         conn.close()
@@ -445,7 +463,7 @@ def apply_visibility(conn, cfg):
     """Settle `off_site` for every video (D-104). A change marks the video for export, so a
     stream deleted on YouTube leaves the site, and comes back when it returns or when
     `[site] keep_removed` is set. Returns the number of videos that changed."""
-    want = "(hidden=1" + ("" if cfg.site.get("keep_removed") else
+    want = "(hidden=1 OR unlisted=1" + ("" if cfg.site.get("keep_removed") else
                           " OR yt_removed_at IS NOT NULL") + ")"
     with conn:
         return conn.execute(f"UPDATE videos SET off_site={want}, export_dirty=1 "
@@ -591,8 +609,8 @@ def apply_title_dates(conn, cfg, root, only_id=None, today=None):
     edited, feature switched off) falls back to its info.json, else to undated."""
     today = today or datetime.now(timezone.utc).date()
     rows = conn.execute(
-        "SELECT id, title, stream_ts, stream_date, date_source, info_path FROM videos"
-        + (" WHERE id=?" if only_id is not None else ""),
+        "SELECT id, title, stream_ts, stream_date, date_source, info_path FROM videos WHERE youtube_id NOT GLOB '*.*'"     # D-227: those have their day from the file
+        + (" AND id=?" if only_id is not None else ""),
         (only_id,) if only_id is not None else ()).fetchall()
     changed = 0
     for vid, title, stream_ts, cur_date, cur_src, info_path in rows:

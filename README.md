@@ -6,8 +6,9 @@
 Makes a searchable website out of a streamer's YouTube archive: every word that was said,
 every trip on a map, every day in a calendar. It was vibecoded: pulec had it written by
 Claude Opus 5.6, Claude Fable 5, Claude Opus 5.5 and Claude Fable 5.1, following
-llm_slop_rules, a set of rules for such projects. No human wrote it line by line.
-Treat it as potentially dangerous: it may contain hallucinated code.
+[llm_slop_rules](https://github.com/Pulecz/llm_slop_rules), a set of rules for such
+projects. No human wrote it line by line. Treat it as potentially dangerous: it may contain
+hallucinated code.
 
 ![The first page: search, visited countries, newest streams](docs/public/home.png)
 
@@ -106,6 +107,14 @@ decisions and the numbers.
 Two commands can not be used by anybody else yet: `vodlore listen` (words for streams
 without captions) and `vodlore twitch` (what viewers clipped) need `vid2text`, a program for
 speech recognition that is not published.
+
+## Related projects
+| project | what it is for |
+|---|---|
+| [llm_slop_rules](https://github.com/Pulecz/llm_slop_rules) | rules and checks for building software with a coding agent |
+| [llm_lessons_learned](https://github.com/Pulecz/llm_lessons_learned) | what coding agents got wrong, in eight kinds of code |
+| [fuguhiki](https://github.com/Pulecz/fuguhiki) | a security second look at code that agents wrote |
+| [bench_kit](https://github.com/Pulecz/bench_kit) | benchmarks of Linux desktop programs, from the outside |
 
 ## Reporting
 Issues: [GitHub](https://github.com/Pulecz/vodlore/issues), after `CONTRIBUTING.md`. A way

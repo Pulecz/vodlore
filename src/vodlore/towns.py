@@ -7,6 +7,7 @@
     country = "NO"
     at = [60.39, 5.32]
     videos = ["<youtube id>", ...]
+    from = "vodfrogs"          # said by this list and by nobody here (D-228): it opens no minute about a hotel
 
 The country of a stream is known before its towns are looked for. So only the towns of that country
 count, and "Nice" is a town in France and a word everywhere else. Titles and the names of chapters
@@ -28,7 +29,7 @@ from .tokenizer import tokenize
 
 FILE = diary.DIR / "towns.toml"
 FIRST = "# Towns of the streams: \"Towns\" in the manual. Delete a line to undo it."
-KNOWN = {"town": {"name", "country", "at", "videos"}}
+KNOWN = {"town": {"name", "country", "at", "videos", "from"}}
 LIST = Path(__file__).with_name("towns.tsv.gz")
 SHORT = 4                       # letters: a shorter name is a word somewhere, unless its letters are not Latin ones
 SMALL = 15_000                  # people: a smaller town needs help
@@ -211,9 +212,11 @@ def parse(text):
             raise Broken(f"{where}: {e}")
         if not (isinstance(at, list) and len(at) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in at) and abs(at[0]) <= 90 and abs(at[1]) <= 180):
             raise Broken(f"{where}: at is [latitude, longitude], like [60.39, 5.32]")
-        if not isinstance(ids, list) or not all(isinstance(y, str) and diary.YID_RE.fullmatch(y) for y in ids):
+        if not isinstance(ids, list) or not all(isinstance(y, str) and diary.KEY_RE.fullmatch(y) for y in ids):
             raise Broken(f"{where}: videos must be a list of 11-letter youtube ids")
-        out.append({"name": name, "country": code, "at": tuple(at), "videos": ids})
+        if not isinstance(b.get("from", ""), str):
+            raise Broken(f"{where}: from is the name of a list")
+        out.append({"name": name, "country": code, "at": tuple(at), "videos": ids, "from": b.get("from", "")})
     return out
 
 
@@ -226,17 +229,17 @@ def apply(conn, root):
         ui.warn(f"{FILE}: {e} - file SKIPPED, the towns of the last good file are kept")
         return False
     ids = dict(conn.execute("SELECT youtube_id, id FROM videos"))
-    rows = {(ids[y], t["country"], t["name"], *map(float, t["at"])) for t in have for y in t["videos"] if y in ids}
-    rows = set({r[:3]: r for r in sorted(rows)}.values())             # one town of a stream stands once, whatever the file says
-    if rows != set(conn.execute("SELECT video_id, country, name, lat, lon FROM towns")):
+    rows = {(ids[y], t["country"], t["name"], *map(float, t["at"]), t["from"]) for t in have for y in t["videos"] if y in ids}
+    rows = set({r[:3]: r for r in sorted(rows, key=lambda r: (not r[5], r))[::-1]}.values())     # one town of a stream stands once, and the word of a person first
+    if rows != set(conn.execute("SELECT video_id, country, name, lat, lon, source FROM towns")):
         with conn:
             conn.execute("DELETE FROM towns")
-            conn.executemany("INSERT INTO towns VALUES (?,?,?,?,?)", sorted(rows))
+            conn.executemany("INSERT INTO towns VALUES (?,?,?,?,?,?)", sorted(rows))
         print(f"towns: {len({r[1:3] for r in rows})} town(s) in {len({r[0] for r in rows})} stream(s)")
     return True
 
 
-def block(name, code, at, videos, note):
+def block(name, code, at, videos, note, source=""):
     """The lines of one block; `videos` [(youtube id, the comment beside it)]."""
     return ["", f"[[town]]  # {places.world()[code][0]}; {datetime.date.today()}, {note}", f"name = {diary.quoted(name)}", f'country = "{code}"',
-            f"at = [{at[0]:g}, {at[1]:g}]", "videos = [", *(f'  "{y}",' + (said and f"  # {said}") for y, said in videos), "]"]
+            f"at = [{at[0]:g}, {at[1]:g}]", *([f"from = {diary.quoted(source)}"] if source else []), "videos = [", *(f'  "{y}",' + (said and f"  # {said}") for y, said in videos), "]"]

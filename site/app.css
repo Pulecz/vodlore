@@ -192,6 +192,27 @@ footer { padding: 16px; text-align: center; font-size: 12px; color: var(--muted)
 .help-idea li > b { display: block; font-size: 14px; line-height: 26px; }
 .help-idea li > p { margin: 2px 0 8px; font-size: 14px; line-height: 1.5; }
 .help-idea .pill { display: inline-block; padding: 5px 13px; border-radius: 15px; }
+#news { box-sizing: border-box; width: 100%; max-width: 1232px; margin-inline: auto; padding: 16px; }
+#news > h2 { margin: 6px 0 4px; font-size: clamp(22px, 2.2vw, 30px); }
+#news > p { margin: 0 0 16px; font-size: 14px; }
+#news-both { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+#news-both > :only-child { grid-column: 1 / -1; }
+.news-days { display: flex; flex-direction: column; gap: 16px; }
+#news .panel { margin: 0; padding: 16px 18px; }
+#news h3 { margin: 0 0 12px; font-size: 17px; }
+#news ul { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
+#news li b { display: block; font-size: 15px; line-height: 1.4; }
+#news li p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+#news li a { font-size: 14px; }
+#answers li + li { padding-top: 14px; border-top: 1px solid var(--line); }
+#answers li .side-meta { font-size: 12px; }
+#answers .asked { font-weight: 600; }
+#answers .answer { margin-top: 8px; padding-left: 12px; border-left: 3px solid var(--trip); }
+#answers > p { margin: 16px 0 0; font-size: 14px; }
+@media (max-width: 800px) {
+  #news-both { grid-template-columns: minmax(0, 1fr); }
+  #news-both.answered #answers { order: -1; }
+}
 #parts { display: flex; flex-wrap: wrap; gap: 16px; }
 .help-part { box-sizing: border-box; flex: 1 1 min(100%, 370px); min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 16px 18px; }
 .help-part > * { margin: 0; }
@@ -318,6 +339,10 @@ body.guessing { height: 100vh; height: 100dvh; min-height: 460px; }             
 #guess-end h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
 #guess-score { font-size: 44px; line-height: 1.2; letter-spacing: -.02em; }
 #guess-page #guess-of { font-size: 17px; font-weight: 400; }
+#guess-other { font-size: 13px; }
+#guess-second { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+#guess-second[hidden] { display: none; }
+#guess-second .do-it { min-height: 44px; padding: 10px 20px; font-size: 15px; }
 #guess-share { display: flex; flex-direction: column; gap: 14px; }
 #guess-line { background: var(--field); line-height: 1.7; overflow-wrap: anywhere; white-space: pre-line; }
 #guess-copy, #guess-end textarea { min-height: 44px; width: 100%; font-size: 15px; }
@@ -1061,7 +1086,10 @@ a.pill span { color: var(--muted); }
 .change-row button { padding: 5px 10px; font-size: 13px; }
 .go { border-color: var(--accent); }
 .change-list { font-size: 12px; }
-.player .change-form { margin: 0 12px 12px; }
+.player .change-form { margin: 0 12px 12px; max-height: clamp(150px, 100vh - 410px, 400px); overflow-y: auto; }      /* the video stays in sight */
+.change-form details { display: flow-root; font-size: 13px; }
+.change-form summary { padding: 4px 0; color: var(--accent); cursor: pointer; }
+.change-form details label { margin-top: 10px; }
 .place .change { margin-top: 8px; align-self: flex-start; }
 #place-change:empty { margin-bottom: -12px; }      /* there, so that it can take the keyboard back */
 .card > .change-form { margin: 0 12px 12px; }

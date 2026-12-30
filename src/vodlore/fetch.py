@@ -11,7 +11,7 @@ burns quota); everything else parks the single row and the batch moves on.
 import datetime, json, hashlib, math, random, re, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import db
+from . import db, elsewhere
 from .diary import YID_RE
 from .subs import pick_sub
 from .ui import console, escape, human_size, progress, trunc, warn
@@ -209,7 +209,20 @@ DAYS = "json_array_length(COALESCE(missed, '[]'))"
 
 # --- discover ----------------------------------------------------------------------
 
-def discover(conn, cfg, ytdlp="yt-dlp", now=None, many=False):
+def _videos_of_entries(conn, root, rows, now):
+    """A stream that had no video may have one in this scan; the oldest first, so that of two parts the first gets it."""
+    for e in reversed(rows):
+        yid = e.get("id") if isinstance(e, dict) else None
+        if not isinstance(yid, str) or not YID_RE.fullmatch(yid) or conn.execute("SELECT 1 FROM videos WHERE youtube_id=?", (yid,)).fetchone():
+            continue
+        title, _, _, duration = db.of_info(e)
+        at = db.number_of(e.get("release_timestamp") or e.get("timestamp"), below=1 << 33) or now       # what is new in a scan came up about now
+        if found := elsewhere.twin(conn, title, db.title_date(title) or datetime.datetime.fromtimestamp(at, datetime.UTC).date().isoformat()):
+            elsewhere.became(conn, root, found[1], yid, duration or 0)
+            conn.commit()
+
+
+def discover(conn, cfg, root=None, ytdlp="yt-dlp", now=None, many=False):
     """Flat-scan every [channel] url, upsert rows, stamp/clear yt_removed_at.
 
     Discover owns metadata columns and never touches ingest-owned local_path/
@@ -239,10 +252,10 @@ def discover(conn, cfg, ytdlp="yt-dlp", now=None, many=False):
             raise SystemExit(f"discover failed for {url} (yt-dlp exit {code}) - "
                              f"nothing stamped as removed. Last error line:\n"
                              f"  {err.strip().splitlines()[-1] if err.strip() else '(none)'}")
-        for line in out.splitlines():
-            if not line.strip():
-                continue
-            e = json.loads(line)
+        rows = [json.loads(line) for line in out.splitlines() if line.strip()]
+        if root is not None and conn.execute(f"SELECT 1 FROM videos WHERE youtube_id {elsewhere.OWN} AND unlisted=0").fetchone():
+            _videos_of_entries(conn, root, rows, now)
+        for e in rows:
             yid = e.get("id") if isinstance(e, dict) else None
             if not isinstance(yid, str) or not YID_RE.fullmatch(yid):          # it becomes the name of files
                 if yid:
@@ -306,14 +319,14 @@ def in_doubt(conn):
 
 BATCH_SQL = """
 SELECT id, youtube_id, COALESCE(title_override, title) FROM videos
-WHERE yt_removed_at IS NULL
+WHERE yt_removed_at IS NULL AND youtube_id NOT GLOB '*.*'
   AND (subs_status != 'unavailable' OR :retry_unavailable)
   AND (
     meta_fetched_at IS NULL
     OR subs_status IN ('pending', 'error')
     OR (subs_status = 'none'
         AND (:retry_none OR COALESCE(stream_ts, first_seen_at) > :none_cutoff))
-    OR (:retry_none AND subs_path LIKE 'data/heard/%')
+    OR (subs_path LIKE 'data/heard/%' AND (:retry_none OR COALESCE(stream_ts, first_seen_at) > :none_cutoff))
     OR (subs_status = 'unavailable' AND :retry_unavailable)
   )
 ORDER BY fetch_attempts, id

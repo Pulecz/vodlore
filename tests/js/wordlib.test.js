@@ -419,6 +419,10 @@ test("insideOf: a point well inside, also of a country that is bent", () => {
   assert.ok((y > 0 && y < 2 && x < 12) || (x > 10 && x < 12 && y < 12), "in one of the arms and not in the middle of the box");
 });
 
+test("placePoints: all of them up to 25 km from the middle of the town, fewer with the distance", () => {
+  assert.deepEqual([0, 25, 26, 134, 700, 3000, 20000].map(L.placePoints), [100, 100, 96, 83, 37, 1, 0]);
+});
+
 test("guessPoints: all of them in the country, fewer with the distance", () => {
   assert.deepEqual([0, 1, 100, 1000, 5000, 20000].map(L.guessPoints), [100, 99, 95, 61, 8, 0]);
 });

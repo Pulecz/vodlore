@@ -30,7 +30,12 @@ async function askTeam(what, body, proof) {
   throw Object.assign(new NotNow(ANSWERS.includes(said.error) ? say(said.error) : String(said.error || r.status)), { status: r.status });
 }
 
-const askWho = async () => { const who = await askTeam("me"); return who.name ? who : null; };
+// The browser remembers somebody of the team, so that every page has the way to their list. Who is off the team loses it.
+async function askWho() {
+  const who = await askTeam("me");
+  if (who.name && (who.is === "team") !== kept("team", false)) keep("team", who.is === "team");
+  return who.name ? who : null;
+}
 
 // To Discord and back to this page; `then` is what the press was for.
 function toLogin(then = {}) {

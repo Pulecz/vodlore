@@ -25,9 +25,10 @@
   async function list() {
     const [said, heard] = await Promise.all([askTeam("waiting"), askTeam("read")]), rows = elem("ul", "team-rows");
     const head = elem("div", "side-head"), first = elem("section");
+    const about = elem("p", "side-meta", say("Ideas for places and changes come from people who logged in with Discord, feedback from everybody. After a yes an idea is on the site at once, and a change goes to whoever runs the site. After a no it is gone, and nobody is told."));
     head.append(elem("h2", "", say("Waiting for a yes")), elem("span", "side-meta", plural(said.rows.length + said.left, "thing", "things")), asking(say("Look again"), told, list));
     rows.append(...said.rows.map(row));
-    first.append(head, told, said.rows.length ? rows : elem("p", "panel", say("Nothing waits.")));
+    first.append(head, about, told, said.rows.length ? rows : elem("p", "panel", say("Nothing waits. Nobody has sent an idea or a change since the last answer.")));
     if (said.left) first.append(elem("p", "side-meta", say("{n} more come after these: answer some, then look again.", { n: fmtN(said.left) })));
     page.replaceChildren(first, ...[heard.rows.length && feedback(heard), said.reported.length && box(say("Reported"), said.reported.map(reported)),
       said.refused.length && box(say("Not taken by the site"), said.refused.map(refused)), said.ignored.length && box(say("Ignored"), said.ignored.map(ignored))].filter(Boolean), whoLine(who, told));
@@ -49,9 +50,9 @@
       const li = elem("li", "panel"), from = elem("p", "side-meta"), foot = elem("div", "change-row"), told_ = toldLine();
       from.append(...[r.person ? elem("b", "", r.name) : elem("span", "", say("without a login")), r.is === "new" && elem("span", "new-here", say("new here")),
         elem("span", "", dayWords(new Date(r.at * 1000).toISOString().slice(0, 10), { day: "numeric", month: "short" })), r.page && pageLink(r.page, r.page)].filter(Boolean));
-      const away = asking(say("Put it away"), told_, async () => {
+      const away = asking(say("Delete"), told_, async () => {
         await askTeam("read", { id: r.id, away: true });
-        const old = [...li.childNodes], line = elem("p", "side-meta answered", say("Put away.")), near_ = toldLine();
+        const old = [...li.childNodes], line = elem("p", "side-meta answered", say("Deleted.")), near_ = toldLine();
         line.append(" ", asking(say("Undo"), near_, async () => { await askTeam("read", { id: r.id, away: false }); li.replaceChildren(...old); away.focus(); }));
         li.replaceChildren(line, near_);
         line.querySelector("button").focus();
@@ -63,8 +64,8 @@
     b.append(head, ul);
     if (heard.left) b.append(elem("p", "side-meta", say("{n} more come after these: answer some, then look again.", { n: fmtN(heard.left) })));
     if (heard.without > 1) {
-      const all = elem("p", "side-meta"), ask = press(say("Put all {n} without a login away", { n: fmtN(heard.without) }), () => {
-        all.replaceChildren(say("Also those that nobody has read."), " ", asking(say("Put them away"), near, async () => { await askTeam("read", { without: heard.now }); await list(); }), " ",
+      const all = elem("p", "side-meta"), ask = press(say("Delete all {n} without a login", { n: fmtN(heard.without) }), () => {
+        all.replaceChildren(say("Also those that nobody has read."), " ", asking(say("Delete them"), near, async () => { await askTeam("read", { without: heard.now }); await list(); }), " ",
           press(say("Leave it"), () => { all.replaceChildren(ask); ask.focus(); }));
         all.querySelector("button").focus();
       });
@@ -137,6 +138,13 @@
     return li;
   }
 
+  // "Italy, now: France, from 2:09:18 on Italy"
+  function whereSaid(c) {
+    const name = (code) => nameOf(code, english.get(code) || code), of = (code) => (c.towns || []).filter(([x]) => x === code).map(([, town]) => town).join(", ");
+    const now = c.parts.map(([t, code], i) => { const land = of(code) ? `${name(code)} (${of(code)})` : name(code); return !i ? land : t === null ? say("then {land}", { land }) : say("from {time} on {land}", { time: fmtTs(t), land }); }).join(", ");
+    return c.was.length ? say("not {was}, but: {now}", { was: c.was.map(name).join(", "), now }) : now;
+  }
+
   // Changes of the archive in words. A yes brings them to the desk of the site, where each of them is asked about.
   function changes(some) {
     const all = elem("details"), ul = elem("ul");
@@ -145,7 +153,7 @@
     ul.append(...some.map((c) => {
       const li = elem("li"), v = ofYt.get(c.video), t = Math.floor(c.t || 0);
       const what = c.kind === "subtitle" ? (c.now ? say("\"{was}\" is \"{now}\"", c) : say("nobody said \"{words}\"", { words: c.was }))
-        : c.kind === "place" ? `${c.of}: ${c.name}, ${c.lat}, ${c.lng}` : c.kind === "count" ? say("Once more: {name}", { name: c.counter }) : c.title;
+        : c.kind === "where" ? whereSaid(c) : c.kind === "place" ? `${c.of}: ${c.name}, ${c.lat}, ${c.lng}` : c.kind === "count" ? say("Once more: {name}", { name: c.counter }) : c.title;
       li.append(what, " ");
       if (c.note) li.append(elem("q", "", c.note), " ");
       if (v) li.append(videoLink(v, t, "", `${streamName(v).name}, ${fmtTs(t)}`));
@@ -173,7 +181,7 @@
   function refused(r) {
     const li = elem("li", "panel change-row"), near = toldLine();
     li.append(elem("b", "", r.idea || say("the changes of {name}", { name: r.from })), elem("span", "side-meta", say("The computer of the site could not read it.")),
-      asking(say("Put it away"), near, async () => { await askTeam("answer", { id: r.id, yes: false }); await list(); }), near);
+      asking(say("Delete"), near, async () => { await askTeam("answer", { id: r.id, yes: false }); await list(); }), near);
     return li;
   }
 

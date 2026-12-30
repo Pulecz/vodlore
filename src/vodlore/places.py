@@ -11,6 +11,12 @@
     country = "US"
     videos = ["<youtube id>"]
 
+    [[border]]               # from this second on the stream is in the other country (D-232)
+    video = "<youtube id>"
+    t = "2:09:18"
+    from = "SE"
+    to = "NO"
+
 `suggest` reads titles and never writes; `confirm`, `add` and `reject` append blocks to the
 file and never touch what is there. A reject wins over a visit. A broken file is skipped
 loudly and the archive keeps the last good state, like overrides.toml.
@@ -24,14 +30,14 @@ import math
 import re
 from pathlib import Path
 
-from . import checks, diary, geo, takeout, trips, ui
+from . import checks, diary, geo, moments, takeout, trips, ui
 from .diary import Broken
 from .report import EFF_DATE, EFF_TITLE
 from .tokenizer import fold
 
 FILE = diary.DIR / "places.toml"
 FIRST = "# Countries visited. Delete a line to undo it."
-KNOWN = {"visit": {"country", "videos", "kind"}, "reject": {"country", "videos"}}
+KNOWN = {"visit": {"country", "videos", "kind"}, "reject": {"country", "videos"}, "border": {"video", "t", "from", "to"}}
 KINDS = ("stream", "transit")
 FLAG_RE = re.compile("[\U0001F1E6-\U0001F1FF]{2}")
 HOME_NATION_RE = re.compile("\U0001F3F4[\U000E0061-\U000E007A]+\U000E007F")  # England, ...
@@ -166,24 +172,52 @@ def _check_code(code):
 
 def read(root):
     """({youtube id: {code: kind}}, {(youtube id, code)} rejected) of places.toml."""
-    return _read(diary.blocks(Path(root) / FILE, KNOWN))
+    return _read(list(diary.blocks(Path(root) / FILE, KNOWN)))
 
 
 def parse(text):
     """read() of a text."""
-    return _read(diary.sections(text, KNOWN))
+    return _read(list(diary.sections(text, KNOWN)))
+
+
+def _borders(blocks):
+    """{youtube id: [(second, code before, code after), ...]} of the [[border]] blocks, in the order of the day."""
+    out = {}
+    for section, i, b in blocks:
+        if section != "border":
+            continue
+        try:
+            gone, came, t = _check_code(b.get("from")), _check_code(b.get("to")), moments.seconds(b.get("t"))
+        except Broken as e:
+            raise Broken(f"border {i}: {e}")
+        except (TypeError, ValueError):
+            raise Broken(f"border {i}: t is a time like \"2:09:18\"")
+        if not isinstance(b.get("video"), str) or not diary.KEY_RE.fullmatch(b["video"]):
+            raise Broken(f"border {i}: video is the id of the stream, 11 letters")
+        if gone == came or t <= 0:
+            raise Broken(f"border {i}: it goes from one country into another one, after the start")
+        out.setdefault(b["video"], []).append((t, gone, came))
+    for yid, rows in out.items():
+        rows.sort()
+        for (t, _, there), (u, here, _) in zip(rows, rows[1:]):
+            if t == u or there != here:
+                raise Broken(f"border: {yid} is in {there} from {takeout.clock(t)} on, and leaves {here} at {takeout.clock(u)}")
+    return out
 
 
 def _read(blocks):
     visits, rejected = {}, set()
+    _borders(blocks)
     for section, i, b in blocks:
+        if section == "border":
+            continue
         where = f"{section} {i}"
         try:
             code = _check_code(b.get("country"))
         except Broken as e:
             raise Broken(f"{where}: {e}")
         ids = b.get("videos")
-        if not isinstance(ids, list) or not all(isinstance(y, str) and diary.YID_RE.fullmatch(y)
+        if not isinstance(ids, list) or not all(isinstance(y, str) and diary.KEY_RE.fullmatch(y)
                                                 for y in ids):
             raise Broken(f"{where}: videos must be a list of 11-letter youtube ids")
         kind = b.get("kind", "stream")
@@ -199,10 +233,11 @@ def _read(blocks):
 
 
 def apply(conn, root):
-    """Sync the `visits` table with places.toml. Returns False for a broken file, which
+    """Sync the tables `visits` and `borders` with places.toml. Returns False for a broken file, which
     changes nothing."""
     try:
-        visits, rejected = read(root)
+        blocks = list(diary.blocks(Path(root) / FILE, KNOWN))
+        (visits, rejected), borders = _read(blocks), _borders(blocks)
     except Broken as e:
         ui.warn(f"{FILE}: {e} - file SKIPPED, the places of the last good "
                 "file are kept")
@@ -217,7 +252,32 @@ def apply(conn, root):
             conn.execute("DELETE FROM visits")
             conn.executemany("INSERT INTO visits VALUES (?,?,?)", sorted(rows))
         print(f"places: {len(rows)} visit(s) in {len({c for _, c, _ in rows})} countries")
+    there = {(vid, code) for vid, code, kind in rows if kind == "stream"}
+    fits = {y: all((ids[y], c) in there for _, *codes in some for c in codes) for y, some in borders.items() if y in ids}
+    if odd := [y for y, good in fits.items() if not good]:
+        ui.warn(f"{FILE}: {len(odd)} border(s) with a country that the stream is not in, left out, e.g. {odd[0]}")
+    lines = {(ids[y], *b) for y, good in fits.items() if good for b in borders[y]}
+    if lines != set(conn.execute("SELECT video_id, t, gone, came FROM borders")):
+        with conn:
+            conn.execute("DELETE FROM borders")
+            conn.executemany("INSERT INTO borders VALUES (?,?,?,?)", sorted(lines))
     return True
+
+
+def parts(conn):
+    """{video id: [(second, code), ...]} of the streams that cross a border: from which second on which country, the
+    first from 0. All other streams are in one country, or nobody has said when they change it."""
+    out = {}
+    for vid, t, gone, came in conn.execute("SELECT video_id, t, gone, came FROM borders ORDER BY video_id, t"):
+        out.setdefault(vid, [(0, gone)]).append((t, came))
+    return out
+
+
+def code_at(codes, pieces, t):
+    """The country at second `t` of a stream that is in `codes`; `pieces`: its entry of parts(). None where nothing says it."""
+    if pieces:
+        return next(code for begin, code in reversed(pieces) if begin <= max(0, t))
+    return codes[0] if len(codes) == 1 else None
 
 
 def _append(root, section, by_code, titles, note, kind="stream"):
@@ -478,7 +538,7 @@ def build(conn, waiting=()):
     `waiting` are videos too young for their place to be told (D-107). `sure`: checks.sure_until,
     so a first visit is one only before that day (D-159). `told`: how many streams have a country,
     and of how many. `towns`: [code, name, latitude, longitude, [video ids]] of what a person said (D-164), without
-    those that are hidden (takeout.shut_towns)."""
+    those that are hidden (takeout.shut_towns). `parts`: {video id: [[second, code], ...]} of a stream that crossed a border (D-232)."""
     seen = {}
     for vid, code, kind in conn.execute(
             "SELECT p.video_id, p.country, p.kind FROM visits p JOIN videos v ON v.id=p.video_id "
@@ -494,7 +554,8 @@ def build(conn, waiting=()):
                                    "WHERE v.off_site=0 ORDER BY t.country, t.name, t.lat, t.video_id"):
         if vid not in waiting and not shut(*town[1:]):
             towns.setdefault(tuple(town), []).append(vid)
-    return ({"towns": [[*town, vids] for town, vids in towns.items()]} if towns else {}) | {
+    cross = {str(vid): [[t, code] for t, code in rows] for vid, rows in parts(conn).items() if vid in told}
+    return ({"parts": cross} if cross else {}) | ({"towns": [[*town, vids] for town, vids in towns.items()]} if towns else {}) | {
             "countries": [[code, name, continent, int(code in UN),
                            *(seen.get(code, {}).get(k, []) for k in KINDS)]
                           for code, (name, continent) in world().items()],

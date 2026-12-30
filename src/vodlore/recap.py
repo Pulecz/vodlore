@@ -29,7 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
 
-from . import checks, diary, places, stats, takeout, ui
+from . import checks, diary, elsewhere, places, stats, takeout, ui
 from .diary import Broken
 from .moments import clock, parse_link, seconds
 from .report import EFF_DATE, EFF_TITLE
@@ -220,7 +220,7 @@ def _first_visits(conn, waiting):
     out = {}
     for code, vid in conn.execute(
             f"SELECT p.country, v.id FROM visits p JOIN videos v ON v.id=p.video_id "
-            f"WHERE v.off_site=0 AND p.kind='stream' "
+            f"WHERE v.off_site=0 AND p.kind='stream' AND NOT {elsewhere.ASIDE} "
             f"ORDER BY COALESCE({EFF_DATE}, '9999'), v.id, p.country"):
         if vid not in waiting:
             out.setdefault(code, (len(out) + 1, vid))
