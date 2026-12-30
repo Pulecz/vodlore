@@ -240,6 +240,17 @@ def test_every_kind_of_index_is_read_by_its_entries(tmp_path, hashes, capsys):
     git("add", "-f", "data/private.toml")
     git("update-index", "--split-index")
     assert archive.git_tells(root)[0].startswith("git holds data/private.toml: ")
+    git("rm", "-q", "--cached", "data/private.toml")
+    for version in ("2", "3", "4"):                            # a file that changed since the split has no name in the new index
+        git("update-index", "--no-split-index", "--index-version", version)
+        git("update-index", "--split-index")
+        for n in names[2:4]:
+            (root / n).write_text(f"changed for {version}")
+        git("add", "-f", *names[2:4], "data/private.toml")
+        capsys.readouterr()
+        assert archive.git_tells(root)[0].startswith("git holds data/private.toml: ") and "can not be read" not in capsys.readouterr().err
+        assert "data/private.toml" in archive._in_index(root / ".git/index"), "it stands behind the ones without a name"
+        git("rm", "-q", "--cached", "data/private.toml")
     (root / ".git/index").write_bytes(b"DIRC\0\0\0\4\0\0\0\5broken")
     capsys.readouterr()
     archive.git_tells(root)

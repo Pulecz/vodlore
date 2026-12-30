@@ -74,10 +74,11 @@ def _entries(data, size):
                 raise ValueError("no index")
         end = data.index(b"\0", at)
         name = (name[:len(name) - cut] if version == 4 else b"") + data[at:end]
-        if not name or flags & 0xFFF != min(len(name), 0xFFF):
+        if flags & 0xFFF != min(len(name), 0xFFF):
             raise ValueError("no index")
         at = end + 1 if version == 4 else begin + (end - begin + 8) // 8 * 8
-        out.append(name.decode("utf-8", "surrogateescape"))
+        if name:                                         # none: it takes the place of an entry of the shared index, where the name stands
+            out.append(name.decode("utf-8", "surrogateescape"))
     return out
 
 
