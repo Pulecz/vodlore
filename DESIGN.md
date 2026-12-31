@@ -1474,8 +1474,10 @@ its words, never instead of them: 24 drawings of the project's own in `site/icon
 in the colour of the text. Links inside a sentence and in long lists have none. Every link
 to the map has the globe as its icon and says "map" (D-255): the menu and the title of the
 page do, too. "Globe" is the ball on it, which somebody turns or taps. A link to YouTube,
-Twitch or Kick has the sign of that place everywhere, also in lists. A test fails for a
-name without a drawing, for a drawing that nobody uses, and for two scripts of a page that
+Twitch or Kick has the sign of that place everywhere, also in lists. One icon stands alone:
+the pencil at each line of the Words page, on a phone and where a mouse can point at it
+(D-258); its words are there for a screen reader and in the form it opens. A test fails for
+a name without a drawing, for a drawing that nobody uses, and for two scripts of a page that
 declare the same name.
 
 **What it is made with (D-254, T-218).** `[site.made_with]` holds a name and the places of
@@ -4252,6 +4254,7 @@ the dates of the revision that locked them.
 | D-255 | 2026-12-31 | Every link to the map page says "map"; "globe" is only the ball on it | 17 | Owner, 2026-12-31: two words for one page. Ruled out: "globe" everywhere, since a trip with its roads is a flat map, and a browser without WebGL or a site without countries has no globe |
 | D-256 | 2026-12-31 | "Where was it?" is in no list any more; it stands on the page of a stream and in the player | 20 | Owner, 2026-12-31: in each row it was in the way of the team, on a line of its own beside the chapters. Ruled out: only the drawing without words, which D-250 rules out. Changes the place that D-235 gave it. Against it: one press more for whoever corrects many streams |
 | D-257 | 2026-12-31 | The lists of words, streams and countries can be ordered: by day, by place from east to west, by how often or how long; a second press turns the order around | 17 | Owner, 2026-12-31: words from the newest to the oldest was the only order. Ruled out: a drop-down, which hides that there is a choice; the time zone as the order, since China is one zone; one long list by place, which needs all moments of a frequent word at once (49 MB for the largest). Against it: a word that is said everywhere mostly shows where most streams were |
+| D-258 | 2026-12-31 | On a phone "Suggest a change" at the lines of the Words page is a pencil without words, beside "play". An exception to D-250 | 17 | Owner, 2026-12-31, on a question of the panel (round 13): four lines filled a phone, and each gave its lower third to correcting it. Against it: a pencil alone does not say what it does; it is the most common sign for it, and the form says the rest. Ruled out: no button in the lines, since that is where somebody sees the mistake |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

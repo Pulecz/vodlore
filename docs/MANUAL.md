@@ -2044,9 +2044,9 @@ Somebody you trust can do more than hand in moments. Switch it on in `vodlore se
 suggest_changes = true
 ```
 
-Beside each line on the Words page and each place on the map stands then **Suggest a change** (on
-a computer a pencil in the rows of the Words page). For a chosen moment it is in the player:
-press its picture first. "Suggest this
+Beside each line on the Words page and each place on the map stands then **Suggest a change** (at
+the lines of the Words page only its pencil, on a computer and on a phone). For a chosen moment it
+is in the player: press its picture first. "Suggest this
 moment" in the player can also be one more for a counter, or a challenge of the trip; a trip's page
 has **Suggest a challenge**. **Where was it?** in the player corrects the country and the towns of a
 stream, and from when on it was in another country. The helper corrects it, and the change waits in their browser, under "My

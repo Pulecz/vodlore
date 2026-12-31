@@ -790,7 +790,11 @@ function loadLater(file) {
     const s = elem("script");
     s.src = file;
     s.onload = done;
-    s.onerror = () => failed(new Error(say("{file}: not there", { file })));
+    s.onerror = () => {
+      delete loadedLater[file];            // the next press asks again: a server that starts anew is away for a minute
+      s.remove();
+      failed(new Error(say("{file}: the server did not send it", { file })));
+    };
     document.head.append(s);
   });
   return loadedLater[file];

@@ -140,6 +140,7 @@
 "this page needs a web server; a browser reads no data from a folder": "이 페이지는 웹 서버가 필요해요. 브라우저는 폴더에서 데이터를 읽지 못해요",
 "{file}: broken or cut off": "{file}: 파일이 깨졌거나 잘렸어요",
 "{file}: not there": "{file}: 파일이 없어요",
+"{file}: the server did not send it": "{file}: 서버가 보내지 않았어요",
 "{title}, from {time}": "{title}, {time}부터",
 "Africa": "아프리카",
 "Antarctica": "남극",

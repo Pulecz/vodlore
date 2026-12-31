@@ -115,7 +115,7 @@ speech recognition that is not published.
 
 ## How it was built
 The code was written in many sessions, and a new one remembers nothing of the last. So the
-decisions are written down: `DESIGN.md` has 257 of them, each with its date, and a script
+decisions are written down: `DESIGN.md` has 258 of them, each with its date, and a script
 refuses a commit that names one which is not there. An example: for a stream that is not
 spoken in English, YouTube also offers English captions. They look like the better choice,
 and they are a machine's translation, not what was said. D-033 says to take the language

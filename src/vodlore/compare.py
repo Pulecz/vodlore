@@ -35,11 +35,18 @@ FAR = 400.0                      # km from those towns: then it is not known whi
 
 # --- the list ------------------------------------------------------------------------------
 
+class _AtHome(urllib.request.HTTPRedirectHandler):
+    """Another address of the same site is asked, one elsewhere is not: it could be a machine at home (0199)."""
+
+    def redirect_request(self, asked, answer, code, why, headers, url):
+        if not url.startswith(HOME + "/"):
+            raise SystemExit(f"compare: {asked.full_url} leads to another site, nothing was read")
+        return super().redirect_request(asked, answer, code, why, headers, url)
+
+
 def _get(url):
     asked = urllib.request.Request(url, headers={"User-Agent": "vodlore"})
-    with urllib.request.urlopen(asked, timeout=60) as r:
-        if not r.geturl().startswith(HOME + "/"):
-            raise SystemExit(f"compare: {url} leads to another site, nothing was read")
+    with urllib.request.build_opener(_AtHome).open(asked, timeout=60) as r:
         said = r.read(MOST + 1)
     if len(said) > MOST:
         raise SystemExit(f"compare: {url} has more than {MOST >> 20} MB, nothing was read")

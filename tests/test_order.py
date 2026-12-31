@@ -5,7 +5,7 @@ import re
 import pytest
 
 from tests.helpers import seed_archive, tick_all, write_srt
-from tests.test_browser import _served, assert_clean, browser, goto, page, searched  # noqa: F401  (fixtures)
+from tests.test_browser import _served, altered, assert_clean, browser, goto, page, searched  # noqa: F401  (fixtures)
 from vodlore import export, indexer, places, report, towns
 
 # name, day, country, town, its position, how often "zebra" is said, seconds
@@ -129,6 +129,38 @@ def test_a_word_by_how_often_and_by_day(page, site):  # noqa: F811
     page.wait_for_function("document.querySelectorAll('#results > .part').length === 1")
     assert heads(page) == [["New Zealand", "3 times"]], "a filter stays on"
     assert_clean(page)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("order", ["", "&o=east"])
+def test_on_a_phone_the_pencil_stands_beside_the_play_button(page, site, order):  # noqa: F811
+    """D-258: no wide "Suggest a change" in each line; who listens still hears the words."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    altered(page, site, "meta", lambda m: m | {"features": m["features"] | {"suggest_changes": True}})
+    goto(page, site, f"words.html?q=zebra{order}")
+    row = page.locator("#results li:has(> .said)").first
+    row.wait_for()
+    pencil, play, said = (row.locator(x).bounding_box() for x in (".change", ".play", ".said"))
+    assert pencil["width"] >= 40 and pencil["height"] >= 36, "for a finger"
+    assert play["x"] + play["width"] <= pencil["x"] and pencil["x"] + pencil["width"] <= 390 and pencil["y"] + pencil["height"] <= said["y"] + 1
+    row.get_by_role("button", name="Suggest a change").click()
+    row.locator(".change-form").wait_for()
+    assert row.locator(".change-form").bounding_box()["y"] > said["y"], "the form opens below what was said"
+    assert_clean(page)
+
+
+@pytest.mark.browser
+def test_after_a_minute_without_a_server_the_same_press_works(page, site):  # noqa: F811
+    """31 December 2026: the machine with the files started anew, and a press stayed dead until the page was loaded again."""
+    goto(page, site, "words.html?q=zebra")
+    page.locator("#results > li").first.wait_for()
+    page.route("**/player.js", lambda r: r.fulfill(status=502))
+    page.locator("#play-them").click()
+    page.locator("#play-note", has_text="player.js: the server did not send it").wait_for()
+    page.unroute("**/player.js")
+    page.route("https://www.youtube-nocookie.com/**", lambda r: r.fulfill(body="<title>player</title>", content_type="text/html"))
+    page.locator("#play-them").click()
+    page.locator(".player").wait_for()
 
 
 @pytest.mark.browser

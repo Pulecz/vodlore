@@ -1253,6 +1253,14 @@ a.pill span { color: var(--muted); }
   .rows > li > .change:not(.done):is(:hover, :focus-visible) > .words { opacity: 1; }
   .rows > li > .change:not(.done) > svg { z-index: 1; }
 }
+@media (max-width: 640px) {      /* on a phone the pencil alone, large enough for a finger; its words are read aloud (D-258) */
+  .rows > li > .change:not(.done) { position: relative; justify-content: center; min-width: 40px; min-height: 36px; }
+  .rows > li > .change:not(.done) > .words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rows > li > .change:not(.done) > svg { width: 15px; height: 15px; }
+  .rows > li > .change[aria-expanded="true"] { border-color: var(--accent); }
+  .rows > li:has(> .said) > :is(.said, .meta, .change.done, .change-form) { order: 1; }      /* the pencil stands in the line of the time, beside "play" */
+  .rows > li:has(> .play) > .change:not(.done) { margin-left: 0; }
+}
 .change-form { flex: 1 1 100%; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; background: var(--field); border: 1px solid var(--accent); border-radius: 8px; }
 .change-fields { display: flex; flex-direction: column; gap: 10px; }
 .change-form label, #suggestions label, .list-name { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
@@ -1434,7 +1442,7 @@ input.tick { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var
   #play-note { display: none; }
   #picked { order: 3; flex: 1 1 100%; margin: 0; }
   #results .when { width: auto; }
-  #results > li > .play { margin-left: auto; min-width: 36px; min-height: 36px; }
+  #results li:has(> .said) > .play { margin-left: auto; min-width: 36px; min-height: 36px; }
 }
 
 /* ---- the Words page before a search ---- */
