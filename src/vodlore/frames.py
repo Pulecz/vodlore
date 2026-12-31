@@ -11,6 +11,8 @@ shows the picture of the stream.
 A frame of a second that is taken out or waits is not asked for and not shown, and `picture =
 false` in overrides.toml holds for it, too. The frame lies up to some minutes after its place, and where
 depends on the chapters of that day: so the second of the frame itself is asked against the cuts each time.
+
+The page of a stream shows some from all over it, too (`through`, D-243). They are no pictures of a place, so the game never asks with them.
 """
 
 import random, re, shutil, subprocess, time
@@ -28,6 +30,7 @@ AROUND = 10                       # seconds: so far a frame may be from the seco
 MAX_BYTES = 3_000_000             # a sheet has 40 to 200 KB
 SHEETS = 5_000                    # of one stream; a day has about 1,000
 BLANK = 2_500                     # bytes; a frame of one colour is smaller
+PARTS, PART = 6, 600              # a stream shows one of each of its parts, and none of them is shorter than this
 IN_A_ROW = 3                      # so many streams refused or failed one after another end the run
 SHEET = re.compile(r"https://i\.ytimg\.com/sb/[A-Za-z0-9_-]{11}/storyboard3_L[0-9]/(?:M[0-9]+|default)\.jpg\?[!-~]+")
 KEPT = re.compile(r"([A-Za-z0-9_-]{11})_([0-9]{1,9})(?:_([0-9]{1,9}))?")
@@ -89,6 +92,29 @@ def spots(conn, never=(), waiting=(), quiet=(), other=None):
     return {vid: at for vid, at in sorted(out.items()) if at}
 
 
+def through(conn, own=(), waiting=()):
+    """{video id: {second: (from, to)}} of pictures from all over a stream: one of each of its parts, from the middle of
+    it or, when that is taken out or waits, from before or after. A part that shows one of `own` = the (video id, second)
+    of own_pictures needs none. A stream in `waiting` gets them when its places do not wait any more."""
+    out, have = {}, defaultdict(list)
+    for vid, t in own:
+        have[vid].append(t)
+    for vid, dur, cuts, held in conn.execute("SELECT id, duration, cuts, held FROM videos WHERE off_site=0 AND no_picture=0 AND duration >= ? ORDER BY id", (PART,)).fetchall():
+        edge = min(OPENING, dur // 10)                                         # both ends are screens that say so
+        parts = 0 if vid in waiting else min(PARTS, max(1, int(dur - 2 * edge) // PART))
+        for i in range(parts):
+            long = (dur - 2 * edge) / parts
+            begin = edge + i * long
+            if any(begin <= t < begin + long for t in have[vid]):
+                continue
+            for share in (.5, .25, .75):
+                t = int(begin + long * share) - LONG // 2
+                if not takeout.shut_between(t - 2 * AROUND, t + LONG + 2 * AROUND, cuts, held):
+                    out.setdefault(vid, {})[t] = t, t + LONG
+                    break
+    return out
+
+
 def _asked(root):
     """{(youtube id, second): (second of the frame, file)}; None for the second of an empty file, and of one from
     before it was kept."""
@@ -124,29 +150,35 @@ def _others(folder, name, but=None):
             p.unlink(missing_ok=True)
 
 
-def ready(conn, root, found):
-    """{(video id, second): file} of those of `spots` that are here, without what the desk took off the site."""
+def ready(conn, root, found, exact=False):
+    """{(video id, second): file} of those of `spots` or `through` that are here, without what the desk took off the site.
+    `exact`: the second is that of the frame and not the one it was looked for at."""
     out = {k for k, off in guess.taken_out(root).items() if off == "site"}
-    have = {k: x for k, x in _asked(root).items() if x[1].stat().st_size and k not in out}
-    return {(vid, t): have[yid, t][1] for vid, yid, cuts, held in conn.execute("SELECT id, youtube_id, cuts, held FROM videos WHERE off_site=0 AND no_picture=0 ORDER BY id").fetchall()
+    have = {k: x for k, x in _asked(root).items() if x[1].stat().st_size and (k[0], x[0] if exact else k[1]) not in out}
+    return {(vid, have[yid, t][0] if exact else t): have[yid, t][1] for vid, yid, cuts, held in conn.execute("SELECT id, youtube_id, cuts, held FROM videos WHERE off_site=0 AND no_picture=0 ORDER BY id").fetchall()
             for t in found.get(vid, ()) if (yid, t) in have and _open(t, have[yid, t][0], cuts, held)}
 
 
-def wanted(conn, root, found):
+def wanted(conn, root, found, whole=False):
     """([(youtube id, address of a sheet, (width, height), [(file, {place on the sheet: its second}), ...]), ...], [file, ...]
     of those without a good frame) of what nobody asked about yet, the newest stream first. A picture from a
-    minute that is taken out now is asked for anew: its place may show another one."""
+    minute that is taken out now is asked for anew: its place may show another one. `whole`: a stream without good
+    frames gets one empty file for all, by which the next run knows it."""
     root, sheets, none, have = Path(root), {}, [], _asked(root)
     for vid, yid, path, cuts, held in conn.execute("SELECT id, youtube_id, info_path, cuts, held FROM videos WHERE off_site=0 AND no_picture=0 AND yt_removed_at IS NULL "
                                        "ORDER BY COALESCE(date_override, stream_date) DESC, id DESC").fetchall():
         todo = {f"{yid}_{t}": at for t, at in found.get(vid, {}).items()
                 if (yid, t) not in have or have[yid, t][1].stat().st_size and not _open(t, have[yid, t][0], cuts, held)}
-        if not todo or not pictures.YID_RE.fullmatch(yid):
+        first = whole and todo and (yid, min(found[vid]))
+        if not todo or not pictures.YID_RE.fullmatch(yid) or first in have and have[first][0] is None:
             continue
         try:
             b = board(db.read_info(archive.own_file(root, path))) if path else None
         except (OSError, ValueError):
             b = None
+        if whole and not b:
+            none.append(f"{yid}_{first[1]}")
+            continue
         for name, at in todo.items():
             if here := b and on_sheet(b, *at):
                 sheets.setdefault((yid, b["sheets"][here[0]], (b["width"], b["height"])), []).append(
@@ -195,12 +227,13 @@ def cut(sheet, size, frames, folder):
     return got
 
 
-def fetch(conn, root, found, limit=None, dry=False):
-    """Get the missing ones, `limit` sheets at most. False when the run ended early."""
-    todo, none = wanted(conn, root, found)
+def fetch(conn, root, found, limit=None, dry=False, what="places"):
+    """Get the missing ones, `limit` sheets at most. False when the run ended early. `what`: "places" of `spots`, or
+    "streams" of `through`."""
+    todo, none = wanted(conn, root, found, what == "streams")
     todo = todo[:limit]
     if dry:
-        print(f"places: {sum(len(f) for *_, f in todo)} picture(s) to get, from {len(todo)} sheet(s) of frames" + (f"; {len(none)} have none" if none else ""))
+        print(f"{what}: {sum(len(f) for *_, f in todo)} picture(s) to get, from {len(todo)} sheet(s) of frames" + (f"; {len(none)} have none" if none else ""))
         return True
     if (todo or none) and tools():
         return False
@@ -213,7 +246,7 @@ def fetch(conn, root, found, limit=None, dry=False):
     tmp, got, blank, why = folder / "sheet.part", 0, 0, ""
     refused = {}                 # {youtube id: its files, None when no answer came}; if it is only this stream shows with the next one
     with ui.progress() as bar:
-        for yid, url, size, frames in bar.track(todo, description="places"):
+        for yid, url, size, frames in bar.track(todo, description=what):
             if yid in refused:
                 if refused[yid] is not None:
                     refused[yid] += [f[0] for f in frames]
@@ -237,9 +270,9 @@ def fetch(conn, root, found, limit=None, dry=False):
                 refused = {}
             time.sleep(random.uniform(*pictures.PAUSE))
     tmp.unlink(missing_ok=True)
-    print(f"places: {got} new picture(s)" + (f", {blank + len(none)} without one" if blank or none else ""))
+    print(f"{what}: {got} new picture(s)" + (f", {blank + len(none)} without one" if blank or none else ""))
     if why:
-        ui.warn(f"places: stopped, {why}. What is here stays; the next run goes on.")
+        ui.warn(f"{what}: stopped, {why}. What is here stays; the next run goes on.")
     return not why
 
 

@@ -14,7 +14,7 @@ function makeSound(box, video, changed, broken) {
     p.playing = !audio.paused && !audio.ended;
     p.at = audio.currentTime;
     if (p.playing) p.video = video;                       // the first press may be on the bar itself
-    if (p.until != null && p.playing && p.at >= p.until) {
+    if (p.until != null && p.playing && !audio.seeking && p.at >= p.until) {      // on its way elsewhere: "seeking" below says where to
       p.until = null;
       audio.pause();
     }

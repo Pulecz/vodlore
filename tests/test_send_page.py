@@ -10,6 +10,7 @@ from tests.front import KEY, Front
 from tests.helpers import B, go, tick_all
 from tests.made_up_discord import PEOPLE
 from tests.test_browser import assert_clean, browser, page  # noqa: F401  (fixtures)
+from tests.test_corrections import crew
 from tests.test_receive import IDEA
 from tests.test_sending import Visitor
 from tests.test_way import arch, told  # noqa: F401  (fixture)
@@ -410,6 +411,7 @@ def test_the_desk_knows_the_team_and_asks_the_server(page, people, front, arch):
 def test_the_team_says_where_a_stream_was_from_the_list(people, front, arch):  # noqa: F811
     """T-119: from the list of streams to the archive, without the computer of the site."""
     root, _, conn = arch
+    crew(root, ("Ana", PEOPLE["Ana"]["id"], True))
     ana = people("Ana")
     ana.goto(front.site)
     ana.wait_for_selector("#videos > li")
@@ -452,6 +454,7 @@ def test_the_team_says_where_a_stream_was_from_the_list(people, front, arch):  #
 
 def test_a_visitor_says_it_beside_the_player_and_the_team_reads_it_in_words(people, front, arch):  # noqa: F811
     root, _, conn = arch
+    crew(root, ("Ana", PEOPLE["Ana"]["id"], True))
     ben, ana = people("Ben"), people("Ana")
     ben.route("https://www.youtube-nocookie.com/**", lambda r: r.fulfill(body="<p>video</p>", content_type="text/html"))
     ben.goto(front.site)

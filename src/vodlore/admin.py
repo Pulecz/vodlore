@@ -291,10 +291,10 @@ class Desk:
         saved = self.write_fixes(yid, drop, new)["id"] if [fixes.one(e) for e in drop] != new else None
         return self.subs(yid) | {"saved": saved}
 
-    def write_fixes(self, yid, drop, new, by="", answer=None):
+    def write_fixes(self, yid, drop, new, by="", **how):
         what = "; ".join(f"\"{f.was}\" is now \"{f.now}\"" if f.now else f"nobody said \"{f.was}\"" for f in new) or "as the captions have it"
         return self.edits.make(f"Subtitle: {_short(what)}, in {self._title(yid)}{by}", [("fix", _fixes(yid), drop, [fixes.entry(f) for f in new])],
-                               index=True, answer=answer)
+                               index=True, **how)
 
     def forget(self, asked):
         yid, want = _yid(asked), (asked.get("at"), asked.get("was"))
@@ -424,10 +424,10 @@ class Desk:
         text = edits._text(self.root / geo.DIR / slug / geo.HAND_LINES)
         return {e["day"]: e for e in edits.KINDS["line"].entries(text or "")}
 
-    def _map(self, slug, what, changes, answer=None):
+    def _map(self, slug, what, changes, **how):
         """Write a change of the map and let the database read it, so the page can say what
         visitors will see."""
-        item = self.edits.make(what, changes, answer=answer)
+        item = self.edits.make(what, changes, **how)
         return self.trip(slug, self.reread()) | {"saved": item["id"]}
 
     def reread(self):
@@ -469,7 +469,7 @@ class Desk:
             return self.trip(slug)
         return self._map(slug, what, [("line", f"{geo.DIR}/{slug}/{geo.HAND_LINES}", [old] if old else [], new)])
 
-    def place(self, asked, by="", answer=None):
+    def place(self, asked, by="", **how):
         """Add, change, hide or take away a place, or say whether somebody slept there. `ref` says
         which: {"own": its block}, or the name and position that a file gave it."""
         slug, ref, do = asked.get("trip"), asked.get("ref"), asked.get("do")
@@ -505,7 +505,7 @@ class Desk:
         if old == new:
             return self.trip(slug)
         return self._map(slug, f"{what}, on the map of {_short(title)}{by}",
-                         [("place", f"{geo.DIR}/{slug}/{geo.HAND_PLACES}", [old] if old else [], [new] if new else [])], answer)
+                         [("place", f"{geo.DIR}/{slug}/{geo.HAND_PLACES}", [old] if old else [], [new] if new else [])], **how)
 
     def private(self, asked):
         """A private place: inside its circle nothing shows, on no trip and no day (D-123)."""
@@ -808,6 +808,8 @@ class Handler(door.Handler):
             return lambda: d.idealist.list(query), False
         if name == "team":
             return d.teamlist.list, True
+        if kind == "team" and team.NUMBER.fullmatch(rest):
+            return lambda: d.teamlist.changes(rest), False
         if name == "news":
             return d.newslist.list, False
         if name == "feedback":
@@ -833,7 +835,7 @@ class Handler(door.Handler):
         do = do or {n: getattr(d.years, n) for n in ("pick", "word")}.get(name)
         do = do or {n: getattr(d.where, n) for n in ("rights", "goal", "own", "never", "nobody", "towns")}.get(name)
         do = do or {"named": d.townless.named, "town": d.townless.put, "differ": d.differences.answer, "said": d.questions.said, "later": d.questions.later}.get(name)
-        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "game-picture": d.gamelist.picture, "person": d.teamlist.person, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away, "heard": d.teamlist.feedback, "news-put": d.newslist.put}.get(name)
+        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "game-picture": d.gamelist.picture, "person": d.teamlist.person, "team-back": d.teamlist.back, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away, "heard": d.teamlist.feedback, "news-put": d.newslist.put}.get(name)
         do = do or {"tick": d.checklist.tick, "letread": d.happened.start, "noline": d.happened.refuse}.get(name)
         return do and (lambda: do(asked))
 

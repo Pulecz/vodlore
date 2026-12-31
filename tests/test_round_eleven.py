@@ -46,7 +46,7 @@ def test_two_words_in_one_line_are_one_line(page, talk_site):  # noqa: F811
         more.first.click()
         page.wait_for_function("(n) => document.querySelectorAll('#results > li').length > n || !document.querySelector('#more button')", arg=shown)
     rows = page.evaluate("""() => [...document.querySelectorAll('#results > li')].map((li) => {
-      const [, yid, t] = li.querySelector('a.at').href.match(/youtu\\.be\\/([^?]+)(?:\\?t=(\\d+))?/); return [yid, Number(t || 0), li.querySelectorAll('mark').length]; })""")
+      const [, yid, t] = li.querySelector('a.at').href.match(/v=([^&]+)(?:&t=(\\d+))?/); return [yid, Number(t || 0), li.querySelectorAll('mark').length]; })""")
     assert len(rows) < times and max(n for *_, n in rows) > 1, "some lines hold both"
     for (yid, t, _), (other, before, _) in zip(rows, rows[1:]):
         assert yid != other or t - before >= 1, "no line stands in the one above it"

@@ -153,7 +153,7 @@ def test_a_filter_brings_the_list_up(page, talk_site):  # noqa: F811
 
 
 def test_three_moments_for_somebody_new(page, moment_site, year_site):  # noqa: F811
-    """The chosen ones first, then the newest; a stream only once; never one that has gone from YouTube."""
+    """The chosen ones first, then others by chance (D-238); a stream only once; never one that has gone from YouTube."""
     goto(page, moment_site, "index.html")
     box = page.locator("#newcomer")
     box.wait_for()
@@ -165,12 +165,12 @@ def test_three_moments_for_somebody_new(page, moment_site, year_site):  # noqa: 
     goto(page, year_site, "index.html")
     box.wait_for()
     assert box.locator("h2").inner_text() == "Moments worth a look"
-    assert box.locator(".best-one strong").all_inner_texts() == ["The tree falls", "Last wave", "First wave"]
+    assert sorted(box.locator(".best-one strong").all_inner_texts()) == ["First wave", "Last wave", "The tree falls"]
     gone = page.evaluate("fetch('data/moments.json').then((r) => r.json()).then((l) => l.find((m) => m.title === 'Last wave').v)")
     altered(page, year_site, "videos", lambda v: v | {str(gone): v[str(gone)] | {"rm": 1}})
     goto(page, year_site, "index.html")
     box.wait_for()
-    assert box.locator(".best-one strong").all_inner_texts() == ["The tree falls", "First wave"]
+    assert sorted(box.locator(".best-one strong").all_inner_texts()) == ["First wave", "The tree falls"]
     page.locator("#videos > li").first.wait_for()
 
 
@@ -224,7 +224,7 @@ def test_the_doors(page, year_site, trip_site):  # noqa: F811
     assert names[0] == "2025" and names[-2:] == ["Which country is this?", "Shop <b>"] and len(names) == (4 if trips and trips["trips"] else 3)
     assert [doors.first.locator("a").nth(n).get_attribute("href") for n in (0, 1)] == ["year.html?y=2025", "year.html?y=2025&show=1"]
     assert re.fullmatch(r"\d+ days live, \d+ countr(y|ies)\. Show it", doors.first.locator(".side-meta").inner_text())
-    assert doors.nth(len(names) - 2).locator(".side-meta").inner_text() == "ten pictures a day, tap the globe"
+    assert doors.nth(len(names) - 2).locator(".side-meta").inner_text().split("\n") == ["ten pictures a day, tap the globe", "New ones in 12:00:00"]
     away = doors.last.locator("a")
     assert (away.get_attribute("target"), away.get_attribute("rel")) == ("_blank", "noopener noreferrer")
     shots = [x.get_attribute("src") for x in page.locator("#videos > li:first-child .pic img, .door:not(:last-child) img").all()]

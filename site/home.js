@@ -403,8 +403,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       byId("try").hidden = !some.length;
     }
     const good = moments.filter((m) => videos[m.v] && !videos[m.v].rm), of = new Map();
-    const newestFirst = [...good].sort((a, b) => (videos[b.v].date || "").localeCompare(videos[a.v].date || ""));
-    for (const m of [...good.filter((x) => x.start), ...newestFirst]) if (of.size < STARTS && !of.has(m.v)) of.set(m.v, m);
+    for (const m of [...shuffled(good.filter((x) => x.start)), ...shuffled(good)]) if (of.size < STARTS && !of.has(m.v)) of.set(m.v, m);
     if (!of.size) return;
     const box = byId("newcomer");
     box.querySelector("h2").textContent = say(good.some((m) => m.start) ? "New here? Start with one of these" : "Moments worth a look");
@@ -494,7 +493,9 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
 
   function gameDoor() {
     if (features.guess === false || !meta.guess) return null;
-    return door("guess.html", plainPicture("globe.jpg"), say("Which country is this?"), [say("ten pictures a day"), [`, ${say(meta.satellite_tiles ? "tap the globe" : "tap the map")}`]]);
+    const left = elem("span", "next-game");
+    countDown(nextGame(Date.now()), (time) => { left.textContent = say("New ones in {time}", { time }); }, () => { left.textContent = say("The next ten are here."); });
+    return door("guess.html", plainPicture("globe.jpg"), say("Which country is this?"), [say("ten pictures a day"), [`, ${say(meta.satellite_tiles ? "tap the globe" : "tap the map")}`], left]);
   }
 
   function nothing() {

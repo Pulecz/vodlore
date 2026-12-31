@@ -408,7 +408,7 @@ def test_home_shows_a_picture_of_each_stream_when_it_comes_near(page, talk_site)
     rows = page.locator("#videos > li")
     assert rows.count() == 48 and rows.locator(".pic").count() == 48 and rows.locator(".pic img").count() == 44
     first = rows.first.locator(".pic")
-    assert first.inner_text() == "1:00:00" and first.get_attribute("href").endswith("/T0000000044?t=0"), "the newest one"
+    assert first.inner_text() == "1:00:00" and first.get_attribute("href") == "stream.html?v=T0000000044", "the newest one"
     page.wait_for_function("document.querySelector('.pic img').complete")
     asked = {u for u in page.log["requests"] if "/data/pictures/" in u}
     assert asked and len(asked) < 35
@@ -469,7 +469,7 @@ def test_on_this_day_and_the_feed(page, talk_site):
     assert box.locator(".when").all_inner_texts() == ["2024", "2020", "2016", "2012"], "not this year, not more than four"
     names = box.locator("a").all_inner_texts()
     assert len(names) == 4 and names[0].endswith("of 2024")
-    assert box.locator("a").first.get_attribute("href").startswith("https://youtu.be/")
+    assert box.locator("a").first.get_attribute("href").startswith("stream.html?v=")
     page.select_option("#f-year", "2020")
     assert box.is_hidden() and page.locator("#feed").is_visible()
     page.locator("#f-clear").click()
@@ -828,7 +828,7 @@ def test_words_on_the_route_places_the_moments(page, trip_site):
     link.wait_for()                                      # filled by the toggle event
     assert link.all_inner_texts() == ["0:00:10"]
     assert "on" in page.locator("#route .dot", has_text="Intro").get_attribute("class")
-    assert link.get_attribute("href").endswith(f"{A}?t=10")
+    assert link.get_attribute("href").endswith(f"{A}&t=10")
     assert page.locator("#route .spot:has([open]) > a").get_attribute("href") == "map.html?c=trip1&d=1&q=hello"
     large = page.locator("#route .to-map")
     assert large.get_attribute("href") == "map.html?c=trip1&q=hello" and large.bounding_box()["y"] < page.locator("#route .spots").bounding_box()["y"]
@@ -1032,7 +1032,7 @@ def test_map_draws_the_route_and_opens_a_moment(page, trip_site):
     assert pop.locator(".place-name").inner_text() == "Intro"
     link = pop.locator("a")
     assert (link.inner_text(), link.get_attribute("href"), link.get_attribute("target")) == (
-        "Open at 0:00:05", f"https://youtu.be/{A}?t=5", "_blank")
+        "Open at 0:00:05", f"stream.html?v={A}&t=5", None)
     pop.get_by_role("button", name="Words said here").click()
     page.wait_for_function("document.querySelector('.place-said').textContent.length > 0")
     assert "hello world hello again" in pop.locator(".place-said").inner_text()
@@ -1071,7 +1071,7 @@ def test_a_word_on_the_big_map(page, trip_site):
     card = page.locator(".maplibregl-popup .place")
     card.wait_for()
     assert card.locator(".place-name").inner_text() == "Intro" and card.locator("mark").all_inner_texts() == ["hello", "hello"][:card.locator("mark").count()]
-    assert card.locator(".at").get_attribute("href").endswith(f"{A}?t=10")
+    assert card.locator(".at").get_attribute("href").endswith(f"{A}&t=10")
     box.locator(".plot button").first.click()
     page.wait_for_function("location.search === '?c=trip1&d=1&q=hello'")
     assert box.locator(".plot button").first.get_attribute("aria-pressed") == "true"
@@ -1434,7 +1434,7 @@ def test_the_own_count_stands_above_what_was_found(page, tmp_path):
         map_ready(page)
         assert page.inner_text("#days .land-head").split("\n") == ["5", "countries", "95 to go"]
         said = page.get_by_role("link", name="the streamer's own count, 5 March 2024")
-        assert said.get_attribute("href") == f"https://youtu.be/{B}?t=3"
+        assert said.get_attribute("href") == f"stream.html?v={B}&t=3"
         page.get_by_text("In numbers").click()
         assert "5 of 100 countries, the goal" in page.inner_text("#days")
         text = page.inner_text("#days")
@@ -1597,7 +1597,11 @@ def moment_site(tmp_path_factory):
         yield s
 
 
+AS_WRITTEN = "Math.random = () => .999999;"        # chance leaves the order of the file
+
+
 def test_moments_page_filters_by_tag_and_trip(page, moment_site):
+    page.add_init_script(AS_WRITTEN)
     goto(page, moment_site, "index.html")
     page.get_by_role("link", name="All moments").click()
     page.locator("#cards .card").first.wait_for()
@@ -1631,6 +1635,7 @@ def test_moments_page_filters_by_tag_and_trip(page, moment_site):
 
 
 def test_a_moment_plays_from_its_picture(page, moment_site):
+    page.add_init_script(AS_WRITTEN)
     """D-209: the press asks YouTube for that second, on a phone as well, where the picture has the whole width."""
     page.route("**://*.youtube-nocookie.com/**", lambda r: r.fulfill(content_type="text/html", body="<title>player</title>"))
     page.set_viewport_size({"width": 390, "height": 800})
@@ -1642,18 +1647,20 @@ def test_a_moment_plays_from_its_picture(page, moment_site):
     assert_clean(page)
     page.get_by_role("button", name="Play here: The wrong bus, 0:00:03").click()
     assert re.search(rf"embed/{B}\?autoplay=1&start=3$", page.locator(".player iframe").get_attribute("src"))
-    assert page.locator(".player").get_by_role("link", name="Open in a new tab").get_attribute("href") == f"https://youtu.be/{B}?t=3"
+    assert page.locator(".player").get_by_role("link", name="Open on YouTube").get_attribute("href") == f"https://youtu.be/{B}?t=3"
+    assert page.locator(".player").get_by_role("link", name="The whole stream").get_attribute("href") == f"stream.html?v={B}&t=3"
     assert page.locator(".player").get_by_role("button", name="Suggest this moment").count() == 0, "it is chosen already"
     page.keyboard.press("Escape")
     altered(page, moment_site, "meta", lambda m: m | {"features": {"play_here": False}})
     goto(page, moment_site, "moments.html")
     page.locator("#cards .card").first.wait_for()
     link = page.locator("#cards a.play-pic").first
-    assert link.get_attribute("href") == f"https://youtu.be/{B}?t=3" and "plays here" not in page.inner_text("#how-it-plays")
+    assert link.get_attribute("href") == f"stream.html?v={B}&t=3" and "plays here" not in page.inner_text("#how-it-plays")
     assert page.log["errors"] == []
 
 
 def test_a_moment_names_its_country(page, world_site):
+    page.add_init_script(AS_WRITTEN)
     """Where no trip says where it was: from the countries of its stream."""
     page.route("**/data/moments.json", lambda r: r.fulfill(json=[{"v": 1, "t": 5, "title": "By the river", "len": 20}, {"v": 2, "t": 5, "title": "Up the hill", "len": 20}]))
     altered(page, world_site, "meta", lambda m: m | {"moments": 2})
@@ -1743,7 +1750,7 @@ def test_trip_page_tells_one_trip(page, told_site):
     assert box.locator(".side-head .side-meta").inner_text() == "3 of 6, one failed, 2 not finished"
     rows = page.locator(".challenge")
     assert rows.count() == 5 and rows.nth(0).locator(".side-meta").inner_text() == "Day 1. The keeper said yes."
-    assert rows.nth(0).get_by_role("link", name="Open at 0:20:00").get_attribute("href").endswith("/loop0000001?t=1200")
+    assert rows.nth(0).get_by_role("link", name="Open at 0:20:00").get_attribute("href") == "stream.html?v=loop0000001&t=1200"
     assert [r.split("\n")[1] for r in rows.all_inner_texts()[:3]] == ["done", "not finished", "failed"]
     assert "470 of 500 km" in rows.nth(1).inner_text()
     share = rows.nth(1).locator(".part-bar").evaluate("(e) => e.firstChild.offsetWidth / e.offsetWidth")
@@ -1773,7 +1780,7 @@ def test_trip_page_opens_on_the_first_day_and_steps_through_the_others(page, tol
     assert one.locator(".chapter").count() == 8
     one.get_by_role("button", name="Show 1 more").click()
     assert one.locator(".chapter").all_inner_texts() == [f"Chapter {n}" for n in range(1, 10)]
-    assert one.locator("a.at").nth(1).get_attribute("href") == "https://youtu.be/loop0000001?t=60"
+    assert one.locator("a.at").nth(1).get_attribute("href") == "stream.html?v=loop0000001&t=60"
     data = told_site["root"] / "site/data"
     assert "stalker" not in page.content() + (data / "chapters/2.json").read_text() and "stalker" in (data / "titles.json").read_text()
     bright = page.locator(".minimap .today")
@@ -2008,7 +2015,20 @@ def clip_site(tmp_path_factory):
         yield s
 
 
+def test_another_order_at_each_visit(page, clip_site):
+    """D-238: every moment is there once, and chance says which ones come first."""
+    seen = set()
+    for n in range(4):
+        goto(page, clip_site, "moments.html")
+        page.locator("#cards .card").first.wait_for()
+        names = page.locator("#cards h3").all_inner_texts()
+        assert len(names) == len(set(names)) == 10
+        seen.add((tuple(sorted(names)), *names[:4]))
+    assert len({s[0] for s in seen}) == 1 and len(seen) > 1, "the same ten; four equal beginnings are one in 10^11"
+
+
 def test_only_the_clip_that_plays_holds_a_file(page, clip_site):
+    page.add_init_script(AS_WRITTEN)
     page.add_init_script("""window.films = []; const make = document.createElement;   // also those off the page
       document.createElement = function (tag, ...rest) {
         const e = make.call(this, tag, ...rest); if (tag === 'video') window.films.push(e); return e; };""")
@@ -2204,7 +2224,7 @@ def test_chapters_that_match_show_with_their_time(page, trip_site):
     hit = row.locator(".chapters > li")
     assert hit.locator("mark").inner_text() == "int"
     assert hit.locator("a.at").inner_text() == "0:00:05"
-    assert hit.locator("a.at").get_attribute("href").endswith(f"/{A}?t=5")
+    assert hit.locator("a.at").get_attribute("href").endswith(f"={A}&t=5")
     page.fill("#f-title", "T-A")                          # its title only: no chapter listed
     assert row.count() == 1 and page.locator("#videos .chapters").count() == 0
     more = row.get_by_role("button", name="1 chapter")

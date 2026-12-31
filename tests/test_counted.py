@@ -115,7 +115,7 @@ def test_two_counters_and_a_challenge_from_the_first_press_to_the_site(page, des
     box = page.locator(".box-count", has_text="Cats petted")
     box.wait_for()
     assert "3 counted by hand" in box.inner_text() and box.locator("a.pill").all_inner_texts() == ["Day 2, 0:00:03", "Day 1, 0:00:05", "Day 1, 0:50:00"]
-    assert box.locator("a.pill").first.get_attribute("href") == f"https://youtu.be/{C}?t=3"
+    assert box.locator("a.pill").first.get_attribute("href") == f"stream.html?v={C}&t=3"
     meows = page.locator(".box-count", has_text="Meows")
     cols, one, two = (w.bounding_box() for w in (page.locator("#trip-cols"), box, meows))
     assert one["y"] >= cols["y"] + cols["height"] and one["y"] == two["y"], "side by side, under both columns"

@@ -25,9 +25,10 @@ from pathlib import Path
 
 from . import archive, db, geo as geo_mod, theme, tiles as tiles_mod, tokens as tokens_mod
 from . import achievements as achievements_mod, borders, clips as clips_mod, counters as counters_mod, landing, listen
-from . import country as country_mod, elsewhere, feed, frames, goal as goal_mod, guess, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
+from . import country as country_mod, elsewhere, feed, fixes, frames, goal as goal_mod, guess, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
 from . import news, overrides, shots, sights, stats as stats_mod, takeout, team, ui
 from . import translated, trips as trips_mod, world, year as year_mod
+from .door import Refused
 from .search import Around, read_stopwords, slugify
 from .subs import track_lang
 from .tokenizer import REV, keys
@@ -310,6 +311,9 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     own = own_pictures(conn, limit, cfg, root)
     for (vid, t), path in own.items():
         w.link(f"data/pictures/at/{vid}_{t}.jpg", path)
+    through = _through(conn, limit, cfg, root, own)
+    for (vid, t), path in through.items():
+        w.link(f"data/pictures/at/{vid}_{t}.jpg", path)
     diary = _diary(conn, limit, cfg, root, own)
     for m in diary.get("data/moments.json", ()):      # files before the list that names them
         for end in (".jpg", ".mp4") if "clip" in m else ():
@@ -318,6 +322,7 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
         w.emit(f"data/chapters/{cid}.json", dumps(_chapters_of(conn, cid, chapters)))
     for name, obj in diary.items():
         w.emit(name, dumps(obj))
+    _emit_streams(conn, w, chapters, own | through, diary.get("data/moments.json", ()), _corrected(conn, root, takeout.hotel_words(cfg)))
     if "data/places.json" in diary:
         w.emit("data/countries.geojson", dumps(places_mod.outlines({r[0] for r in diary["data/places.json"]["countries"]})))
         w.emit(world.NAME, dumps(world.small()))
@@ -368,6 +373,8 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
         meta["pictures"] = len(shown)
     if large:
         meta["large_pictures"] = len(large)
+    if through:
+        meta["through"] = len(through)            # pictures from all over the streams; for diary_pending
     if feed.address(cfg.site):
         meta["feed"] = feed.NAME
     if drawn := sum(1 for _, found in chapters if any(len(c) == 2 for c in found)):
@@ -412,6 +419,40 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     console.print(f"export: {w.wrote} file(s) written, {len(stale)} deleted, "
                   f"{len(w.generated)} tracked", soft_wrap=True)
     return w.wrote
+
+
+def _corrected(conn, root, quiet):
+    """{video: [[second, what the captions had, what stands there now], ...]}: the subtitles that the team corrected, so that
+    anybody can ask for the old words (D-241). Only the team's: the owner takes a name out of the subtitles with a correction,
+    and it would stand here. Nothing with a blocked word, and nothing of a minute that is cut or waits."""
+    from . import edits                          # it knows every file, setup.py too, and that one reads this module
+    try:
+        theirs = edits.Edits(root).team_fixes()
+    except Refused as e:                         # the subtitles are right without it, only nobody sees what stood there
+        warn(str(e))
+        return {}
+    out, blocked = {}, takeout.blocked_of(conn)
+    for vid, yid, cuts, held, carried in conn.execute("SELECT id, youtube_id, cuts, held, fixes FROM videos WHERE fixes IS NOT NULL AND off_site=0").fetchall():
+        has = json.loads(carried)
+        lost = {fixes.Fix(*f) for f in has["lost"]}
+        rows = [[f.at, f.was, f.now] for f in sorted(fixes.Fix(*x) for x in has["fixes"]) if f in theirs.get(yid, ()) and f not in lost and f.now
+                and all(takeout.clean(x, blocked) == x for x in (f.was, f.now)) and not takeout.shut(f.at, cuts, held, quiet, f.was, f.now)]
+        if rows:
+            out[vid] = rows
+    return out
+
+
+def _emit_streams(conn, w, titles, own, chosen, corrected):
+    """data/streams/<id>.json for the page of each stream (D-241): what the site shows of it anyway, in one small file. Its
+    words are in data/tokens/, and `said` says whether there are any, so that the page asks for no file that is not there."""
+    chapters, shots, best = {vid: [c[:2] for c in found] for vid, found in titles}, defaultdict(list), defaultdict(list)
+    for vid, t in own:
+        shots[vid].append(t)
+    for m in chosen:
+        best[m["v"]].append([m["t"], m["title"]])
+    for vid, said in conn.execute("SELECT id, EXISTS (SELECT 1 FROM tokens t WHERE t.video_id=v.id) FROM videos v WHERE off_site=0 ORDER BY id").fetchall():
+        found = {"chapters": chapters.get(vid), "shots": sorted(shots[vid]), "moments": sorted(best[vid]), "said": said, "fixed": corrected.get(vid)}
+        w.emit(f"data/streams/{vid}.json", dumps({k: x for k, x in found.items() if x}))
 
 
 def _chapters_of(conn, cid, titles):
@@ -466,6 +507,12 @@ def own_pictures(conn, limit, cfg, root):
     return frames.ready(conn, root, frames.spots(conn, takeout.never_random(cfg), geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), sights.moved(root))) if cfg else {}
 
 
+def _through(conn, limit, cfg, root, own):
+    """{(video, second): file} of the pictures from all over a stream, for its page alone (D-243)."""
+    found = frames.ready(conn, root, frames.through(conn, own, geo_mod.fresh(conn, limit)), exact=True) if cfg else {}
+    return {k: path for k, path in found.items() if k not in own}
+
+
 def _diary(conn, limit, cfg, root, own=None):
     """What the diary files put on the site: {file name: object}. Built the same way by the
     export and by `diary_pending`; a place waits like a route does (D-107)."""
@@ -500,9 +547,11 @@ def diary_pending(conn, site_dir, limit, cfg=None):
         meta = json.loads((Path(site_dir) / "data" / "meta.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         meta = {}
+    own = own_pictures(conn, limit, cfg, Path(site_dir).parent)
     return (meta.get("tr_rev") != translated.rev(conn)
             or [meta.get("pictures", 0), meta.get("large_pictures", 0)] != [len(pictures.ready(conn, Path(site_dir).parent, x)) for x in (pictures.DIR, pictures.LARGE)]
-            or meta.get("diary_rev") != _diary_rev(_diary(conn, limit, cfg, Path(site_dir).parent)))
+            or meta.get("through", 0) != len(_through(conn, limit, cfg, Path(site_dir).parent, own))
+            or meta.get("diary_rev") != _diary_rev(_diary(conn, limit, cfg, Path(site_dir).parent, own)))
 
 
 def _emit_singles(conn, w, trips, tiles, maps, tdir, quiet, shown, hold, site):
@@ -771,7 +820,7 @@ def _scope_matcher(conn, dirty_words, dirty_vids):
             return True                      # site shell files: always regenerated
         base = path[:-3] if path.endswith(".gz") else path
         if base in tok or base.startswith(("data/geo/", "data/tiles/", "data/clips/", "data/pictures/", "data/tr/",
-                                                 "data/chapters/", f"{country_mod.FOLDER}/")):  # every run
+                                                 "data/chapters/", "data/streams/", f"{country_mod.FOLDER}/")):  # every run
             return True
         if base.startswith(prefix):
             if base.startswith("data/words/index-") or base == "data/words/top.json":

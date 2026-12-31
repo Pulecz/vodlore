@@ -6,12 +6,12 @@ import pytest
 
 from tests.helpers import A
 from tests.test_borders import TWO, write
-from tests.test_sending import NONE, Visitor, front, yes  # noqa: F401  (fixture)
+from tests.test_sending import NONE, PEOPLE, Visitor, front, yes  # noqa: F401  (fixture)
 from tests.test_sending import arch as online  # noqa: F401  (fixture)
 from tests.test_stays import arch, chapter  # noqa: F401  (fixture)
 from tests.test_townless import lies
 from tests.test_where import days, desk, right, visits, yid  # noqa: F401  (fixture)
-from vodlore import checks, inbox, sending, suggestions, towns
+from vodlore import checks, inbox, sending, suggestions, team, towns
 from vodlore.diary import Broken
 
 WHERE = {"kind": "where", "video": yid(12), "was": ["JP"], "parts": [[0, "JP"], [1800, "KR"]], "towns": [["KR", "Busan"]]}
@@ -21,11 +21,22 @@ def text(*changes, name="Mika"):
     return suggestions.filed(name, "2026-12-30", list(changes))
 
 
-def sent(desk, *changes, stem="sent-aa"):  # noqa: F811
-    """A file as the sync writes it, after a yes of the team."""
+MIKA = "1" * 17
+
+
+def crew(root, *people):
+    """The list of the team: (name, number, trusted)."""
+    (root / team.TEAM).parent.mkdir(parents=True, exist_ok=True)
+    (root / team.TEAM).write_text("".join(f'[[person]]\nname = "{n}"\nnumber = "{i}"\n' + "trusted = true\n" * bool(t) for n, i, t in people), encoding="utf-8")
+
+
+def sent(desk, *changes, stem="sent-aa", number=MIKA, name="Mika"):  # noqa: F811
+    """A file as the sync writes it, after a yes of Mika, who is trusted unless a test said something else."""
+    if not (desk.root / team.TEAM).exists():
+        crew(desk.root, ("Mika", MIKA, True))
     folder = desk.root / suggestions.DIR
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / f"{stem}.json").write_text(json.dumps({"name": "sent by Mika", "text": text(*changes)}), encoding="utf-8")
+    (folder / f"{stem}.json").write_text(json.dumps({"name": f"sent by {name}", "text": text(*changes, name=name), "team": number}), encoding="utf-8")
 
 
 def doubt(desk):  # noqa: F811
@@ -61,7 +72,7 @@ def test_what_the_team_says_counts_at_once_with_its_undo(desk, arch):  # noqa: F
     desk.edits.undo([i["id"] for i in log])
     desk.reread_ticks()
     assert visits(root) == before and lies(conn) == {}
-    assert [f["of"] for f in desk.inbox.list()["files"]] == [2], "taken back is asked"
+    assert [f["of"] for f in desk.inbox.list()["files"]] == [2] and desk.inbox.take() == 0, "taken back is asked, and does not count again by itself"
 
 
 def test_a_file_that_was_opened_here_had_no_yes_of_the_team(desk, arch):  # noqa: F811
@@ -122,7 +133,7 @@ def test_what_can_not_be_is_only_refused(desk, arch, change, why):  # noqa: F811
 
 
 def test_a_server_that_was_taken_over_changes_a_few_and_not_all(desk, arch, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(inbox, "AT_ONCE", 3)
+    monkeypatch.setitem(inbox.AT_ONCE, "where", 3)
     sent(desk, *(WHERE | {"video": yid(n), "parts": [[0, "KR"]], "towns": None, "was": []} for n in range(11, 17)))
     assert desk.inbox.take() == 3 and sum(v == "KR" for v in visits(arch[0]).values()) == 3
 
@@ -143,12 +154,13 @@ def test_an_airport_stays_and_the_same_again_is_answered(desk, arch):  # noqa: F
 def test_from_discord_to_the_archive(front, online, capsys):  # noqa: F811
     """The team's own counts with the next sync; one of somebody else waits for a yes first."""
     root, conn = online
+    crew(root, ("Ana", PEOPLE["Ana"]["id"], True))
     change = {"kind": "where", "video": A, "was": [], "parts": [[0, "JP"]], "towns": None}
     file = json.dumps({"file": "suggestions", "version": 1, "from": "", "made": "2026-12-30", "changes": [change]})
     assert Visitor(front, "Ben").post("/send", {"file": file}) == (200, {"sent": 1})
     assert sending.sync(conn, root) == NONE | {"waiting": 1} and not (root / "data/diary/places.toml").exists()
     yes(front)
-    assert sending.tell(conn, root) and "1 correction(s) of a country or a town count now" in capsys.readouterr().out
+    assert sending.tell(conn, root) and "1 correction(s) of the team count now" in capsys.readouterr().out
     assert visits(root) == {A: "JP"}
     assert Visitor(front, "Ana").post("/send", {"file": file.replace("JP", "KR")}) == (200, {"sent": 1})
     assert sending.tell(conn, root) and "correction(s)" not in capsys.readouterr().out, "Ben said something else: the owner is asked"

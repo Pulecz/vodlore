@@ -134,7 +134,7 @@ def test_what_was_said_plays_one_line_after_another(page, kept_site):  # noqa: F
     lines = page.locator("#results > li")
     lines.first.wait_for()
     at = [int(a.get_attribute("href").split("t=")[1]) for a in page.locator("#results .at").all()]
-    streams = [a.get_attribute("href").split("/")[-1].split("?")[0] for a in page.locator("#results .at").all()]
+    streams = [a.get_attribute("href").split("v=")[1].split("&")[0] for a in page.locator("#results .at").all()]
     assert len(at) > 1 and page.inner_text("#play-note") == "8 seconds each" and asked == []
     assert not [u for u in page.log["requests"] if u.endswith(("/player.js", "/mylist.js"))], "loaded by the press"
     page.get_by_role("button", name="Play them one after another").click()
@@ -188,7 +188,7 @@ def test_lines_with_a_tick_go_into_the_list(page, kept_site):  # noqa: F811
     page.wait_for_url("**/moments.html")
     page.locator("#my-list li").nth(1).wait_for()
     assert page.locator("#my-list li").count() == 2, "no line comes twice"
-    video, t = first.split("/")[-1].split("?t=")
+    video, t = first.split("v=")[1].split("&t=")
     assert page.locator("#my-list li").first.get_attribute("data-item") == f"{video} {max(0, int(t) - 3)}"
     assert page.get_by_label("How long").first.input_value() == "8"
     page.evaluate("""(yt) => { const k = Object.keys(localStorage).find((x) => x.startsWith('list '));

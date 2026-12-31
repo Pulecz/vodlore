@@ -21,6 +21,7 @@ ABOUT = {
     "stats.html": ("Stats", "Hours live, words said and the longest streams, year by year."),
     "year.html": ("Years", "Each year in numbers: its days live, its countries and its chosen moments."),
     "trip.html": ("Trips", "Each trip or series in numbers: its days, its hours and what was said."),
+    "stream.html": ("One stream", "The video of a stream, and beside it what was said in it, line by line."),
     "moments.html": ("Moments", "Chosen moments. Each opens the video at that second."),
     "team.html": ("The team", "Where the team says yes or no to what people send."),
     "news.html": ("What's new", "What changed on this site, and what people asked for."),

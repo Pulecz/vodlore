@@ -244,7 +244,7 @@ function suggested() {
     const left = f.of - f.done;
     const box = panel(`Suggestions from ${f.from}`, [i ? null : opener("Open another file")], el("ul", { className: "list" }, ...f.changes.map((c) => suggestion(c, f.from)),
       left > f.changes.length ? el("li", { className: "muted small" }, `and ${left - f.changes.length} more, after these`) : null));
-    box.querySelector("h2").after(el("span", { className: "muted small" }, `${f.name}, ${plural(f.of, "change")}${f.done ? `, ${f.done} done` : ""}`));
+    box.querySelector("h2").after(el("span", { className: "muted small" }, `${f.name}, ${plural(f.of, "change")}${f.done ? `, ${f.done} done` : ""}${f.voice ? `. ${f.voice.name} of your team said yes${f.voice.trusted ? "" : "; you did not mark them as trusted, so it waits for you"}` : ""}`));
     return box;
   });
 }

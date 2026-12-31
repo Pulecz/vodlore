@@ -209,6 +209,22 @@ function ctxWindow(entries, starts, t, pad = 1.5, end = t) {
   return entries.slice(lo, a).map((e) => String(e[1]).trim()).join(" ").trim();
 }
 
+// The words of a stream, [[second, text], ...], as lines to read, [[second, text], ...]: a line ends at a pause, or
+// where it is long enough. The rule of subs.group_cues, so a line here is a line on the admin's desk.
+function groupLines(words, gap = 1.2, most = 10, letters = 84) {
+  const lines = [];
+  let line = null, last = 0;
+  for (const [t, raw] of words) {
+    for (const w of raw.split(/\s+/).filter(Boolean)) {
+      if (!line || t - last > gap || line.words.length >= most || line.size >= letters) lines.push(line = { t, words: [], size: 0 });
+      line.words.push(w);
+      line.size += [...w].length + 1;
+      last = t;
+    }
+  }
+  return lines.map((l) => [l.t, l.words.join(" ")]);
+}
+
 // Slide qtokens over a normalized token array -> start indices (advance by n on a hit).
 function slideMatch(tokens, qtokens) {
   const n = qtokens.length, out = [];
@@ -438,9 +454,11 @@ function countryNamer() {
 // one of UTC, so everybody has the same ten at the same time; after the last day that was drawn the first
 // one comes again.
 const DAY_MS = 86400000;
+const nextGame = (now) => (Math.floor(now / DAY_MS) + 1) * DAY_MS;
+
 function guessToday(drawn, now, days = drawn.days) {
   const today = Math.floor(now / DAY_MS), n = days.length, at = (today - Date.parse(drawn.from) / DAY_MS) % n;
-  return { day: new Date(today * DAY_MS).toISOString().slice(0, 10), next: (today + 1) * DAY_MS,
+  return { day: new Date(today * DAY_MS).toISOString().slice(0, 10), next: nextGame(now),
     ten: days[(at + n) % n].map(([id, code, seconds, place, name]) => ({ id: String(id), code, at: seconds || [], ...(place && { place, name }) })) };
 }
 
@@ -712,5 +730,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { weekHours, placePoints, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, HEAT, heatOf, arrivalsOf, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
+  module.exports = { weekHours, placePoints, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, groupLines, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, HEAT, heatOf, arrivalsOf, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, nextGame, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
 }

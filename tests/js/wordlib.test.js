@@ -364,6 +364,7 @@ test("guessToday: the ten of the day, one of UTC, and the days again after the l
   const drawn = { from: "2026-02-01", days: [[[7, "NO"], [8, "CH", [300, 1800]]], [[9, "JP"]], [[10, "KR"]]] }, at = (t) => L.guessToday(drawn, Date.parse(t));
   assert.deepEqual(at("2026-02-01T00:00:00Z"), { day: "2026-02-01", next: Date.parse("2026-02-02T00:00:00Z"), ten: [{ id: "7", code: "NO", at: [] }, { id: "8", code: "CH", at: [300, 1800] }] });
   assert.equal(at("2026-02-01T23:59:59Z").ten[0].id, "7");
+  for (const t of ["2026-02-01T00:00:00Z", "2026-02-01T23:59:59Z"]) assert.equal(L.nextGame(Date.parse(t)), Date.parse("2026-02-02T00:00:00Z"));
   assert.equal(at("2026-02-02T08:59:59+09:00").ten[0].id, "7", "in Seoul it is the next day already");
   assert.equal(at("2026-02-03T12:00:00Z").ten[0].id, "10");
   assert.deepEqual([at("2026-02-04T12:00:00Z").ten[0].id, at("2026-02-04T12:00:00Z").day], ["7", "2026-02-04"]);
@@ -433,4 +434,10 @@ test("guessSign: each border has the sign of the better side", () => {
   assert.deepEqual(signs, [best, fire, fire, stars, stars, smile, smile, rain, rain, ice, ice]);
   assert.deepEqual(L.guessLines([100, 7, 70, 25, 50, 91]), [`100${best} 7${ice} 70${stars} 25${rain} 50${smile}`, `91${fire}`]);
   assert.deepEqual(L.guessLines([]), []);
+});
+
+test("groupLines: a line ends where it ends on the command line, by one shared fixture (subs.group_cues)", () => {
+  const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/lines_parity.json"), "utf8"));
+  assert.ok(cases.length > 5);
+  for (const c of cases) assert.deepEqual(L.groupLines(c.words), c.lines, c.what);
 });

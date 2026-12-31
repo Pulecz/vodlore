@@ -256,6 +256,88 @@ footer { padding: 16px; text-align: center; font-size: 12px; color: var(--muted)
   border-radius: 2px; background: var(--cal-0); box-shadow: inset 0 0 0 2px var(--trip);
 }
 
+/* ---- one stream: its video, and what was said beside it ---- */
+#stream { width: 100%; max-width: 1760px; margin: 0 auto; padding: 16px; }
+#stream-page { display: grid; grid-template: "video words" auto "name words" auto "about words" auto "chapters words" 1fr / minmax(0, 1fr) clamp(380px, 32vw, 560px); gap: 12px 20px; align-items: start; }
+#stream-page :is(h2, h3, p, ol, ul, dl, dd) { margin: 0; }
+#stream-page :is(ol, ul) { padding: 0; list-style: none; }
+#stream-video { grid-area: video; position: relative; aspect-ratio: 16 / 9; max-height: calc(100vh - 190px); overflow: hidden; border-radius: 8px; background: var(--space); }
+#stream-video iframe { display: block; width: 100%; height: 100%; border: 0; }
+#stream-video .poster { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; display: grid; place-items: center; background: none; color: var(--on-space); }
+.poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+div.poster img { opacity: .35; }
+.poster .do-it { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 16px; font-weight: 600; box-shadow: 0 2px 16px var(--space); }
+.poster p { position: relative; padding: 12px 18px; border-radius: 8px; background: color-mix(in srgb, var(--space) 80%, transparent); }
+.poster p a { color: inherit; text-decoration: underline; margin-right: 10px; }
+#stream-name { grid-area: name; }
+#stream-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+#stream-head h2 { font-size: 21px; line-height: 1.3; overflow-wrap: anywhere; }
+#stream-beside { flex: none; display: flex; gap: 6px; }
+#stream-beside a { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 6px; color: var(--fg); }
+#stream-tabs { display: none; }
+#stream-about { grid-area: about; display: flex; flex-direction: column; gap: 12px; }
+#stream-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: 14px; }
+#stream-facts dt { color: var(--muted); }
+#stream-do { display: flex; flex-wrap: wrap; gap: 8px; }
+#stream-do > :is(a, button) { padding: 5px 12px; min-height: 32px; border: 1px solid var(--line); border-radius: 6px; background: var(--field); color: var(--fg); font-size: 13px; line-height: 20px; }
+#stream-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.shot { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: var(--field); }
+.shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.shot:hover img { filter: brightness(1.12); }
+.link { padding: 0; border: 0; background: none; color: var(--accent); font-variant-numeric: tabular-nums; text-align: left; }
+.link:not(.shot):hover { text-decoration: underline; }
+#stream-chapters { grid-area: chapters; }
+#stream-chapters > h3 { font-size: 15px; margin-bottom: 6px; }
+#stream-parts { columns: 300px; column-gap: 24px; font-size: 14px; }
+#stream-parts li { display: flex; gap: 10px; padding: 3px 6px; border-radius: 4px; break-inside: avoid; }
+#stream-parts .at { flex: none; width: 58px; }
+#stream-parts [aria-current] { background: var(--field); box-shadow: inset 2px 0 0 var(--accent); }
+#stream-words { grid-area: words; position: sticky; top: 64px; height: calc(100vh - 80px); height: calc(100dvh - 80px); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+#stream-find { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px; border-bottom: 1px solid var(--line); }
+#stream-q { flex: 1; min-width: 0; padding: 7px 10px; font-size: 14px; }
+#stream-hits { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#stream-find button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; transform: rotate(90deg); }
+#stream-lines { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0 40vh; font-size: 14.5px; line-height: 1.5; }
+#stream-lines > p { padding: 12px; }
+.lines { content-visibility: auto; }
+.lines h3 { position: sticky; top: 0; z-index: 1; padding: 10px 12px 4px; background: var(--panel); font-size: 13px; color: var(--muted); }
+.lines li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 2px 12px; cursor: pointer; }
+.lines .at { flex: none; width: 58px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: left; }
+.lines .words { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lines li:hover { background: var(--field); }
+.lines [aria-current] { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.lines [aria-current] .at { color: var(--fg); }
+.lines .hit.on { background: color-mix(in srgb, var(--mark) 35%, transparent); }
+.lines .tools { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 6px 68px; }
+.lines .change-form { cursor: default; margin: 0 0 8px; }
+.lines .tr-line { flex: 1 1 100%; padding-left: 68px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.lines :is(.tools, .change-form) { order: 1; }          /* below the translation of the line */
+#stream-follow { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 9px 18px; box-shadow: 0 2px 14px var(--space); }
+@media (max-width: 899px) {      /* the video stays on top, below it one of three lists */
+  .one-stream header { position: static; }
+  #stream { padding: 0 0 16px; }
+  #stream-page { display: flex; flex-direction: column; gap: 0; align-items: stretch; }
+  #stream-video { position: sticky; top: 0; z-index: 2; width: 100%; max-height: none; border-radius: 0; }
+  #stream-name { order: 1; padding: 10px 12px; }
+  #stream-head h2 { font-size: 17px; }
+  #stream-tabs { order: 2; position: sticky; top: 56.25vw; z-index: 2; display: flex; background: var(--panel); border-block: 1px solid var(--line); }
+  #stream-tabs button { flex: 1; min-height: 44px; padding: 0 6px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; color: var(--muted); font-size: 14px; }
+  #stream-tabs [aria-pressed="true"] { border-color: var(--accent); color: var(--fg); }
+  #stream-page > :is(#stream-about, #stream-chapters, #stream-words) { order: 3; display: none; }
+  #stream-page[data-tab="about"] > #stream-about { display: flex; padding: 12px; }
+  #stream-page[data-tab="chapters"] > #stream-chapters { display: block; padding: 8px 6px; }
+  #stream-chapters > h3 { display: none; }
+  #stream-page[data-tab="words"] > #stream-words { display: block; position: static; height: auto; border: 0; border-radius: 0; background: none; overflow: visible; }
+  #stream-parts { columns: auto; font-size: 15px; }
+  #stream-parts li { padding: 9px 6px; }
+  #stream-lines { overflow: visible; padding-bottom: 60vh; font-size: 16px; }
+  .lines h3 { position: static; background: none; }
+  .lines li { padding: 5px 12px; }
+  .lines .tools { padding-left: 0; }
+  .lines .tools button { min-height: 34px; padding: 4px 10px; font-size: 13px; }
+  #stream-follow { position: fixed; bottom: 16px; }
+}
+
 /* ---- the game: which country is this? ---- */
 #guess-page :is(h2, p) { margin: 0; }
 #guess-page .quiet { font-size: 13px; color: var(--muted); }
@@ -276,7 +358,9 @@ body.guessing { height: 100vh; height: 100dvh; min-height: 460px; }             
 .cross { display: none; position: absolute; z-index: 1; width: 34px; height: 34px; margin: -17px; pointer-events: none; background: linear-gradient(var(--on-space), var(--on-space)) 50% / 2px 100% no-repeat, linear-gradient(var(--on-space), var(--on-space)) 50% / 100% 2px no-repeat; mix-blend-mode: difference; }
 #guess-map:focus-visible .cross { display: block; }
 #guess-map:focus-visible { outline-offset: -3px; }
-#guess-panel { z-index: 1; flex: none; width: 470px; max-width: 46%; max-height: calc(100% - 48px); margin: 24px 0 24px 24px; padding: 14px 16px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; background: color-mix(in srgb, var(--bg) 97%, transparent); }
+/* as wide as the height of the screen lets its pictures be, and the globe keeps its room beside it; 34 px are its edges.
+   The files are 320 px wide, so more than 800 px would show nothing but blur */
+#guess-panel { --high: calc((100vh - 262px) / .86 + 34px); --beside: calc(100vw - 100vh); z-index: 1; flex: none; width: clamp(470px, min(var(--high), var(--beside)), 834px); max-width: 46%; max-height: calc(100% - 48px); margin: 24px 0 24px 24px; padding: 14px 16px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; background: color-mix(in srgb, var(--bg) 97%, transparent); }
 #guess-head, #guess-row, #guess-ask { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; }
 #guess-head h2 { font-size: 23px; line-height: 1.3; }
 #guess-head .quiet { flex: none; }
@@ -290,11 +374,31 @@ body.guessing { height: 100vh; height: 100dvh; min-height: 460px; }             
 #guess-picture { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 #guess-picture > * { display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: var(--field); }
 #guess-picture > :first-child, #guess-picture > :nth-child(2):last-child { grid-column: 1 / -1; }
-#guess-picture:has(> :nth-child(2):last-child) > * { aspect-ratio: 2.15; }
+#guess-picture:has(> :nth-child(2):last-child) > * { aspect-ratio: 2.35; max-height: calc((100vh - 272px) / 2); }         /* two are as high as one and its two small ones */
+@media (min-width: 721px) and (max-height: 800px) and (min-aspect-ratio: 9 / 5) {      /* a low, wide screen: smaller small ones, and a larger large one */
+  #guess-panel { --high: calc((100vh - 262px) / .76 + 34px); }
+  #guess-picture:has(> :nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 #guess-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
 #guess-picture > :hover img { filter: brightness(1.12); }
 #guess-picture > :first-child img { filter: none; }
+#guess-picture > * { position: relative; cursor: pointer; }
+#guess-picture > :first-child { cursor: zoom-in; }
+.whole-sign { position: absolute; right: 8px; bottom: 8px; display: none; padding: 6px; border-radius: 6px; background: color-mix(in srgb, var(--space) 70%, transparent); color: var(--on-space); }
+#guess-picture > :first-child .whole-sign { display: grid; }
+.whole-sign svg { width: 16px; height: 16px; }
+.guess-whole { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: var(--space); color: var(--on-space); }
+.whole-pane { display: flex; width: 100%; height: 100%; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; cursor: zoom-out; }
+.whole-pane img { flex: none; margin: auto; width: min(100vw, 100vh * 16 / 9); aspect-ratio: 16 / 9; object-fit: contain; }
+@media (orientation: portrait) { .whole-pane img { width: min(200vw, 100vh * 16 / 9); } }
+.guess-whole button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font-size: 24px; }
+.guess-whole button:hover { background: color-mix(in srgb, var(--on-space) 20%, transparent); }
+.whole-close, .whole-foot { position: absolute; border-radius: 8px; background: color-mix(in srgb, var(--space) 70%, transparent) !important; }
+.whole-close { top: 12px; right: 12px; }
+.whole-foot { left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; }
+.whole-foot:empty { display: none; }
 .told #guess-picture > :not(:first-child) { display: none; }
+@media (min-width: 721px) { .globe.told #guess-picture > :first-child { max-height: max(120px, 100vh - 410px); } }       /* nothing of the answer lies below the screen */
 #guess-ask { min-height: 44px; }
 #guess-sure { flex: none; min-height: 44px; padding: 8px 20px; }
 .has-pin #guess-how { display: none; }
@@ -347,6 +451,8 @@ body.guessing { height: 100vh; height: 100dvh; min-height: 460px; }             
 #guess-second[hidden] { display: none; }
 #guess-second .do-it { min-height: 44px; padding: 10px 20px; font-size: 15px; }
 #guess-share { display: flex; flex-direction: column; gap: 14px; }
+#guess-next strong { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.next-game { display: block; font-variant-numeric: tabular-nums; }
 #guess-line { background: var(--field); line-height: 1.7; overflow-wrap: anywhere; white-space: pre-line; }
 #guess-copy, #guess-end textarea { min-height: 44px; width: 100%; font-size: 15px; }
 #guess-end textarea { min-height: 130px; }
@@ -404,6 +510,8 @@ body.guessing { height: 100vh; height: 100dvh; min-height: 460px; }             
   .globe.small-pictures #guess-view { align-self: flex-start; max-width: calc(100% - 24px); }
   .globe.small-pictures #guess-picture { position: static; margin-top: 8px; }
   .globe.small-pictures #guess-picture > :nth-child(n) { display: block; flex: 0 1 auto; width: auto; height: 56px; }
+  #guess-picture > :nth-child(n) .whole-sign { display: grid; }
+  .globe.small-pictures #guess-picture > :nth-child(n) .whole-sign { display: none; }
   .globe.small-pictures #guess-larger { position: absolute; inset: 8px 0 0; display: grid; place-items: end; padding: 3px; border: 0; background: none; }
   #guess-larger svg { box-sizing: content-box; padding: 4px; border-radius: 4px; background: var(--panel); }
   .globe #guess-ask { order: 3; margin: auto 12px 4px; justify-content: center; pointer-events: none; }

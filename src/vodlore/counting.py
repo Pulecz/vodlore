@@ -170,7 +170,7 @@ class Counting:
             cid = f"{base}-{n}"
         return cid
 
-    def count(self, asked, by="", answer=None):
+    def count(self, asked, by="", **how):
         """Somebody looked at a place: it counts, or not. `away`: the answer is taken back. The
         database hears of it with the next index or export: these presses follow each other fast."""
         from .admin import _number, _short, _yid
@@ -189,7 +189,7 @@ class Counting:
         where = f"{moments.clock(t)} of {self.desk._title(yid)}"
         what = f"Not counted any more: \"{_short(c['name'])}\", {where}" if not new else f"Counted: \"{_short(c['name'])}\", {where}" if asked.get("yes") else (
             f"Does not count: \"{_short(c['name'])}\", {where}")
-        item = self.desk.edits.make(what + by, [("count", path, old, new)], answer=answer)
+        item = self.desk.edits.make(what + by, [("count", path, old, new)], **how)
         return {"saved": item["id"], **self.of_stream(yid)}
 
     def _may_count(self, c, yid, t):
@@ -206,7 +206,7 @@ class Counting:
 
     # --- challenges ------------------------------------------------------------------------------
 
-    def challenge(self, asked, by="", answer=None):
+    def challenge(self, asked, by="", **how):
         """Write a challenge, change it (`ref`: its block in the file), or take it away."""
         from .admin import _short
         _, text = self._read(recap)
@@ -222,8 +222,8 @@ class Counting:
             return self.list() | {"saved": None}
         what = f"{'Challenge changed' if ref else 'New challenge'}: \"{_short(new['title'])}\"{by}"
         changes = [("challenge", path, [ref] if ref else [], [new])]
-        if answer:
-            return self.desk.edits.make(what, changes, answer=answer)
+        if how:
+            return self.desk.edits.make(what, changes, **how)
         return self._made(what, changes)
 
     def checked(self, asked):

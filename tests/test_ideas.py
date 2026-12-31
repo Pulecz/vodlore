@@ -273,7 +273,7 @@ def test_a_country_that_was_visited_has_them_beside_its_places(page, arch):  # n
         goto(page, site, "country.html?c=JP")
         side = page.locator("aside .ideas li")
         assert "Done: 5 March 2024" in side.inner_text() and "an idea of Ana" in side.inner_text()
-        assert side.get_by_role("link", name="Done: 5 March 2024").get_attribute("href") == LINK
+        assert side.get_by_role("link", name="Done: 5 March 2024").get_attribute("href") == f"stream.html?v={B}&t=65"
         assert page.locator(".own-name").count() == 0
         page.wait_for_load_state("networkidle")
         assert_clean(page)

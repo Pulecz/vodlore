@@ -267,7 +267,7 @@ class Where:
         with self.desk.db() as conn:
             return {y: (vid, date, title) for vid, y, date, title in conn.execute(f"SELECT id, youtube_id, {EFF_DATE}, {EFF_TITLE} FROM videos")}
 
-    def _answer(self, asked, who, about, settles=None, by="", answer=None):
+    def _answer(self, asked, who, about, settles=None, by="", answer=None, group=GROUP, **how):
         """Writes one answer; -> the id of its change, None when all of it was said before. `parts` of it, for one
         stream: [[second or None, code], ...], in which country from when on; None: nobody knows it to the second. `settles`: keys
         of questions of the other list that it answers. `by`, `answer`: the person who sent it, and what it answers (inbox.py)."""
@@ -342,7 +342,7 @@ class Where:
         # a town out of the other list that was not there: that list does not ask for it again
         what += by
         other = [answer] * bool(answer) + [compare.asked_of(e["video"], "town", f"{e['name']} {e['country']}") for e in out if e.get("from") == compare.SOURCE] + (settles or [])
-        return self.desk.edits.make(what, changes, group=GROUP, **({"answer": "\n".join(other)} if other else {}))["id"]
+        return self.desk.edits.make(what, changes, group=group, **how, **({"answer": "\n".join(other)} if other else {}))["id"]
 
     @staticmethod
     def _of(codes, old, n):

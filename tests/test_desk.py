@@ -217,8 +217,10 @@ def test_the_sound_on_this_computer_is_played_checked_and_gone(page, desk):  # n
     page.wait_for_function("() => !tube.playing && tube.at >= 12.2 && tube.at < 16")                  # to the end of the line
     page.evaluate("() => { document.querySelector('#bar audio').playbackRate = 1; }")
     line(page, "cove lens").get_by_role("button", name="Play from").click()
-    page.evaluate("() => { document.querySelector('#bar audio').currentTime = 30; }")
-    page.wait_for_function("() => tube.playing && tube.at > 31")                                      # dragged on, so no line ends it
+    page.wait_for_function("() => tube.playing && !document.querySelector('#bar audio').seeking")
+    # dragged on, so no line ends it, also when a tick of the clock comes before the browser says that it was dragged
+    page.evaluate("() => { const a = document.querySelector('#bar audio'); a.currentTime = 30; a.dispatchEvent(new Event('timeupdate')); }")
+    page.wait_for_function("() => tube.playing && tube.at > 31")
     page.click("#somewhere")
     page.wait_for_function("() => tube.playing")
     assert asked == [], "nothing from outside so far"

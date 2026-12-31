@@ -156,6 +156,8 @@
   position: fixed; bottom: 16px; left: 50%; z-index: 3; transform: translateX(-50%); width: max-content; max-width: min(720px, calc(100vw - 32px));
   padding: 8px 14px; background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 4px 16px var(--shadow);
 }
+.desk .trust { display: flex; align-items: center; gap: 8px; }
+.desk .changes { border-left: 3px solid var(--line); padding-left: 12px; }
 .desk .doubt { border-left: 3px solid var(--accent); padding-left: 8px; }
 #said.bad { border-color: var(--bad); }
 .desk .closed { align-items: center; justify-content: center; text-align: center; }

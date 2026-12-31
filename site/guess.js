@@ -28,7 +28,7 @@
   const body = document.body.classList, host = byId("guess-map"), sure = byId("guess-sure");
   let ahead = null;                                      // the pictures of the next question, on their way already
   let spot = null, open = false;                         // the pin, and whether it can be moved
-  let map = null, waiting = 0;
+  let map = null, stop = () => {};                       // the globe, and what ends the countdown
   const canGlobe = Boolean(meta.satellite_tiles) && features.satellite !== false;
   body.add(canGlobe ? "globe" : "flat");
   byId("guess-title").textContent = say(exact ? "Where exactly was this?" : "Which country is this?");
@@ -97,22 +97,61 @@
     return list;
   }
 
-  // The first one is large. A press on another one changes the two.
+  // The first one is large. A press on it shows it across the whole window, a press on another one changes the two.
+  // On a phone all of them are large.
   function show(list) {
     byId("guess-picture").replaceChildren(...list.map((img, i) => {
-      const b = elem(i ? "button" : "div");
-      if (i) {
-        b.type = "button";
-        b.addEventListener("click", () => {
-          const large = byId("guess-picture").firstElementChild, was = large.firstElementChild;
-          large.replaceChildren(b.firstElementChild);
-          b.replaceChildren(was);
-        });
-      }
-      b.append(img);
+      const b = elem("button"), sign = elem("span", "whole-sign");
+      b.type = "button";
+      sign.append(byId("guess-larger").firstElementChild.cloneNode(true));
+      b.append(img, sign);
+      b.addEventListener("click", () => {
+        const mine = b.querySelector("img"), large = byId("guess-picture").querySelector("img");
+        if (mine === large || window.matchMedia("(max-width: 720px)").matches) return wholeWindow(list, list.indexOf(mine));
+        b.prepend(large);                                // it leaves the first place by that
+        byId("guess-picture").firstElementChild.prepend(mine);
+      });
       return b;
     }));
     byId("guess-picture").scrollLeft = 0;
+  }
+
+  // One picture across the whole window. Esc or a press closes it, the arrow keys go to the others. On a phone that
+  // is held upright it is twice as wide as the screen, and a finger moves it.
+  function wholeWindow(list, n) {
+    const box = elem("dialog", "guess-whole"), pane = elem("div", "whole-pane"), foot = elem("div", "whole-foot"), told = elem("span"), close = elem("button", "whole-close", "\u00d7");
+    const turn = (step) => {
+      n = (n + step + list.length) % list.length;
+      const img = list[n].cloneNode();
+      if (img.srcset) img.sizes = "100vw";
+      pane.replaceChildren(img);
+      told.textContent = img.alt;
+      pane.scrollLeft = (pane.scrollWidth - pane.clientWidth) / 2;
+    };
+    told.setAttribute("role", "status");
+    for (const [step, name] of [[-1, say("The picture before")], [1, say("The next picture")]]) {
+      const b = elem("button");
+      b.type = "button";
+      b.append(arrowSign(step > 0));
+      b.setAttribute("aria-label", name);
+      b.addEventListener("click", () => turn(step));
+      if (list.length > 1) foot.append(b);
+    }
+    foot.firstElementChild?.after(told);
+    close.type = "button";
+    close.setAttribute("aria-label", say("Close"));
+    box.setAttribute("aria-label", say("The pictures of this question"));
+    box.append(pane, close, foot);
+    box.addEventListener("click", (e) => { if (!e.target.closest(".whole-foot")) box.close(); });
+    box.addEventListener("keydown", (e) => {
+      e.stopPropagation();                               // the globe behind it does not turn
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (step) { e.preventDefault(); turn(step); }
+    });
+    box.addEventListener("close", () => box.remove());
+    document.body.append(box);
+    box.showModal();
+    turn(0);
   }
 
   // On a phone: the small row is large again, at the picture that was pressed.
@@ -313,7 +352,7 @@
     const line = elem("div", "guess-answer"), gave = elem("span", `got quiet ${level(answers[id])}`), stream = elem("div", "guess-stream"), foot = elem("div", "guess-foot"), go = elem("button", "do-it", say(at() === ten.length ? "The result" : "Next"));
     gave.append(elem("b", "", fmtN(got)), " ", say(got === 1 ? "point" : "points"));
     line.append(elem("h3", "", head), gave);
-    stream.append(videoLink(v, t, "guess-title", title), whenWhere(question));
+    stream.append(aside(videoLink(v, t, "guess-title", title)), whenWhere(question));
     go.type = "button";
     go.addEventListener("click", () => {
       draw();
@@ -354,7 +393,7 @@
     }
     byId("guess-ten").replaceChildren(...ten.map((q, i) => card(q, i, result && ((n) => { result.show(n); world.scrollIntoView({ block: "nearest" }); }))));
     byId("guess-more").onclick = () => byId("guess-ten").classList.remove("few");
-    wait(Boolean(result));
+    wait(result ? say("Press a number to see where it was.") : "");
   }
 
   function whatPlace(q) {
@@ -372,10 +411,16 @@
     box.replaceChildren(go, elem("span", "side-meta", left ? say("Ten other pictures, and the kilometres to the place count.") : say("{n} of {all} points", { n: sum, all: other.ten.length * 100 })));
   }
 
+  // The stream opens in a tab of its own: whoever looks at it is in the middle of a game.
+  function aside(a) {
+    a.target = "_blank";
+    return a;
+  }
+
   // One of the ten in the result: what stream it was, when, in which town and on which trip. Its number shows it on the map.
   function card(question, i, onMap) {
     const { id, code, at: seconds } = question, li = elem("li"), v = videos[id], [, , km, got] = answers[id], title = streamName(v).name, t = seconds[0] || 0;
-    const shot = elem("div", "guess-shot"), what = elem("div", "guess-what"), number = elem(onMap ? "button" : "b", "", String(i + 1)), stream = videoLink(v, t, "guess-title", title);
+    const shot = elem("div", "guess-shot"), what = elem("div", "guess-what"), number = elem(onMap ? "button" : "b", "", String(i + 1)), stream = aside(videoLink(v, t, "guess-title", title));
     if (onMap) {
       number.type = "button";
       number.title = say("where it was");
@@ -390,14 +435,13 @@
     return li;
   }
 
-  function wait(numbers) {
-    clearTimeout(waiting);
-    const left = Math.ceil((next - Date.now()) / 60000), box = byId("guess-next");
-    if (left > 0) {
-      box.textContent = [say("The next ten come in {time}, for everybody at the same moment.", { time: spanText(left * 60) }), numbers ? say("Press a number to see where it was.") : ""].filter(Boolean).join(" ");
-      waiting = setTimeout(wait, 20000, numbers);
-    } else {
-      box.replaceChildren(pageLink("guess.html", say("The next ten are here.")));
-    }
+  // When the next ten come: midnight of UTC, so for everybody at once. Said in the visitor's own time, too (D-239).
+  function wait(more) {
+    const box = byId("guess-next"), left = elem("strong"), utc = !new Date(next).getTimezoneOffset();
+    const hour = new Date(next).toLocaleTimeString(LANGUAGES[language].locale, { hour: "numeric", minute: "2-digit" });
+    const when = utc ? say("It comes at 00:00 UTC, for everybody at the same moment.") : say("It comes at {hour} your time, 00:00 UTC, for everybody at the same moment.", { hour });
+    box.replaceChildren(left, elem("span", "side-meta", [when, more].filter(Boolean).join(" ")));
+    stop();
+    stop = countDown(next, (time) => { left.textContent = say("The next game in {time}", { time }); }, () => box.replaceChildren(pageLink("guess.html", say("The next ten are here."))));
   }
 })();

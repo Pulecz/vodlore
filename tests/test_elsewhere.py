@@ -166,10 +166,10 @@ def test_the_page_says_no_video_and_leads_to_twitch_at_the_same_second(shown, pa
         line.wait_for()
         assert "no video" in line.inner_text() and line.locator("a[href*='youtu'], a[href*='twitch'], button.play").count() == 0
         night = page.locator("li.stream", has_text="Last night")
-        assert night.locator("a.name").get_attribute("href") == "https://www.twitch.tv/videos/777777?t=0h0m0s" and "no video" not in night.inner_text()
+        assert night.locator("a.name").get_attribute("href").startswith("stream.html?v=") and "no video" not in night.inner_text()
         both = page.locator("li.stream", has_text="t-AA")
         assert [a.get_attribute("href") for a in both.locator("a.place").all()] == ["https://www.twitch.tv/videos/123456?t=0h1m0s", "https://kick.com/somebody/videos/0a-b"]
-        assert both.locator("a.name").get_attribute("href").startswith("https://youtu.be/")
+        assert both.locator("a.name").get_attribute("href") == f"stream.html?v={A}"
         assert "3 videos and 2 streams without one" in page.inner_text("#f-count") and page.locator("#site-footer a", has_text="VODFrogs").count() == 1
         assert page.evaluate("placeLink({at: {twitch: ['5', [[0, 60], [100, 90]]]}}, 'twitch', 3600)") == "https://www.twitch.tv/videos/5?t=1h1m30s"
         for path in ("year.html?y=2024", "stats.html", "map.html", "words.html?q=hello", "moments.html", "help.html"):

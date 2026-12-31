@@ -1,5 +1,5 @@
 // Moments page: the chosen moments of data/moments.json as cards, some of them for somebody
-// new, all of them by tag and trip. URL params (?k= tag, &c= trip slug) are the permalink API.
+// new, all of them by tag and trip, in an order of chance (D-238). URL params (?k= tag, &c= trip slug) are the permalink API.
 "use strict";
 
 const CARDS = 60;       // cards shown at once; "Show more" adds as many again
@@ -9,7 +9,7 @@ const CARDS = 60;       // cards shown at once; "Show more" adds as many again
   const [meta, videos, collections] = await Promise.all(["meta", "videos", "collections"].map(json));
   mountPage(meta, "Moments", collections);
   const byId = (id) => document.getElementById(id);
-  const moments = meta.moments ? (await json("moments")).filter((m) => videos[m.v]) : [];
+  const moments = meta.moments ? shuffled((await json("moments")).filter((m) => videos[m.v])) : [];
   const { trips } = await loadTrips(collections, videos);
   if (features.my_list !== false) mountList(byId("my-list"), { videos, trips, moments, chapters: meta.chapters });
   if (!meta.moments) {                         // an old link, or a list of moments found elsewhere

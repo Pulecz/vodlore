@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>One stream</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="theme.css">
+<script src="common.js"></script>
+<script src="say.js"></script>
+<script src="wordlib.js" defer></script>
+<script src="player.js" defer></script>
+<script src="stream.js" defer></script>
+</head>
+<body class="one-stream">
+<a class="to-content" href="#stream">Skip to the content</a>
+<header>
+  <h1><a id="site-title" href="index.html">&hellip;</a></h1>
+  <nav aria-label="pages"><a href="index.html" aria-current="true">Streams</a> <a href="words.html">Words</a> <a id="nav-map" href="map.html" hidden>Map</a> <a id="nav-stats" href="stats.html" hidden>Stats</a> <a id="nav-years" href="year.html" hidden>Years</a> <a id="nav-trips" href="trip.html" hidden>Trips</a> <a id="nav-moments" href="moments.html">Moments</a></nav>
+  <button id="theme-toggle" type="button" aria-label="theme">
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
+  </button>
+</header>
+<noscript><p class="panel">This page needs JavaScript. All of it comes from this site itself.</p></noscript>
+<main id="stream">
+  <div id="stream-page" data-tab="words" hidden>
+    <div id="stream-video"></div>
+    <div id="stream-name">
+      <div id="stream-head"><h2 id="stream-title"></h2><span id="stream-beside"></span></div>
+      <p id="stream-line" class="side-meta"></p>
+    </div>
+    <div id="stream-tabs" role="group" aria-label="what to show"><button type="button" data-tab="words" aria-pressed="true">Subtitles</button><button type="button" data-tab="chapters" aria-pressed="false">Chapters</button><button type="button" data-tab="about" aria-pressed="false">About</button></div>
+    <section id="stream-about" aria-label="About">
+      <dl id="stream-facts"></dl>
+      <div id="stream-do"></div>
+      <ul id="stream-shots" aria-label="Pictures"></ul>
+      <p id="stream-note" class="side-meta"></p>
+    </section>
+    <section id="stream-chapters" aria-label="Chapters"><h3>Chapters</h3><ol id="stream-parts"></ol></section>
+    <section id="stream-words" class="panel" aria-label="Subtitles">
+      <form id="stream-find" role="search"><input id="stream-q" type="search" placeholder="Search in this stream" aria-label="Search in this stream" autocomplete="off"><span id="stream-hits" role="status"></span>
+        <button id="stream-up" type="button" aria-label="The one before" hidden></button><button id="stream-down" type="button" aria-label="The next one" hidden></button></form>
+      <div id="stream-lines"></div>
+      <button id="stream-follow" class="do-it" type="button" hidden>Back to where it plays</button>
+    </section>
+  </div>
+  <p id="stream-none" class="panel" hidden></p>
+</main>
+<footer id="site-footer" hidden></footer>
+</body>
+</html>

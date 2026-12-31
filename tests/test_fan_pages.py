@@ -51,7 +51,7 @@ def test_the_map_draws_the_way_dashed_and_plays_a_pin(page, fan_site):  # noqa: 
     pop = page.locator(".place")
     pop.wait_for()
     assert pop.locator(".place-name").inner_text() == "Castle"
-    assert pop.locator("a").get_attribute("href") == f"https://youtu.be/{A}?t=1800"
+    assert pop.locator("a").get_attribute("href") == f"stream.html?v={A}&t=1800"
     page.keyboard.press("Escape")
     page.click("#days .badge >> nth=1")                          # a day with one pin that shows can be opened too
     page.wait_for_function("location.search === '?c=trip1&d=2'")

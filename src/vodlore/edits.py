@@ -18,6 +18,7 @@ from .door import Refused
 
 LOG = "data/desk.json"
 KEEP = 300                       # changes the log remembers, of each group: hundreds of stays push nothing else out
+TEAM, KEEP_TEAM = "team-", 5000   # the group of one person of the team is this and the number of their account; all of it can be taken back
 LONG = 20_000                    # letters: of a longer file the log keeps only the lines that changed
 UNSAFE = "{} is written in a way this page can not change safely. Nothing was changed; edit the file by hand."
 
@@ -485,6 +486,10 @@ def _put(files):
                 tmp.unlink(missing_ok=True)
 
 
+class Newer(Refused):
+    """Something newer stands where the change was."""
+
+
 class Edits:
     """The changes of one archive."""
 
@@ -525,31 +530,36 @@ class Edits:
         except (OSError, ValueError, TypeError):
             raise Refused(409, f"{LOG} can not be read. Move it away: your changes stay, only taking them back is lost.")
 
-    def _keep(self, files, log, left=None):
+    def _keep(self, files, log, left=None, settle=()):
         have = self._read()
         # an answer to a suggestion outlives the change it was, or it would be asked again
         stay, count = [], {}
         for i in reversed(log):
             group = count[i.get("group")] = count.get(i.get("group"), 0) + 1
-            stay += [i] if group <= KEEP else []
+            stay += [i] if group <= (KEEP_TEAM if str(i.get("group")).startswith(TEAM) else KEEP) else []
         kept = {i["id"] for i in stay}
-        settled = [*have["settled"], *(i["answer"] for i in log if i["id"] not in kept and i.get("answer") and not i["undone"])]
+        settled = [*have["settled"], *settle, *(i["answer"] for i in log if i["id"] not in kept and i.get("answer") and not i["undone"])]
         said = {"changes": stay[::-1], "left": have["left"] if left is None else left, "settled": settled}
         _put({**files, self.root / LOG: json.dumps(said, ensure_ascii=False, indent=0) + "\n"})
 
     def answered(self):
-        """The keys of the suggestions that were accepted or refused (inbox.py)."""
+        """The keys of the suggestions that were accepted or refused (inbox.py). One change can answer several."""
         have = self._read()
-        return {*have["settled"], *(i["answer"] for i in have["changes"] if i.get("answer") and not i["undone"])}
+        return {k for a in (*have["settled"], *(i["answer"] for i in have["changes"] if i.get("answer") and not i["undone"])) for k in a.split("\n")}
 
-    def make(self, what, changes, index=False, answer=None, group=None):
+    def undone(self):
+        """The keys of those whose change was taken back again."""
+        return {k for i in self.log() if i.get("answer") and i["undone"] for k in i["answer"].split("\n")}
+
+    def make(self, what, changes, index=False, answer=None, group=None, voice=None):
         """Write `changes` = [(kind, path below the archive, [entries that go], [that come])] as
         one change that is called `what`. `index`: the site shows it only after an index.
-        `answer`: the suggestion it answers; one that is refused changes no file."""
+        `answer`: the suggestion it answers; one that is refused changes no file. `voice`: the name of whose yes
+        of the team it has, for the list of what one person changed; it is right when they are off the team, too."""
         with self._alone():
-            return self._make(what, changes, index, answer, group)
+            return self._make(what, changes, index, answer, group, voice)
 
-    def _make(self, what, changes, index, answer, group):
+    def _make(self, what, changes, index, answer, group, voice):
         files, told = {}, []
         for kind, name, drop, add in changes:
             if not _may(kind, str(name)):
@@ -561,7 +571,7 @@ class Edits:
             told.append({"kind": kind, "path": str(name), "before": before, "after": _sha(files[path]), "drop": drop, "add": add})
         log = self.log()
         item = {"id": 1 + max((i["id"] for i in log), default=0), "at": time.time(), "undone": None, "what": what,
-                "index": index, "files": told} | ({"answer": answer} if answer else {}) | ({"group": group} if group else {})
+                "index": index, "files": told} | ({"answer": answer} if answer else {}) | ({"group": group} if group else {}) | ({"voice": voice} if voice else {})
         self._keep(files, [*log, item])
         return item
 
@@ -574,24 +584,56 @@ class Edits:
         log = self.log()
         files = {}
         for item in sorted((i for i in log if i["id"] in ids and not i["undone"]), key=lambda i: -i["id"]):
-            for f in reversed(item["files"]):               # one change may write a file twice
-                if not _may(f["kind"], f["path"]):
-                    raise Refused(409, f"{LOG} names a file that no change of the desk writes. Nothing was taken back. Is this archive from somebody else?")
-                path = self.root / f["path"]
-                now = files[path] if path in files else _text(path)
-                if f["before"] is None and _sha(now) == f["after"]:
-                    files[path] = None                      # there was no such file
-                    continue
-                if (old := _before(f, now)) is not None:
-                    files[path] = old
-                    continue
-                try:
-                    files[path] = _changed(f["kind"], f["path"], now, f["add"], f["drop"])
-                except Refused:
-                    raise Refused(409, f"\"{item['what']}\" can not be taken back alone: something newer stands in its place "
-                                       f"in {f['path']}. Take the newer change back first.")
+            self._reverse(item, files)
             item["undone"] = time.time()
         self._keep(files, log)
+
+    def _reverse(self, item, files):
+        """`files` = {path: text} as they are without this change."""
+        for f in reversed(item["files"]):                   # one change may write a file twice
+            if not _may(f["kind"], f["path"]):
+                raise Refused(409, f"{LOG} names a file that no change of the desk writes. Nothing was taken back. Is this archive from somebody else?")
+            path = self.root / f["path"]
+            now = files[path] if path in files else _text(path)
+            if f["before"] is None and _sha(now) == f["after"]:
+                files[path] = None                          # there was no such file
+                continue
+            if (old := _before(f, now)) is not None:
+                files[path] = old
+                continue
+            try:
+                files[path] = _changed(f["kind"], f["path"], now, f["add"], f["drop"])
+            except Refused:
+                raise Newer(409, f"\"{item['what']}\" can not be taken back alone: something newer stands in its place "
+                                 f"in {f['path']}. Take the newer change back first.")
+
+    def of(self, group):
+        """The changes of a group that still hold, the newest first; not those that changed nothing."""
+        return [i for i in reversed(self.log()) if i.get("group") == group and i["files"] and not i["undone"]]
+
+    def team_fixes(self):
+        """{youtube id: {Fix}} of the corrected subtitles that somebody of the team made and that hold."""
+        out = {}
+        for f in (f for i in self.log() if str(i.get("group")).startswith(TEAM) and not i["undone"] for f in i["files"] if f["kind"] == "fix"):
+            out.setdefault(Path(f["path"]).stem, set()).update(map(fixes.one, f["add"]))
+        return out
+
+    def take_back(self, group, ids=None):
+        """All of a group, or `ids` of it, the newest first (D-240). What something newer stands on stays as it is, and the
+        rest goes. Nobody is asked about any of it again. -> ([what went], [what stayed]), as items of the log."""
+        with self._alone():
+            log, files, went, stayed = self.log(), {}, [], []
+            for item in sorted((i for i in log if i.get("group") == group and not i["undone"] and (ids is None or i["id"] in ids)), key=lambda i: -i["id"]):
+                trial = dict(files)                         # a change of three files goes as a whole, or stays
+                try:
+                    self._reverse(item, trial)
+                except Newer:
+                    stayed.append(item)
+                    continue
+                files, item["undone"] = trial, time.time()
+                went.append(item)
+            self._keep(files, log, settle=[i["answer"] for i in went if i.get("answer")])
+        return went, stayed
 
     def today(self, now=None):
         """The changes of today that still hold, the newest first."""

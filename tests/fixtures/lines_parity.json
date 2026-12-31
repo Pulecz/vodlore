@@ -1,0 +1,213 @@
+{
+ "about": "subs.group_cues and groupLines of site/wordlib.js: where a line of subtitles ends",
+ "cases": [
+  {
+   "what": "pause",
+   "words": [
+    [
+     0,
+     "one"
+    ],
+    [
+     1.2,
+     "two"
+    ],
+    [
+     2.5,
+     "three"
+    ]
+   ],
+   "lines": [
+    [
+     0,
+     "one two"
+    ],
+    [
+     2.5,
+     "three"
+    ]
+   ]
+  },
+  {
+   "what": "ten words",
+   "words": [
+    [
+     0.0,
+     "w0"
+    ],
+    [
+     0.25,
+     "w1"
+    ],
+    [
+     0.5,
+     "w2"
+    ],
+    [
+     0.75,
+     "w3"
+    ],
+    [
+     1.0,
+     "w4"
+    ],
+    [
+     1.25,
+     "w5"
+    ],
+    [
+     1.5,
+     "w6"
+    ],
+    [
+     1.75,
+     "w7"
+    ],
+    [
+     2.0,
+     "w8"
+    ],
+    [
+     2.25,
+     "w9"
+    ],
+    [
+     2.5,
+     "w10"
+    ],
+    [
+     2.75,
+     "w11"
+    ]
+   ],
+   "lines": [
+    [
+     0.0,
+     "w0 w1 w2 w3 w4 w5 w6 w7 w8 w9"
+    ],
+    [
+     2.5,
+     "w10 w11"
+    ]
+   ]
+  },
+  {
+   "what": "letters",
+   "words": [
+    [
+     0.0,
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     0.25,
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     0.5,
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     0.75,
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     1.0,
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   ],
+   "lines": [
+    [
+     0.0,
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaa aaaaaaaaaaaaaaaaaaaaaaaaaaaa aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    [
+     0.75,
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaa aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ]
+   ]
+  },
+  {
+   "what": "a whole line of an SRT",
+   "words": [
+    [
+     3,
+     "seven words stand in this one entry"
+    ],
+    [
+     4,
+     "and  four more\there"
+    ],
+    [
+     9,
+     " "
+    ]
+   ],
+   "lines": [
+    [
+     3,
+     "seven words stand in this one entry and four more"
+    ],
+    [
+     4,
+     "here"
+    ]
+   ]
+  },
+  {
+   "what": "letters are counted, not bytes",
+   "words": [
+    [
+     0.0,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ],
+    [
+     0.25,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ],
+    [
+     0.5,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ],
+    [
+     0.75,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ],
+    [
+     1.0,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ],
+    [
+     1.25,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ],
+    [
+     1.5,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ],
+    [
+     1.75,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ],
+    [
+     2.0,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ]
+   ],
+   "lines": [
+    [
+     0.0,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00 \uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00 \uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00 \uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00 \uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ],
+    [
+     1.25,
+     "\uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00 \uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00 \uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00 \uac00\ub098\ub2e4\ub77c\ub9c8\ubc14\uc0ac \ud83d\ude00\ud83d\ude00"
+    ]
+   ]
+  },
+  {
+   "what": "nothing",
+   "words": [],
+   "lines": []
+  }
+ ]
+}

@@ -4,6 +4,8 @@
 
 let crew = { ready: false };      // what the program said last: {ready, team, waiting, at, site}
 let crewBox = null;               // its panel, kept while the page is drawn again, with what is typed in it
+let ofOne = null;                // whose changes are open: {number, name, changes, most, sure, off}
+const ONCE_SHOWN = 30;
 
 async function readTeam() {
   crew = await ask("team");
@@ -53,8 +55,62 @@ function makeTeam() {
     asks.replaceChildren(...(crew.asks.length ? [el("p", {}, el("b", {}, "The team wants these taken away."), " They did not come from the server, or they are many at once, so it is yours to say."),
       el("ul", { className: "list" }, ...crew.asks.map((i) => el("li", { className: "row" }, el("span", { className: "text" }, el("b", {}, i.name), `, ${i.land}`),
         doing("Take it away", () => answer(i, true), { ariaLabel: `Take it away: ${i.name}` }), doing("Keep it", () => answer(i, false), { ariaLabel: `Keep it: ${i.name}` }))))] : []));
-    list.replaceChildren(...crew.team.map((p) => el("li", { className: "suggestion" }, el("div", { className: "row" }, el("div", { className: "text" }, el("b", {}, p.name), el("span", { className: "muted small" }, p.number)),
-      doing("Take off the list", () => send("person", { away: p.number }, `${p.name} is off the team, once the server was asked.`), { ariaLabel: `Take off the list: ${p.name}` })))));
+    list.replaceChildren(...crew.team.map((p) => member(p, true)), ...crew.gone.map((p) => member(p, false)));
+  }
+
+  // Somebody on the list, or somebody who was on it and whose changes still hold.
+  function member(p, on) {
+    const row = el("li", { className: "suggestion", "data-number": p.number }), open = ofOne?.number === p.number;
+    const trust = el("input", { type: "checkbox", checked: Boolean(p.trusted), ariaLabel: `Trusted: ${p.name}` });
+    trust.addEventListener("change", async () => {
+      trust.disabled = true;
+      try {
+        await send("person", { trust: p.number, yes: trust.checked }, trust.checked ? `What ${p.name} says counts at once from now on.` : `What ${p.name} says waits for you from now on. What counts already stays.`);
+      } catch (e) {
+        if (!(e instanceof Refused)) throw e;
+        tell(e.message, true);
+        draw();
+      }
+    });
+    row.append(el("div", { className: "row" },
+      el("div", { className: "text" }, el("b", {}, p.name), el("span", { className: "muted small" }, on ? p.number : "not on the list any more")),
+      on ? el("label", { className: "trust" }, trust, "Trusted") : null,
+      p.changes ? doing(plural(p.changes, "change"), () => look(open ? null : p), { ariaExpanded: String(open), ariaLabel: `${plural(p.changes, "change")} of ${p.name}` }) : el("span", { className: "muted small" }, "no changes"),
+      on ? doing("Take off the list", () => p.changes ? look(p, true) : off(p), { ariaLabel: `Take off the list: ${p.name}` }) : null));
+    if (open) row.append(...details(p));
+    return row;
+  }
+
+  const off = (p) => send("person", { away: p.number }, `${p.name} is off the team, once the server was asked.`);
+
+  async function look(p, leaving = false) {
+    ofOne = p && { ...p, ...(await ask(`team/${p.number}`)), most: ONCE_SHOWN, sure: false, off: leaving };
+    draw();
+  }
+
+  // Take back all of one person, or one change; then the page says what is still there and why.
+  async function back(p, ids) {
+    const said = await ask("team-back", { number: p.number, ...(ids && { ids }) });
+    crew = said;
+    ofOne = [...crew.team, ...crew.gone].some((x) => x.number === p.number && x.changes) ? { ...ofOne, ...(await ask(`team/${p.number}`)), sure: false, off: false } : null;
+    draw();
+    keep(await ask("state"));
+    tell(`Taken back: ${plural(said.went, "change")} of ${p.name}.${said.stayed.length ? ` ${said.stayed.length === 1 ? "One stays" : `${said.stayed.length} stay`}, because something newer stands there: ${said.stayed.slice(0, 5).join("; ")}${said.stayed.length > 5 ? " and more" : ""}.` : ""} The site shows it after "Put them on the site".${said.why ? ` ${said.why}` : ""}`, Boolean(said.stayed.length));
+  }
+
+  function details(p) {
+    const n = ofOne.changes.length, all = `Take back ${n === 1 ? "this change" : `all ${n}`}`;
+    const line = (i) => el("li", { className: "row" }, el("span", { className: "text" }, i.what, el("span", { className: "muted small" }, new Date(i.at * 1000).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }))),
+      doing("Undo", () => back(p, [i.id]), { ariaLabel: `Undo: ${i.what}` }));
+    const redraw = (more) => () => { Object.assign(ofOne, more); draw(); };
+    const head = ofOne.off ? el("div", { className: "row" }, el("span", { className: "text" }, el("b", {}, `Should the changes of ${p.name} go, too?`)),
+      doing("Keep them", async () => { ofOne = null; await off(p); }), doing(`${all}, too`, async () => { await back(p); await off(p); }), button("Cancel", redraw({ off: false })))
+      : ofOne.sure ? el("div", { className: "row" }, el("span", { className: "text" }, el("b", {}, `Take back ${plural(n, "change")} of ${p.name}?`), el("span", { className: "small" }, "There is no button that brings them back. What somebody changed later stays.")),
+        doing(`Yes, take back ${n}`, (b) => { b.textContent = "Taking them back ..."; return back(p); }), button("No", redraw({ sure: false })))
+        : el("div", { className: "row end" }, button(`Take back everything of ${p.name}`, redraw({ sure: true })));
+    const left = n - ofOne.most;
+    return [head, el("ul", { className: "list changes" }, ...ofOne.changes.slice(0, ofOne.most).map(line)),
+      ...(left > 0 ? [button(`Show ${Math.min(left, ONCE_SHOWN)} more of ${left}`, redraw({ most: ofOne.most + ONCE_SHOWN }))] : [])];
   }
 
   const box = panel("The team", [doing("Ask the server", async () => {
@@ -66,6 +122,7 @@ function makeTeam() {
     tell(`Taken: ${plural(done.ideas, "idea")}, ${plural(done.changes, "file")} with changes. ${done.gone ? `The team took ${plural(done.gone, "idea")} away. ` : ""}${crew.waiting ? `${plural(crew.waiting, "thing")} ${crew.waiting === 1 ? "waits" : "wait"} for the team.` : "Nothing waits."}`);
   }, { id: "team-ask" })],
     el("p", { className: "small" }, "What people send to the site waits until one of these says yes. Ideas then come to the page \"Ideas\", changes to the page \"Start\". The server learns of a change of this list when it is asked, and with each update."),
+    el("p", { className: "small" }, el("b", {}, "Trusted"), " means: what they say about countries, towns and subtitles counts at once, unless you said something else there. Of everybody else it waits for you on the page \"Start\". Whoever you add begins without it."),
     state, asks, list, el("div", { className: "row end" }, field("Name", name), field("Number at Discord", number), doing("Put on the list", async () => {
       await send("person", { name: name.value, number: number.value }, `${name.value.trim()} is on the team, once the server was asked.`);
       name.value = number.value = "";

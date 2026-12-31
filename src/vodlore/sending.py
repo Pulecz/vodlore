@@ -30,7 +30,7 @@ from . import archive, edits, goal, ideas, places, suggestions, takeout, ui
 from .diary import Broken
 from .door import Refused
 from .feedback import PAGE as PAGE_LONG, SHOWN, TEXT, tidy_text
-from .receive import BESIDE, ID, NONE, one_line
+from .receive import BESIDE, ID, NONE, NUMBER, one_line
 from .team import DIR, STATE, mark, state, team
 
 KEYS = DIR / "key.toml"
@@ -391,7 +391,8 @@ def _changes(x):
         found = suggestions.parse(text)
     except (Broken, KeyError, TypeError):
         return None
-    return {"name": f"sent by {found['from']} on {found['made']}", "text": text}
+    team = x.get("team")                                      # the number of who said yes; a server from before sends none
+    return {"name": f"sent by {found['from']} on {found['made']}", "text": text, "team": team if isinstance(team, str) and NUMBER.fullmatch(team) else ""}
 
 
 def tell(conn, root):
@@ -405,7 +406,7 @@ def tell(conn, root):
     taken = Desk(root).inbox.take() if done["changes"] else 0
     print(f"receive: {done['ideas']} idea(s) and {done['changes']} file(s) of changes taken, {done['gone']} taken away; {done['waiting']} wait for the team")
     if taken:
-        print(f"receive: {taken} correction(s) of a country or a town count now; each has its Undo on the desk")
+        print(f"receive: {taken} correction(s) of the team count now; the desk lists them on the page \"The team\", each with its Undo")
     if n := state(root)["feedback"]:
         print(f"receive: {n} text(s) of feedback to read; the desk shows them on the page \"Feedback\"")
     if done["asks"]:

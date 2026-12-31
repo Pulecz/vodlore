@@ -448,6 +448,13 @@ site, empty its file (`<youtube id>_<second>_<second of the frame>.jpg`); the pa
 stream. Streams before 2024 mostly have no good frames. Only streams whose country is known
 are asked for, so confirming countries on the desk brings more of them.
 
+**Pictures from all over a stream.** Its page shows up to six more, one of each part of it, and
+a press on one plays from there. They come from the same sheets. For 1,250 streams they are
+about 5,300 pictures, 50 minutes and 70 MB, once; `--limit 500` gets that many and the next run
+goes on. `vodlore update` takes sixty each time, the newest streams first. Nothing comes from a
+minute that you took out or that still waits. To take one off the site, write its stream and
+its time, as the page shows it, into `data/diary/game.toml` (see "The pictures of the game").
+
 `picture = false` in the overrides file keeps every picture of one stream off the site.
 
 ### `vodlore super`
@@ -737,7 +744,7 @@ vodlore compare --write        # fill it, as one change
 field, and the visited countries on a small map that opens the globe. **The field** finds titles and
 chapters while somebody types, and says how often a single word was said. **Enter** or
 **Show every place** opens the Words page with all of them. The three moments are those with
-`start = true`; where there are fewer, the newest ones. The three texts beside "Try" come
+`start = true`; where there are fewer, others are drawn by chance at each visit. The three texts beside "Try" come
 from the archive itself; `not_said_most` under `[site]` keeps a word out of them, and a word about
 hotels is never among them.
 
@@ -783,7 +790,7 @@ trip's page.
 
 **Words** finds what was said: a word, a phrase, or `one|other` for either. It
 shows how often it was said per year and the moments, newest first; the time is
-a link that opens the video there. A sentence is found wherever it was said, with the same
+a link to the page of that stream at that second. A sentence is found wherever it was said, with the same
 count as `vodlore search`. When its words are all frequent, the newest years come first and
 a button looks in the older ones; until then the line above says from which year on it
 counted. A very common word alone ("the", "and") has no index; use `vodlore search` for it.
@@ -834,7 +841,7 @@ opens with the countries (see "Countries"); **Trips** at the upper left shows al
 one globe. Click one there or in the list to open it. Its line, the start of each
 day, blue dots (a moment with a video) and hollow dots (a place without one) are on
 the map; the list on it has every day. On a phone the list is a sheet at the lower edge:
-press it or pull it up. A **time** opens the video there, a
+press it or pull it up. A **time** opens the page of the stream there, a
 **name** shows the place on the map, and **Day 3** zooms to that day. In a dot's
 popup, **Words said here** shows what was said around that moment. The globe button
 zooms all the way out.
@@ -869,8 +876,22 @@ picture** makes one picture of the year to post in a chat: numbers, countries an
 photos, no title, and nothing of a stream whose places still wait. Your browser draws it and
 saves it with your downloads; nothing is sent. See "The page of a year".
 
+**The page of a stream** opens with every title and every time. The video plays there, and
+everything that was said stands beside it and runs along. Press a line and the video goes
+there; the field above the lines looks in this stream only. When you scroll, the lines stay
+where you put them until you press **Back to where it plays**. Below the video are the day,
+the country, the towns, the trip, chosen moments, pictures and chapters, and **Open on
+YouTube**. On a phone the video stays on top, and you choose between **Subtitles**,
+**Chapters** and **About**. What you hid or what still waits is not in the lines, and the
+page does not say that something is missing.
+
+A pressed line has a pencil, **Suggest a change**. A line that your team corrected says what
+the captions had, with **Put it back**, which fills the same form with the old words. Your
+own corrections are never told there, and neither are words that somebody took out: a name
+could be among them.
+
 **Play here**, the small triangle beside a time, plays that moment in a player at the
-lower right of the page. A time itself still opens YouTube in a new tab. YouTube is asked
+lower right of the page. A time itself opens the page of the stream. YouTube is asked
 for nothing until a visitor presses the button; then it sees their visit, and the player
 says so. The button with two corners makes it bigger, over the page, for that moment; the
 next one opens small again. Escape or the cross closes it. To leave **Play here** out:
@@ -898,6 +919,8 @@ other year. `on_this_day = false` under `[features]` removes the line.
 
 **Which country is this?** is a game: ten pictures of streams a day, the same for everybody.
 Tap on the globe where each one was, zoom in for a small country, then **This is my answer**.
+A press on the large picture shows it across the whole window; Esc or another press closes it,
+and the arrow keys go to the others of that question. On a phone every picture opens like that.
 With the keyboard the arrow keys turn the globe, Enter sets the pin in the middle and Enter
 again answers. A browser that cannot draw the globe has a flat map, and so has a site without
 the satellite picture. In the country it is 100 points, outside it fewer with the distance
@@ -905,7 +928,8 @@ to its border: about 95 at 100 km, 60 at 1,000 km.
 At the end each of the ten pictures has the title of its stream, the day, the town and the
 trip, where they are known. **Copy the result** gives a few lines for a chat, without the
 answers: the points of each one with a sign that goes with the number, and their sum. New ones
-come at midnight UTC, for everybody at once.
+come at midnight UTC, for everybody at once: a countdown under the result and on the first page
+says how long that is, and which hour it is where you are.
 **Now the exact place** under the result opens the second game of the day, "Where exactly was
 this?": ten other pictures, and the kilometres to the place count. Up to 25 km away it is 100
 points, about 85 at 100 km and 25 at 1,000 km, so zoom in before you tap. It is there for who has
@@ -1866,7 +1890,7 @@ vodlore moments add "https://youtu.be/dQw4w9WgXcQ?t=3765" "Fish market" --tag fo
 
 `--start` puts it under "Start here" as well, `--tag` may be repeated, `--dry-run` only
 checks. The block lands in `data/diary/moments.toml`; edit or delete it there. After the
-next `vodlore export` the site has a **Moments** tab. A moment of a stream younger than 14
+next `vodlore export` the site has a **Moments** tab, in another order at each visit. A moment of a stream younger than 14
 days waits, like a route.
 
 Every page has a **Random moment** button. It shows a card first, with a link and "Play
@@ -2013,6 +2037,17 @@ write the name and the number, **Put on the list**, and press **Ask the server**
 `team.html` shows them the list. **Take off the list** works the same way; it counts once the server
 was asked.
 
+**Trusted or new.** Everybody whom you add begins as new: what they say about countries, towns
+and subtitles waits for you on the page "Start". Tick **Trusted** beside those you know, yourself
+included. What they say counts with your next `update`. The tick counts at once, and the server
+does not have to be asked.
+
+**Taking back what somebody did.** Beside each person stands how many changes of theirs hold, on
+any day. Press it for the list, each with "Undo". **Take back everything of Ana** takes all of
+them after a second press; nothing brings them back. What somebody else changed later stays, and
+the line on top names it. "Take off the list" asks whether their changes go, too. Then press "Put
+them on the site", and upload it.
+
 **What the team does** on `team.html`:
 
 - **Yes**: an idea is on the page of its country at once. **Change the text** first when somebody
@@ -2027,21 +2062,23 @@ was asked.
 - **Ignore this person**: everything of theirs goes and nothing more comes. They are not told.
 - **Where was it?** stands in each row of the list of streams for somebody of the team, once they
   logged in in that browser. Country, towns, and for a day at a border the time from which on it
-  was in another country, like `2:09:18`. **Send it**, and it counts with your next `update`. Nobody
-  has to say yes.
+  was in another country, like `2:09:18`. **Send it**, and it counts with your next `update` when
+  you marked them as trusted. The same goes for a corrected subtitle.
 - **Not taken by the site**: something had a yes, and your computer could not read it. That
   needs a fault in the program, so tell whoever runs the site, then press **Delete**.
 
 **On your computer** `vodlore update`, "Put them on the site" and `vodlore receive sync` fetch what
 got a yes. Ideas come into the list on the page "Ideas", each with its "Undo". What the team said
-about countries and towns counts, too, and stands in the list of what was changed, "..., from Ana",
-with its "Undo".
+about countries, towns and subtitles counts, too, when it comes from somebody trusted, and stands in
+the list of what was changed, "..., from Ana", with its "Undo". When you take one back there, the desk
+asks you about it again.
 
-**When the desk asks you.** A correction of a country waits on the page "Start" when something says
-something else: you or somebody else checked that stream before, a chapter names another country,
+**When the desk asks you.** A correction of somebody new waits on the page "Start". One of somebody
+trusted waits when you corrected that line of the subtitles yourself, or when something says
+something else about the country: you or somebody else checked that stream before, a chapter names another country,
 or the local model is sure of another one. You see what stands there, what the correction says, and
-why it waits: **Accept** or **Refuse**. At most twenty corrections are taken at one time, the rest
-the next time.
+why it waits: **Accept** or **Refuse**. At most twenty corrections of countries and a hundred
+subtitles are taken at one time, the rest the next time.
 
 - **The server does not answer**: `update` warns and goes on. The site shows what the last export
   wrote, without the buttons. What people sent stays on the server. After "Put them on the site"
@@ -2049,6 +2086,8 @@ the next time.
 - **The team wants an idea away that you wrote**, or many at once: the page "Ideas" asks you, "Take
   it away" or "Keep it". What came from the server goes by itself, at most five at a time.
 - **"The server does not know this list as it is now"**: you changed the team. Press **Ask the server**.
+- **Everything of a trusted person waits**: the program on the server is older than vodlore here, and does
+  not say yet whose yes a change has. The line "A new version of vodlore" below helps.
 - **"... is of no known kind"** when somebody presses "Send it" at "Where was it?": the program on the
   server is older than the site. The next line helps.
 - **A new version of vodlore**: run `receive setup` again with the same address, and copy

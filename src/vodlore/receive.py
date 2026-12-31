@@ -111,6 +111,8 @@ class Receiver(ThreadingHTTPServer):
         home.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(home / "receive.db", check_same_thread=False, isolation_level=None)
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON; " + TABLES + MORE_TABLES)
+        if not self.db.execute("SELECT 1 FROM pragma_table_info('sent') WHERE name='voice'").fetchone():
+            self.db.execute("ALTER TABLE sent ADD COLUMN voice TEXT")          # who of the team said yes, as `person`; a database from before has none
         self.feedback = Feedback(self, No, BESIDE)
         self.salt = _salt(home / "salt")
         self.public = None                   # the answer to /ideas until something changes
@@ -252,10 +254,10 @@ class Receiver(ThreadingHTTPServer):
                 raise No(503, "Too much waits already. Try again in a few days.")
             if ignored and not team and kind == "changes":
                 body = ""                    # they see how many they sent and not which; the size goes on counting for them
-            db.execute("INSERT INTO sent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            db.execute("INSERT INTO sent VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                        (secrets.token_hex(6), self.now(), kind, body, person, who["name"], who["is"], who["since"],
                         "yes" if team else "ignored" if ignored else "waiting",          # who is ignored gets the same answer
-                        who["name"] if team else None, self.now() if team else None, size, n, int(named)))
+                        who["name"] if team else None, self.now() if team else None, size, n, int(named), person if team else None))
         return {"sent": n}
 
     def _there(self, db, asked):
@@ -382,7 +384,7 @@ class Receiver(ThreadingHTTPServer):
                     body = json.dumps(suggestions.idea(asked["idea"]), ensure_ascii=False)
                 except Broken as e:
                     raise No(422, f"This can not be taken: {e}.")
-            db.execute("UPDATE sent SET state='yes', by=?, answered=?, body=? WHERE id=?", (who["name"], self.now(), body, i))
+            db.execute("UPDATE sent SET state='yes', by=?, answered=?, body=?, voice=? WHERE id=?", (who["name"], self.now(), body, self.person(who["number"]), i))
         return {}
 
     def _back(self, db, who, i):
@@ -447,15 +449,15 @@ class Receiver(ThreadingHTTPServer):
             self._tidy(db)
             for table in ("wants", "reports"):
                 db.execute(f"DELETE FROM {table} WHERE idea NOT IN (SELECT id FROM known) AND idea NOT IN (SELECT id FROM sent WHERE state='yes')")
-            db.execute("UPDATE sent SET person=NULL, since=NULL WHERE state IN ('yes', 'refused') AND answered<?", (now - NAMES,))
+            db.execute("UPDATE sent SET person=NULL, since=NULL, voice=NULL WHERE state IN ('yes', 'refused') AND answered<?", (now - NAMES,))
             db.execute("DELETE FROM sent WHERE state IN ('waiting', 'ignored', 'refused') AND at<?", (now - FORGOTTEN,))
             self.feedback.tidy(db, now - FORGOTTEN)
             said, found = "FROM sent WHERE state='yes' AND by!=''", {"idea": [], "changes": []}
-            rows = self._some(f"SELECT id, size {said} ORDER BY answered, rowid")
+            rows, voices = self._some(f"SELECT id, size {said} ORDER BY answered, rowid"), {self.person(n): n for n, _ in team}
             for i in rows:
-                kind, body, name, named, at = db.execute("SELECT kind, CAST(CASE kind WHEN 'idea' THEN body ELSE json_extract(body, '$.changes') END AS BLOB), name, named, answered FROM sent WHERE id=?", (i,)).fetchone()
+                kind, body, name, named, at, voice = db.execute("SELECT kind, CAST(CASE kind WHEN 'idea' THEN body ELSE json_extract(body, '$.changes') END AS BLOB), name, named, answered, voice FROM sent WHERE id=?", (i,)).fetchone()
                 found[kind].append(_with({"id": i, "by": name if named else ""}, "idea", body) if kind == "idea"
-                                   else _with({"id": i, "from": name, "day": datetime.fromtimestamp(at, timezone.utc).date().isoformat()}, "changes", body))
+                                   else _with({"id": i, "from": name, "day": datetime.fromtimestamp(at, timezone.utc).date().isoformat(), "team": voices.get(voice, "")}, "changes", body))
             rest = {"wants": self._wants(), "feedback": self.feedback.waits(db), "gone": [i for (i,) in db.execute("SELECT idea FROM gone")],
                     "waiting": db.execute("SELECT COUNT(*) FROM sent WHERE state='waiting'").fetchone()[0], "more": db.execute(f"SELECT COUNT(*) {said}").fetchone()[0] > len(rows)}
             return _with(rest, "ideas", _list(found["idea"]), "changes", _list(found["changes"]))

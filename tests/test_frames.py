@@ -10,7 +10,7 @@ import threading
 import pytest
 
 from tests.helpers import A, B, C, seed_archive
-from vodlore import export, frames, geo, indexer, overrides, pictures
+from vodlore import cli, export, frames, geo, indexer, overrides, pictures
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 
@@ -261,3 +261,63 @@ def test_one_stream_with_an_old_address_stops_nothing(arch, youtube):
     assert [p for p, _ in asked] == [f"/{B}/14", f"/{A}/14"], "its other sheets have the same key"
     assert made(root) == {f"{A}_1000_1300.jpg": True, f"{B}_1000.jpg": False, f"{B}_3000.jpg": False}
 
+
+
+# --- from all over a stream (D-243) ----------------------------------------------------------------
+
+def test_a_stream_has_parts_and_each_has_its_middle(arch):
+    root, _, conn = arch
+    conn.execute("UPDATE videos SET duration=36000 WHERE id=1")
+    conn.execute("UPDATE videos SET duration=900 WHERE id=2")
+    conn.execute("UPDATE videos SET duration=300 WHERE id=3")
+    found = frames.through(conn)
+    assert list(found) == [1, 2] and len(found[1]) == 6 and list(found[2]) == [405], "a short one has one, a very short one none"
+    assert list(found[1]) == [600 + 5800 * i + 2900 - 45 for i in range(6)] and found[1][3455] == (3455, 3545)
+    assert 9255 not in frames.through(conn, own={(1, 7000): "x"})[1] and len(frames.through(conn, own={(1, 7000): "x"})[1]) == 5, "a part with a place has its picture"
+    assert 1 not in frames.through(conn, waiting={1})
+    conn.execute("UPDATE videos SET cuts='[[3400,3500]]' WHERE id=1")
+    assert list(frames.through(conn)[1])[0] == 600 + 1450 - 45, "before the minute that is taken out"
+    conn.execute("UPDATE videos SET cuts='[[0,6400]]' WHERE id=1")
+    assert len(frames.through(conn)[1]) == 5, "nothing of that part"
+
+
+def test_pictures_from_all_over_a_stream_are_on_its_page_alone(arch, youtube):
+    root, cfg, conn = arch
+    _, asked, base = youtube
+    info(root, conn, A, base)
+    info(root, conn, B, base, width=160)
+    conn.execute("UPDATE videos SET info_path=NULL WHERE id=3")
+    conn.commit()
+    found = frames.through(conn)
+    parts = sorted(found[1])
+    assert parts == [675, 1395, 2115, 2835]
+    assert frames.fetch(conn, root, found, what="streams") and len(asked) == 4
+    inside = [next(second for second in range(t, t + 91) if f"{A}_{t}_{second}.jpg" in made(root)) for t in parts]
+    assert {k for k, full in made(root).items() if not full} == {f"{B}_675.jpg", f"{C}_675.jpg"}, "one empty file says it for all of a stream"
+    assert frames.fetch(conn, root, found, what="streams") and len(asked) == 4 and len(made(root)) == 6
+    limit = geo.place_limit(cfg)
+    export.export(conn, cfg, root)
+
+    def page(vid):
+        return json.loads((root / f"site/data/streams/{vid}.json").read_text()).get("shots")
+    assert page(1) == inside and page(2) is None, "a press goes to the second of the frame itself"
+    assert all((root / f"site/data/pictures/at/1_{t}.jpg").exists() for t in inside) and not export.diary_pending(conn, root / "site", limit, cfg)
+    assert export.own_pictures(conn, limit, cfg, root) == {}, "the game never asks with them"
+    (root / "data/diary").mkdir(parents=True, exist_ok=True)
+    (root / "data/diary/game.toml").write_text(f'[[picture]]\nvideo = "{A}"\nt = "{inside[1] // 3600}:{inside[1] // 60 % 60:02}:{inside[1] % 60:02}"\noff = "site"\n')
+    assert export.diary_pending(conn, root / "site", limit, cfg), "somebody took one off"
+    (root / "data/overrides.toml").write_text(f"[videos.{A}]\ncut = \"0:{inside[3] // 60}:{inside[3] % 60:02}-0:{inside[3] // 60 + 1}:00\"\n")
+    assert overrides.apply(conn, root)
+    indexer.index(conn, cfg, root)
+    export.export(conn, cfg, root)
+    assert page(1) == [inside[0], inside[2]] and not (root / f"site/data/pictures/at/1_{inside[3]}.jpg").exists()
+
+
+def test_an_update_gets_only_a_few_of_them(arch, monkeypatch):
+    root, cfg, conn = arch
+    asked = []
+    monkeypatch.setattr(pictures, "fetch", lambda *a, **k: True)
+    monkeypatch.setattr(frames, "fetch", lambda conn, root, found, limit, dry, what="places": asked.append((what, limit)) or True)
+    for limit, through in ((None, 60), (5, 60), (None, None), (7, None)):
+        cli._pictures(conn, cfg, root, limit, through=through)
+    assert asked == [("places", None), ("streams", 60), ("places", 5), ("streams", 5), ("places", None), ("streams", None), ("places", 7), ("streams", 7)]

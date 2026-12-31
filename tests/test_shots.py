@@ -59,7 +59,7 @@ def of_page(rel):
     """What a data file is called in the lists above; None for one that holds words and numbers of words, or a map."""
     if rel in SHAPES or re.match(r"(words/(?!top)|tokens/|tr/|tiles/|pictures/)", rel):
         return None
-    return "country" if rel.startswith("country/") else "chapters/*" if rel.startswith("chapters/") else f"geo/{rel.split('/')[-1]}" if rel.startswith("geo/") else rel
+    return "country" if rel.startswith("country/") else "chapters/*" if rel.startswith("chapters/") else "streams/*" if rel.startswith("streams/") else f"geo/{rel.split('/')[-1]}" if rel.startswith("geo/") else rel
 
 
 def keys(x, at, rows):
@@ -90,7 +90,7 @@ def read(site):
     return found, rows
 
 
-NOT_READ = {"achievements.json", "counters.json", "guess.json", "geo/track.json"}
+NOT_READ = {"achievements.json", "counters.json", "guess.json", "geo/track.json", "streams/*"}
 
 
 def diary(root, **files):

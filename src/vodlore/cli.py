@@ -118,7 +118,7 @@ def cmd_update(args):
         settle.files(conn, root)
         fetch_mod.fetch(conn, cfg, root, limit=args.limit)
         indexer.index(conn, cfg, root)
-        _pictures(conn, cfg, root, args.limit)                       # a refusal is told and stops nothing else
+        _pictures(conn, cfg, root, args.limit, through=60)           # ten streams; `vodlore pictures` gets all. A refusal is told and stops nothing else
         (dirty,) = conn.execute(
             "SELECT (SELECT count(*) FROM videos WHERE export_dirty=1) "
             "+ (SELECT count(*) FROM dirty_words)").fetchone()
@@ -243,11 +243,15 @@ def cmd_recap(args):
     conn.close()
 
 
-def _pictures(conn, cfg, root, limit, dry=False):
-    """Those of the streams, then those of a second; after a refusal nothing more is asked for."""
-    waiting = geo.fresh(conn, geo.place_limit(cfg))
+def _pictures(conn, cfg, root, limit, dry=False, through=None):
+    """Those of the streams, then those of a second, then `through` of those from all over a stream; after a refusal
+    nothing more is asked for."""
+    place_limit = geo.place_limit(cfg)
+    waiting = geo.fresh(conn, place_limit)
     return (pictures.fetch(conn, root, limit=limit, dry=dry, waiting=waiting)
-            and frames.fetch(conn, root, frames.spots(conn, takeout.never_random(cfg), waiting, takeout.hotel_words(cfg), sights.moved(root)), limit, dry))
+            and frames.fetch(conn, root, frames.spots(conn, takeout.never_random(cfg), waiting, takeout.hotel_words(cfg), sights.moved(root)), limit, dry)
+            and frames.fetch(conn, root, frames.through(conn, export_mod.own_pictures(conn, place_limit, cfg, root), waiting),
+                             limit if through is None else min(through, through if limit is None else limit), dry, "streams"))
 
 
 def cmd_pictures(args):

@@ -203,7 +203,9 @@ async function loadData(path, none) {
   if (r.status === 404 && none !== undefined) return none;
   if (!r.ok) throw new Error(r.status === 404 ? say("{file}: not there", { file: path }) : `${path}: ${r.status}`);
   try {
-    return await r.json();
+    const said = await r.json();
+    if (path === "videos.json") for (const [id, v] of Object.entries(said)) Object.defineProperty(v, "id", { value: id });        // for videoLink
+    return said;
   } catch (_) {
     throw new Error(say("{file}: broken or cut off", { file: path }));
   }
@@ -470,9 +472,18 @@ function placeLinks(v, t) {
   });
 }
 
-// A link into a video at a second. It opens its own tab, so the page keeps its place. A stream that YouTube does
-// not have leads to Twitch or Kick; one that nobody kept is a text.
+// A link to the page of a stream at a second (D-241): its video, and what was said. The way to YouTube is there.
 function videoLink(v, t, className, text) {
+  const s = Math.max(0, Math.floor(t || 0)), a = pageLink(`stream.html?v=${v.yt || v.id}${s ? `&t=${s}` : ""}`, text);
+  a.className = v.rm && !v.at ? `${className} dead` : className;
+  if (v.rm) a.title = say("no longer on YouTube");
+  else if (!v.yt && !v.at) a.title = say("nobody kept a video of it");
+  return a;
+}
+
+// A link into the video itself. It opens its own tab, so the page keeps its place. A stream that YouTube does
+// not have leads to Twitch or Kick; one that nobody kept is a text.
+function watchLink(v, t, className, text) {
   const other = v.yt && !v.rm ? "" : placeLink(v, "twitch", t) || placeLink(v, "kick", t);
   if (!v.yt && !other) {
     const none = elem("span", `${className} no-video`, text);
@@ -535,7 +546,7 @@ function pictureAt(id, t) {
   return img;
 }
 
-// A chosen moment as a picture with its name on it. A press plays it here, or opens YouTube where
+// A chosen moment as a picture with its name on it. A press plays it here, or opens the page of the stream where
 // "Play here" is off. `own`: the picture of that second, small as it is, in the place of the stream's.
 function momentTile({ v: id, t, title, clip }, v, sizes, more, own = false) {
   const plays = Boolean(clip || playButton(v, t, title)), tile = plays ? elem("button", "best-one") : videoLink(v, t, "best-one", "");
@@ -561,8 +572,8 @@ function magnifier() {
   return s;
 }
 
-// A picture that plays its moment in this page, with a round sign on it; a link to YouTube where nothing can play
-// here. `own`: the site has a picture of that second; `sizes`: how wide it is drawn; the rest is for openPlayer.
+// A picture that plays its moment in this page, with a round sign on it; a link to the page of the
+// stream where nothing can play here. `own`: the site has a picture of that second; `sizes`: how wide it is drawn; the rest is for openPlayer.
 function playPicture(id, v, t, title, { own = false, sizes = "128px", ...more } = {}) {
   const plays = playButton(v, t, title, false, more), b = plays || videoLink(v, t, "", ""), sign = playSign(elem("span", "play-round"));
   b.className = "play-pic";
@@ -898,7 +909,7 @@ function openPlayer(v, t, title, opener, more = {}) {
     `?autoplay=1&start=${Math.floor(t || 0)}`;
   const foot = elem("div", "player-foot");
   foot.append(elem("span", "", say("Plays from YouTube, which sees your visit.")),
-    videoLink(v, t, "", say("Open in a new tab")), ...placeLinks(v, t), ...playerButtons(v, t, title, more));
+    videoLink(v, t, "", say("The whole stream")), watchLink(v, t, "", say("Open on YouTube")), ...placeLinks(v, t), ...playerButtons(v, t, title, more));
   box.append(frame, foot);
 }
 
@@ -938,6 +949,29 @@ function playButton(v, t, title, label = false, more = {}) {
   if (label) b.append(say("Play here"));
   b.addEventListener("click", () => openPlayer(v, t, title, b, more));
   return b;
+}
+
+// Once a second: how long it is until `then`, "5:12:03". `over` when it has come. Returns what stops it.
+function countDown(then, tell, over) {
+  const each = setInterval(tick, 1000);
+  function tick() {
+    const left = Math.ceil((then - Date.now()) / 1000);
+    if (left > 0) return tell(fmtTs(left));
+    clearInterval(each);
+    over();
+  }
+  tick();
+  return () => clearInterval(each);
+}
+
+// The same things in an order of chance, another one at each visit: nobody sees only the first ones.
+function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }
 
 // Put a "Show N more" button into `box`, or empty it when nothing is left. A second

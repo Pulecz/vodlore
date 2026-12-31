@@ -1342,14 +1342,14 @@ What is new leaves them alone. The numbers stay in the database, never beside th
 Order and size are in TASKS (T-036 to T-045). Every part below has a switch in `[features]`;
 an export without its data hides it.
 
-**Play here (D-081, T-036).** Wherever a moment is listed, its time stays a link that opens
-a new tab. A small button beside it opens one player at the lower right, the same one for
-the whole page. Only that press puts an `<iframe>` of `youtube-nocookie.com` on the page,
-and the player says "plays from YouTube, which sees your visit". Closing it removes the
-frame. The frame carries `referrerpolicy="strict-origin-when-cross-origin"`: with the site's
-`no-referrer` YouTube refuses to play (error 153). No button on a video that is gone. The
-browser test counts requests: none before the press, the one frame after it. `play_here =
-false` removes the button. Escape closes the player and gives the keyboard back to the
+**Play here (D-081, T-036).** Wherever a moment is listed, its time is a link to the page of
+the stream (D-241). A small button beside it opens one player at the lower right, the same
+one for the whole page. Only that press puts an `<iframe>` of `youtube-nocookie.com` on the
+page, and the player says "plays from YouTube, which sees your visit". Closing it removes
+the frame. The frame carries `referrerpolicy="strict-origin-when-cross-origin"`: with the
+site's `no-referrer` YouTube refuses to play (error 153). No button on a video that is gone.
+The browser test counts requests: none before the press, the one frame after it. `play_here
+= false` removes the button. Escape closes the player and gives the keyboard back to the
 button that opened it. On the map it stands beside the pane, never over the list. A button
 in the player makes it 720 pixels wide over the page, for this one moment (D-110, T-054).
 
@@ -1572,6 +1572,10 @@ has no tab, "Map" is marked there.
 - A round loads about 3 MB on a computer and 2.5 MB on a phone, a third of it tiles
   (measured 2026-12-30 with an empty browser).
 
+- **A press on the large picture (D-242)** shows it across the whole window. Esc or another
+  press closes it, the arrow keys go to the others of the question. On a phone every picture
+  opens that way, twice as wide as the screen while it is held upright, and a finger moves
+  it.
 - **Asked with the place, not with a face.** A question shows two or three pictures of the
   exact seconds in which a place, a town or a chosen moment was named (D-172), one of each
   part of the stream, the one with the most detail: `guess.shots`. Only a stream with two of
@@ -1650,6 +1654,18 @@ screen, at least 60 % of its height, and the rest is small:
   the edge, so nothing lies on a button when the text grows. The tests play at 360, 412 and
   430 px, with text of 100 and 130 %.
 - The flat map keeps its layout, below the pictures.
+
+*The pictures on a computer `[built 2026-12-30]`.* The panel is as wide as the height of the
+screen allows, from 470 to 834 px and at most 46 % of the width: the first picture is 436 px
+wide on a small screen, 511 at 1366 x 650, 616 at 1536 x 730 and 800 from 1920 x 950 on. The
+files are 320 px wide, so more would only show blur. On a low, wide screen the two small
+ones get smaller for it. Two pictures, and the one beside the answer, are cut a little above
+and below where the height is short. Nothing of the panel lies below its edge.
+
+*When the next game comes `[built 2026-12-31]`, D-239.* The day of the game is one of UTC,
+so in Europe the old ten are still there an hour after midnight. The result says it with a
+countdown to the second, the hour where the visitor is, and 00:00 UTC. The door on the first
+page counts, too. At zero both say that the next ten are there.
 
 *Its cards (D-151).* The cards that tell of a place or a day are pictures over the whole
 screen, with the words on their darkened lower part, because a face is in the upper one:
@@ -2969,7 +2985,7 @@ that is proposed comes from a chapter ("Crossing into Norway"), otherwise from t
 **What stays unseen:** a border that no chapter, no model and no word names. An archive that
 was made without the full-text index knows only the first two kinds.
 
-### Corrections from home (T-119, D-235) `[built 2026-12-30]`
+### Corrections from home (T-119, D-235, D-240) `[built 2026-12-31]`
 
 Who knows where a stream was is seldom the one who has the archive. "Where was it?" is in
 the player for everybody, and in each row of the list of streams for somebody of the team.
@@ -2978,23 +2994,39 @@ another country. It goes the way of the other corrections (section 27), as a cha
 kind `where`: the countries with their seconds, the towns, and which countries the page
 showed.
 
-**From the team it counts at once**, with an Undo on the desk and the name of who said it.
-The server knows somebody of the team by their account at Discord and not by the name they
-gave. A yes for each correction would be pressed without looking; so the desk asks only
-where looking changes something, and shows both sides:
+**From a trusted person of the team it counts at once**, and so does a corrected subtitle,
+with an Undo on the desk and the name of who said it. What a new one says waits on the desk.
+Everybody begins as new; the owner ticks "Trusted" on the page "The team". The server knows
+somebody of the team by their account at Discord and not by the name they gave, and it tells
+the desk the number of whose yes a correction has: everybody can call themselves "Ana". A
+server from before tells no number, and then all of it waits.
+
+A yes of the owner for each correction would be pressed without looking; so for a trusted
+person the desk asks only where looking changes something, and shows both sides:
 
 - somebody checked the countries of that stream, and said other ones; or looked at the
   border, and said another second; or said a town that would go;
 - a chapter names a country that is not in the correction;
 - the local model is sure of another country;
-- a town is not in the list of towns. It is left out, and the others can be taken.
+- a town is not in the list of towns. It is left out, and the others can be taken;
+- the owner corrected that line of the subtitles. What the team corrected, the team may
+  correct again.
 
-From everybody else a correction waits for the team first, and then goes the same way. A
-file that was opened on the desk by hand had no yes of the team, so it always waits.
+From everybody else a correction waits for the team first, and then goes the way of who said
+yes. A file that was opened on the desk by hand had no yes of the team, so it always waits.
+A minute that is held back takes no correction, whoever sends it.
+
+**All of it can be taken back.** The log of the desk keeps the last 5,000 changes of each
+person of the team, by the number of the account. The page "The team" lists them on any day,
+each with "Undo", and has "Take back everything of Ana". The newest goes first. Where
+somebody changed the same thing later, that stays and is named. Nobody is asked about any of
+it again, and there is no button that brings it back. Who is taken off the list can lose
+their changes with the same press, or keep them; as long as there are some, the person stays
+on the page. 40 changes of countries that others wrote between take 5 seconds.
 
 **A server that was taken over** can send corrections in the name of the team. One look at
-the server takes twenty of them at most, none that contradicts what somebody checked, and
-each is one line in the list of changes with its Undo.
+the server takes twenty of them at most, and a hundred subtitles, none that contradicts
+what somebody checked, and all of a person goes with one press.
 
 The questions of "Check" themselves stay on the desk for now (T-201).
 
@@ -3070,7 +3102,7 @@ without it no page asks for the program.
 | not on the server | Discord knows no membership | nothing is sent; changes stay in the browser, or are saved as a file |
 | new | on the server for less than 7 days, or an account younger than 30, or the server's rules not accepted | waits behind all others, 3 times a day, at most 300 of them |
 | member | everybody else | waits for the team (D-167), 20 times a day |
-| team | stands on the list that the owner keeps (D-166) | has the yes already |
+| team | stands on the list that the owner keeps (D-166) | has the yes already; for countries, towns and subtitles D-240 says more |
 
 **What can be sent:** an idea for a country, the list of changes of section 24, one press "I
 want to see this" for each person and idea, and a report, which tells the team and hides
@@ -3170,7 +3202,7 @@ largest file, the list and a sync at once: 60 MB.
 | many old accounts, or a member who sends nonsense | 20 times a day; ignore, which takes back everything of that person |
 | a member who sends the largest files until nothing works | 1 MB of one person, 50 MB of all, lists that stop at 2 MB |
 | a link that no browser can open, so that the page breaks, or one so long that reading it takes minutes | its length is asked first, then its form, then host and port; the page leaves out what it can not read |
-| somebody of the team who turns, or whose Discord is stolen | off the list, and it ends with the next sync; each answer has a name |
+| somebody of the team who turns, or whose Discord is stolen | off the list, and it ends with the next sync; everything they changed goes with one press (D-240) |
 | somebody who wants to know where a night was | a refusal is never explained, and only the team sees the list |
 | a flood of connections | nginx in front, 32 requests at a time, 10 seconds for a silent one |
 | Discord down, slow or endless | 5 seconds and 64 KB, then "try again later"; 8 logins at a time, others do not wait |
@@ -3689,6 +3721,44 @@ told by a message: without a login there is nowhere to send one.
 person changes the text on the desk, the line goes. An entry with a word that never appears
 on the site is left out.
 
+## 33. The page of a stream (D-241) `[built 2026-12-31: T-205]`
+`stream.html?v=<YouTube id, or the number here>&t=<second>`. Every title and every time of
+the site leads there, in the same tab; from the game in a tab of its own. "Play here" stays
+for a quick look, and its player leads to the page.
+
+- **On a computer** the video is on the left. Below it are the day, the country, the towns,
+  the trips, the chosen moments, the pictures and the chapters. On the right are the
+  subtitles. **On a phone** the video stays on top, and one of three lists is below it.
+- **Nothing is asked of YouTube before the press** on the video (D-004). The player says
+  where it is by messages (D-130), and the line of that second is marked and kept in sight.
+  Whoever scrolls is left alone until "Back to where it plays".
+- **A press on a line** goes to its second and shows what can be done with it: a change to
+  suggest, keep, copy, a moment to suggest. The search looks in this stream only.
+- **Where a line ends** is the rule of `subs.group_cues`, which `groupLines` repeats; one
+  fixture pins both.
+- **A stream without a video** says so, with the way to Twitch or Kick. Its times are links
+  to there. Where `[features] play_here` is off they lead to YouTube.
+- **The words come from `data/tokens/`**, as for the search, so what is cut, blocked or held
+  back is not there. The page does not say that something is missing, because that would
+  show where to look.
+
+**Pictures from all over it (D-243).** `frames.through` parts a stream without its ends in
+up to six, each ten minutes or longer. The middle of a part gives one frame of the sheets
+that YouTube keeps for its seek bar (D-172): of 90 seconds the one with the most detail.
+What is cut or waits is passed by, with twenty seconds around it. A part that has the
+picture of a place needs none. A press plays from the second of the frame. `[[picture]]` in
+`data/diary/game.toml` with `off = "site"` and that second takes one away, `picture = false`
+all of a stream. A stream without good frames, mostly from before 2024, keeps the picture
+that YouTube shows. `vodlore pictures` gets all; `vodlore update` sixty at a time, the
+newest streams first.
+
+`data/streams/<id>.json` is written for each stream on the site at every export: `chapters`,
+`shots` (the seconds of its own pictures), `moments`, `said` (it has words), and `fixed`
+`[[second, the old words, the new ones], ...]`. The last one is for "Put it back": the line
+says what the captions had, and a press fills the form of a suggestion with it. It lists
+only corrections of the team (D-240) that hold. The owner's own are never in it, nor one
+that left no word, because a name goes out of the subtitles that way.
+
 ## Risk register -> spike targets
 
 Blocks is a milestone id from the scope ladder or `-`, never prose; a spike that blocks a
@@ -4037,9 +4107,15 @@ the dates of the revision that locked them.
 | D-232 | 2026-12-30 | A stream can be in one country up to a second and in another one after it (`[[border]]` in `places.toml`). The game and the pages of the countries take pictures from one part only, none within two minutes of a border, and leave a stream out while nobody has answered | 26 | A visitor, 2026-12-30: the game asked for Italy with a picture of France. Owner, 2026-12-30: one part of the video is in this country, the other part in another one. Ruled out: leaving out every stream with two countries, because a wrong note with one country stays in the game; guessing the second without a person. Against it: a border that nothing names stays unseen |
 | D-233 | 2026-12-30 | "Check" asks one question at a time, out of one queue of six kinds, in the place of "Where", "Differences", "No town yet" and a new list for border days. Changes the pages of D-160 and D-196; the files stay the same | 26 | Owner, 2026-12-30: too many buttons, and "Where" is the most important page. 929 controls became 10. Ruled out: a better sorted list, which still asks where to begin. Against it: many rows that are clearly right take more presses, so the sheet of a year stays (D-168); "Confirm all" of the other list is gone on purpose |
 | D-234 | 2026-12-30 | The menu of the desk has five words instead of eleven, its first page says what is next, and a stream has one page | 24 | Owner, 2026-12-30, chose the drawings. Ruled out: a menu on the side, which takes the width that the pictures and the map need. Against it: who knew the old places searches for some days |
-| D-235 | 2026-12-30 | What somebody of the team says about the countries, towns and borders of a stream counts at once; the desk asks only when a check, a chapter or the local model says something else | 26 | Owner, 2026-12-30. Ruled out: a yes for each correction, which would be given by the name of the sender without looking; and counting everything at once, which would let one wrong press undo what somebody had checked. Against it: a mistake is on the site with the next export, and somebody has to notice it |
+| D-235 | 2026-12-30 | (only for trusted people since D-240) What somebody of the team says about the countries, towns and borders of a stream counts at once; the desk asks only when a check, a chapter or the local model says something else | 26 | Owner, 2026-12-30. Ruled out: a yes for each correction, which would be given by the name of the sender without looking; and counting everything at once, which would let one wrong press undo what somebody had checked. Against it: a mistake is on the site with the next export, and somebody has to notice it |
 | D-236 | 2026-12-30 | A second game each day, "Where exactly was this?", with ten other streams, where the kilometres to the place count; the result of the country game leads to it | 17 | Owner, 2026-12-30, after a visitor asked for it. Ruled out: a choice of two modes at the start, which asks before anybody knows the difference; and the same pictures, whose town the first game has told already. Against it: a town is one point, so a right tap at the edge of a large city loses some points |
 | D-237 | 2026-12-30 | The exact place comes only after the ten countries of the day; and on a phone the globe has the screen, with small pictures, a small card and no zoom of the page | 17 | Owner, 2026-12-30, after playing on a phone with text of 130 %: everything was too large, and the button for the answer was outside the zoomed page. Ruled out: a link to the exact place at the start, as D-236 had it; and small pictures from the beginning, which show too little to guess. Against it: who gets a shared result of the exact place has to play the countries first, and who played them on another device plays them again |
+| D-238 | 2026-12-31 | The chosen moments come in an order of chance at each visit, on the page of the moments and in the three on the first page; those under "Start here" stay first | 5, 17 | Owner, 2026-12-31: everybody who opened the page saw the same ones. Ruled out: one order for each day, which still shows everybody the same. Against it: who looks for a moment of last time has to use the tags, the trip or the search |
+| D-239 | 2026-12-31 | The game says when the next one comes: a countdown to the second, the hour of the visitor and 00:00 UTC, under the result and on the door of the first page | 17 | Owner, 2026-12-31, who looked for the ten of the 31st half an hour after midnight and found those of the 30th. Ruled out: a day of the visitor's own, because people could not compare then, and those in Asia would tell the answers. Against it: something moves on the first page every second |
+| D-240 | 2026-12-31 | What the team says about countries, towns and subtitles counts at once only from people whom the owner marked as trusted; everybody begins as new and waits. All changes of one person can be taken back, one by one or together. Changes D-235 | 26, 27 | Owner, 2026-12-31: a new moderator could change anything, and only the changes of the same day had an Undo. Ruled out: a second yes of another moderator, which a small team does not have; and going back to a copy of the archive, which takes the work of the others along. Against it: the owner has to press once for each person, and "trusted" is a judgement about somebody |
+| D-241 | 2026-12-31 | Every title and every time of the site leads to a page of that stream: its video, what is known about it, and all that was said, running along; YouTube is one link there | 17, 33 | Owner, 2026-12-31, who missed what another tool of theirs has for each video. Ruled out: a larger player on each page, which has no address to share; and all chapters in one file, almost 1 MB for one stream. Against it: YouTube is one press further away, and a whole day can be read at once, which makes a hotel that the filter missed easier to find |
+| D-242 | 2026-12-31 | A press on the large picture of the game shows it across the whole window | 17 | Owner, 2026-12-31, who used the zoom of the browser while playing. Ruled out: a larger panel, which takes the room of the globe; and larger files, which YouTube does not give without a login. Against it: the pictures have 320 x 180 points and look soft at that size |
+| D-243 | 2026-12-31 | The page of a stream shows up to six pictures from all over it, one of each part, beside those of its places; the game never asks with them | 33 | Owner, 2026-12-31. Ruled out: frames cut out of the video, which YouTube refuses without a login; and these pictures in the game, because most of them show no place. Against it: nobody looks at all of them before they are on the site |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

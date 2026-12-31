@@ -54,7 +54,7 @@ def test_the_page_tells_what_was_seen(page, lands):  # noqa: F811
     assert bergen.locator(".place-card").count() == 15
     castle = bergen.locator(".place-card", has_text="Stone Castle Museum")
     castle.locator("summary").click()
-    assert castle.locator("li a").first.get_attribute("href").endswith("?t=1900")
+    assert castle.locator("li a").first.get_attribute("href").endswith("&t=1900")
     assert_clean(page)
     page.route("https://www.youtube-nocookie.com/**", lambda r: r.fulfill(body="<title>player</title>", content_type="text/html"))
     oslo.get_by_role("button", name="Ekeberg Sculpture Park").click()

@@ -10,7 +10,7 @@ place inside a hidden zone.
 import difflib, hashlib, json
 from pathlib import Path
 
-from . import checks, counters, edits, fixes, geo, moments, nights, places, recap, stays, suggestions, takeout, towns
+from . import checks, counters, edits, fixes, geo, moments, nights, places, recap, stays, suggestions, takeout, team, towns
 from .door import Refused
 from .report import EFF_DATE, EFF_TITLE
 
@@ -18,7 +18,7 @@ HIDDEN_PLACE = "This place lies where something is hidden, so it can not go on t
 HIDDEN_MINUTE = "This minute is kept off the site, so the change can not go on it. Better not tell {} why: the reason gives it away."
 TAGS = {"subtitle": "Subtitle", "moment": "Moment", "place": "Place", "count": "Count", "challenge": "Challenge", "where": "Where"}
 
-AT_ONCE = 20                 # corrections of countries that one look at the server takes without the owner
+AT_ONCE = {"where": 20, "subtitle": 100}      # corrections that one look at the server takes without the owner
 NEAR = 60                    # seconds: two helpers who count the same thing do not press at the same one
 
 
@@ -60,7 +60,7 @@ class Inbox:
         for p in paths:
             try:
                 box = json.loads(p.read_text(encoding="utf-8"))
-                out.append((box["name"], suggestions.parse(box["text"]) | {"id": p.stem}))
+                out.append((box["name"], suggestions.parse(box["text"]) | {"id": p.stem, "team": str(box.get("team") or "")}))
             except (OSError, ValueError, KeyError, TypeError, suggestions.Broken):
                 continue                            # somebody wrote into it; it was checked when it came
         return out
@@ -68,15 +68,17 @@ class Inbox:
     def list(self):
         """{"files": [{from, name, of, done, changes}]} of every file with something to answer."""
         answered, out, asked, answers, told = self.desk.edits.answered(), [], set(), [], self.desk.edits.left()
+        people = {p["number"]: p for p in self._team()}
         for name, found in self._files():
+            voice = people.get(found["team"]) if found["id"].startswith(SENT) else None
             keys = {suggestions.key(c): c for c in found["changes"]}
             left = {k: c for k, c in keys.items() if k not in answered and k not in asked}
             asked |= left.keys()                    # the same change in two files is one question
             who = found["from"] or "somebody"
             if left:
                 out.append({"from": who, "name": name, "of": len(keys), "done": len(keys) - len(left),
-                            "changes": [self._shown(k, c, who) for k, c in list(left.items())[:20]]})
-            elif f"told:{found['id']}" not in told and not (found["id"].startswith(SENT) and all(c["kind"] == "where" for c in keys.values())) and (text := self._answer(found["from"], keys)):
+                            "changes": [self._shown(k, c, who) for k, c in list(left.items())[:20]], "voice": voice and {k: voice[k] for k in ("name", "trusted")}})
+            elif f"told:{found['id']}" not in told and not (found["id"].startswith(SENT) and (voice and voice["trusted"] or all(c["kind"] == "where" for c in keys.values()))) and (text := self._answer(found["from"], keys)):
                 answers.append({"id": found["id"], "from": who, "name": name, "text": text})
         return {"files": out, "answers": answers}
 
@@ -84,7 +86,7 @@ class Inbox:
         """What the operator can send back when every change of a file has its answer (T-089). It
         names what was taken. What was not is a number and nothing else: also "not this one"
         would tell where somebody slept (D-131)."""
-        log = {i["answer"]: i for i in self.desk.edits.log() if i.get("answer") and not i["undone"]}
+        log = {k: i for i in self.desk.edits.log() if i.get("answer") and not i["undone"] for k in i["answer"].split("\n")}
         if not keys.keys() <= log.keys():
             return None                                     # answered so long ago that the log forgot it
         taken = [c for k, c in keys.items() if log[k]["files"]]
@@ -96,31 +98,45 @@ class Inbox:
         return "\n".join(lines)
 
     def take(self):
-        """What the team said about countries and towns counts at once, each as a change with its Undo, unless something here says
-        something else: then the first page asks (D-235). A file that somebody opened here had no yes of the team. How many."""
-        done, answered = 0, self.desk.edits.answered()
+        """What a trusted person of the team said about countries, towns and subtitles counts at once, each as a change with
+        its Undo, unless something here says something else: then the first page asks (D-235, D-240). It asks about what a
+        new one said, too, and about what was taken back once. A file that somebody opened here had no yes. How many."""
+        done, never = dict.fromkeys(AT_ONCE, 0), self.desk.edits.answered() | self.desk.edits.undone()
+        trusted = {p["number"] for p in self._team() if p["trusted"]}
         for _, found in self._files():
-            for c in found["changes"] if found["id"].startswith(SENT) else ():
-                if c["kind"] != "where" or suggestions.key(c) in answered or done == AT_ONCE:
+            for c in found["changes"] if found["id"].startswith(SENT) and found["team"] in trusted else ():
+                kind, key = c["kind"], suggestions.key(c)
+                if kind not in AT_ONCE or key in never or done[kind] == AT_ONCE[kind]:
                     continue
                 try:
-                    row = self._where(c | {"from": found["from"]})
+                    row = getattr(self, f"_{kind}")(c | {"from": found["from"]})
                     if not row["doubt"]:
-                        row["write"]({"by": f", from {found['from'] or 'somebody'}", "answer": suggestions.key(c)})
-                        answered.add(suggestions.key(c))
-                        done += 1
+                        row["write"](self._how(found, key))
+                        never.add(key)
+                        done[kind] += 1
                 except (No, Refused):                    # the desk shows it, with the reason
                     continue
-        if done:
+        if done["where"]:
             self.desk.reread_ticks()
-        return done
+        return sum(done.values())
+
+    def _team(self):
+        try:
+            return team.team(self.desk.root)
+        except team.Broken:                              # the page of the team says it; until then nobody is trusted
+            return []
+
+    def _how(self, found, key):
+        """What the log keeps of who said a change: the sender by name, and whose yes of the team it has, by number."""
+        voice = next((p["name"] for p in self._team() if p["number"] == found["team"]), None)
+        return {"by": f", from {found['from'] or 'somebody'}", "answer": key} | ({"group": f"{edits.TEAM}{found['team']}", "voice": voice} if voice else {})
 
     def _change(self, asked):
         want = asked.get("key")
         for _, found in self._files():
             for c in found["changes"]:
                 if suggestions.key(c) == want:
-                    return c, found["from"] or "somebody"
+                    return c, found
         raise Refused(404, "no such suggestion")
 
     # --- one change ------------------------------------------------------------------------
@@ -135,23 +151,23 @@ class Inbox:
         return row
 
     def accept(self, asked):
-        c, who = self._change(asked)
-        key = suggestions.key(c)
+        c, found = self._change(asked)
+        key, who = suggestions.key(c), found["from"] or "somebody"
         if key in self.desk.edits.answered():
             raise Refused(409, "This change was answered already.")
         try:
             write = getattr(self, f"_{c['kind']}")(c | {"from": who})["write"]
         except No as e:
             raise Refused(409, e.args[0].format(who))
-        write({"by": f", from {who}", "answer": key})
+        write(self._how(found, key))
         if c["kind"] == "where":
             self.desk.reread_ticks()
         return self.list()
 
     def refuse(self, asked):
-        c, who = self._change(asked)
+        c, found = self._change(asked)
         what = _spot(c["parts"], c["towns"] or ()) if c["kind"] == "where" else c.get("now") or c.get("title") or c.get("name") or (self._name_of(c) if "counter" in c else f"nobody said \"{c['was']}\"")
-        self.desk.edits.make(f"Refused: {TAGS[c['kind']].lower()} \"{_short(what)}\", from {who}", [], answer=suggestions.key(c))
+        self.desk.edits.make(f"Refused: {TAGS[c['kind']].lower()} \"{_short(what)}\", from {found['from'] or 'somebody'}", [], answer=suggestions.key(c))
         return self.list()
 
     # Each of these gives {before, after, where, write}, or raises No(why, before, after, where).
@@ -177,7 +193,15 @@ class Inbox:
         def write(how):
             self.desk.write_fixes(yid, drop, new, **how)
         return {"before": _marked(c["was"], c["now"]), "after": _marked(c["now"], c["was"]) if c["now"] else [["nobody said this", True]],
-                "where": where, "write": write}
+                "where": where, "write": write, "doubt": self._yours(yid, drop)}
+
+    def _yours(self, yid, drop):
+        """Why a line waits that has a correction already which nobody of the team made: that one is the owner's own."""
+        if not drop:
+            return None
+        theirs = self.desk.edits.team_fixes().get(yid, ())
+        mine = [e for e in drop if fixes.one(e) not in theirs]
+        return f"you corrected this line yourself, \"{_short(mine[0]['was'])}\" is \"{_short(mine[0]['now'])}\" now." if mine else None
 
     def _moment(self, c):
         old = None
@@ -203,8 +227,8 @@ class Inbox:
             new["clip"] = old["clip"]
 
         def write(how):
-            self.desk.edits.make(f"Moment: \"{_short(c['title'])}\"{how['by']}", [("moment", str(moments.FILE), [old] if old else [], [new])],
-                                 index=True, answer=how["answer"])
+            by = how.pop("by")
+            self.desk.edits.make(f"Moment: \"{_short(c['title'])}\"{by}", [("moment", str(moments.FILE), [old] if old else [], [new])], index=True, **how)
         return {"before": before, "after": after, "where": where, "write": write}
 
     def _place(self, c):

@@ -89,7 +89,7 @@ const FIELDS = {
     { name: "of", label: say("Out of how many"), value: "", most: 12, digits: true },
     { name: "unit", label: say("Of what, for example km"), value: "", most: 40 },
   ],
-  subtitle: (what, had) => [{ name: "now", label: say("What was said"), value: had ? had.now : what.was, most: TEXT }],
+  subtitle: (what, had) => [{ name: "now", label: say("What was said"), value: had ? had.now : what.now ?? what.was, most: TEXT }],
   moment: (what, had) => [
     { name: "title", label: say("What happens here"), value: had ? had.title : what.title, most: 120, needed: true },
     { name: "tags", label: say("Tags, with commas between them (may stay empty)"), value: (had ? had.tags : what.tags || []).join(", "), most: 120 },
@@ -230,7 +230,7 @@ function openChange(asked, opener, host) {
         form.leave();
         opener.classList.add("done");
         opener.lastChild.textContent = say("Sent");
-        opener.title = say("It counts when the site is written the next time. If something in the archive says something else, whoever runs the site looks at it first.");
+        opener.title = say("It counts when the site is written the next time. Whoever runs the site looks at it first when you are new on the team, or when something in the archive says something else.");
         return;
       } catch (err) {
         if (!(err instanceof NotNow)) throw err;                // it is kept below, so nothing that was typed is lost

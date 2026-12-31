@@ -186,7 +186,7 @@ def test_a_round(page, guess_site):  # noqa: F811
         assert ("Bergen" in said, "The fjords" in said, " km away" in said, "100 \U0001F3AF" in said) == (north, north, i > 6, i < 7)
         assert all(yid in a.get_attribute("href") for a in ten.nth(i).locator("a:not([href^='trip'])").all())
     assert page.locator("#guess-stage").is_hidden() and page.locator("#guess-world").is_hidden() and page.get_by_text("Another ten").count() == 0
-    assert page.inner_text("#guess-next") == "The next ten come in 12 hours, for everybody at the same moment."
+    assert page.inner_text("#guess-next strong") == "The next game in 12:00:00"
     page.reload()
     page.locator("#guess-ten li").first.wait_for()
     assert page.inner_text("#guess-score") == score, "the day is played"
@@ -203,11 +203,17 @@ def test_the_same_ten_for_everybody(browser, guess_site):  # noqa: F811
         pg = ctx.new_page()
         opened(pg, guess_site, day, hour=hour)
         got = pg.inner_text("#guess-when"), play(pg, guess_site)
+        hours[zone] = pg.inner_text("#guess-next span")
         ctx.close()
         return got
+    hours = {}
     first = ten("Pacific/Honolulu", "2026-02-01", 1)
     assert ten("Asia/Seoul", "2026-02-01", 23) == first and first[0].startswith("1 February")
     assert ten("Asia/Seoul", "2026-02-02", 0)[1] != first[1]
+    ten("UTC", "2026-02-02", 0)
+    said = {z: re.sub(r"\s", " ", h) for z, h in hours.items()}               # the browser puts a narrow space before AM
+    assert said["Asia/Seoul"].startswith("It comes at 9:00 AM your time, 00:00 UTC, for everybody at the same moment.")
+    assert said["Pacific/Honolulu"].startswith("It comes at 2:00 PM your time, 00:00 UTC,") and said["UTC"].startswith("It comes at 00:00 UTC,"), "D-239"
 
 
 def test_the_nearer_the_more_points(page, guess_site):  # noqa: F811
@@ -335,7 +341,7 @@ def test_the_next_ten_are_there_while_the_page_is_open(page, guess_site):  # noq
     goto(page, guess_site, "guess.html")
     page.locator("#guess-map .world").wait_for()
     play(page, guess_site)
-    assert page.inner_text("#guess-next") == "The next ten come in 2 minutes, for everybody at the same moment."
+    assert re.fullmatch(r"The next game in 0:01:[0-3]\d", page.inner_text("#guess-next strong"))
     page.clock.fast_forward("02:00")
     page.get_by_role("link", name="The next ten are here.").click()
     page.locator("#guess-map .world").wait_for()
@@ -525,7 +531,7 @@ def test_pictures_of_the_place(page, globe_site):  # noqa: F811
     assert page.evaluate(shown) == [f"{t}.jpg" for t in SECONDS]
     large, small = page.locator("#guess-picture > *").first.bounding_box(), page.locator("#guess-picture > *").nth(1).bounding_box()
     assert large["width"] > small["width"] * 1.9
-    page.locator("#guess-picture button").nth(1).click()
+    page.locator("#guess-picture button").nth(2).click()
     assert page.evaluate(shown) == [f"{SECONDS[n]}.jpg" for n in (2, 1, 0)]
     asked = {u.split("/")[-1] for u in page.log["requests"] if "/pictures/at/" in u}
     page.wait_for_load_state("networkidle")
@@ -533,9 +539,58 @@ def test_pictures_of_the_place(page, globe_site):  # noqa: F811
     assert len(asked) == 6, "those of the next question are there in advance"
     yid, _ = question(page, globe_site)
     answer_globe(page, *FAR)
-    assert page.locator("#guess-told a.guess-title").get_attribute("href").endswith(f"{yid}?t={SECONDS[0]}")
+    assert page.locator("#guess-told a.guess-title").get_attribute("href").endswith(f"{yid}&t={SECONDS[0]}")
+    assert page.locator("#guess-told a.guess-title").get_attribute("target") == "_blank", "the game stays where it is"
     assert page.locator("#guess-picture > *:visible").count() == 1
     assert_clean(page)
+
+
+def test_a_press_shows_a_picture_across_the_whole_window(page, globe_site):  # noqa: F811
+    globe(page, globe_site)
+    large, whole = page.locator("#guess-picture > button").first, page.locator(".guess-whole")
+    large.click()
+    box, wide = whole.locator("img").bounding_box(), page.viewport_size
+    assert box["width"] == min(wide["width"], wide["height"] * 16 / 9) and whole.locator("img").get_attribute("src").endswith(f"_{SECONDS[0]}.jpg")
+    shown = lambda: (whole.locator("img").get_attribute("src").split("_")[1], whole.get_by_role("status").inner_text())  # noqa: E731
+    page.keyboard.press("ArrowRight")
+    assert shown() == (f"{SECONDS[1]}.jpg", "picture 2 of 3")
+    page.keyboard.press("ArrowLeft")
+    page.keyboard.press("ArrowLeft")
+    assert shown() == (f"{SECONDS[2]}.jpg", "picture 3 of 3"), "round to the last"
+    whole.get_by_role("button", name="The next picture").click()
+    assert shown() == (f"{SECONDS[0]}.jpg", "picture 1 of 3")
+    page.keyboard.press("Escape")
+    whole.wait_for(state="detached")
+    assert page.evaluate("document.activeElement === document.querySelector('#guess-picture > button')"), "the keyboard is where it was"
+    page.locator("#guess-picture > button").nth(1).click()
+    assert whole.count() == 0, "a small one takes the large place first"
+    large.click()
+    assert shown() == (f"{SECONDS[1]}.jpg", "picture 2 of 3")
+    whole.locator("img").click()
+    whole.wait_for(state="detached")
+    assert page.locator("#guess-sure").is_hidden() and page.locator("#guess-told").is_hidden(), "no pin was set by it"
+    assert_clean(page)
+
+
+@pytest.mark.parametrize("width,height,large", [(1100, 800, 436), (1280, 720, 520), (1366, 650, 505), (1536, 730, 610), (1920, 950, 795), (2560, 1300, 795)])
+def test_on_a_computer_the_pictures_are_as_large_as_the_screen_lets_them(browser, globe_site, width, height, large):  # noqa: F811
+    """With three pictures, two and one, and after the answer: nothing of the panel lies below its edge."""
+    ctx = browser.new_context(viewport={"width": width, "height": height})
+    tab = ctx.new_page()
+    globe(tab, globe_site)
+    hidden = "() => { const p = document.getElementById('guess-panel'); return p.scrollHeight - p.clientHeight; }"
+    first = tab.locator("#guess-picture > *").first
+    box = first.bounding_box()
+    assert box["width"] >= large and abs(box["width"] / box["height"] - 16 / 9) < .02 and tab.evaluate(hidden) <= 0
+    assert tab.locator("#guess-map").bounding_box()["width"] - box["width"] > 540, "the globe keeps its room"
+    for left in (2, 1):
+        tab.evaluate("document.querySelector('#guess-picture > :last-child').remove()")
+        assert tab.locator("#guess-picture > *").count() == left and tab.evaluate(hidden) <= 0
+        assert first.bounding_box()["width"] >= large
+    answer_globe(tab, *FAR)
+    tab.locator("#guess-told a.guess-title").evaluate("(a) => { a.textContent = 'A long name of a stream '.repeat(4); }")
+    assert tab.evaluate(hidden) <= 0
+    ctx.close()
 
 
 def test_a_browser_that_cannot_draw_the_globe_has_the_flat_map(page, globe_site):  # noqa: F811
@@ -610,7 +665,7 @@ def test_first_the_country_then_the_exact_place(page, globe_site):  # noqa: F811
     assert "up to 25 km from the place it is 100 points" in page.inner_text("#guess-how")
     for n in range(10):
         lon, lat = placed[page.locator("#guess-picture img").first.get_attribute("data-v")]
-        answer_globe(page, lon, lat + (0 if n < 8 else 1.2 if n == 8 else 40))
+        answer_globe(page, lon, lat + (0 if n < 8 else 1.2 if n == 8 else 40 if lat < 45 else -40))
         said = page.inner_text("#guess-told")
         far = re.search(r"([\d,]+) km away", said)           # a pixel of the whole globe is up to 20 km
         assert "Right there" in said if n < 8 else abs(int(far[1].replace(",", "")) - (133 if n == 8 else 4448)) < 40, said
@@ -719,6 +774,12 @@ def test_on_a_phone_the_pictures_make_room(browser, globe_site):  # noqa: F811
         _, top, _, bottom = pg.evaluate(BOX, what)
         return round(bottom - top)
     assert tall(first) == 192 and pg.locator("#guess-larger").is_hidden()
+    pg.locator(first).tap()
+    whole = pg.locator(".guess-whole .whole-pane")
+    assert whole.locator("img").bounding_box()["width"] == 824 and whole.evaluate("(p) => p.scrollLeft") == 206, "twice the screen, its middle first"
+    pg.get_by_role("button", name="Close").tap()
+    whole.wait_for(state="detached")
+    assert tall(first) == 192
     was = on_globe(pg, *START)
     pg.touchscreen.tap(206, 640)                          # low on the globe or beside it
     assert tall(first) == tall(third) == 56 and on_globe(pg, *START) == was

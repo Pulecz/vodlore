@@ -21,8 +21,14 @@ class TeamList:
     def list(self, query=None):
         if not sending.ready(self.desk.root):
             return {"ready": False}
-        said, people = team.state(self.desk.root), self._file()[1]
-        return {"ready": True, "team": people, "told": said["team"] == team.mark(people), "waiting": said["waiting"], "at": said["at"], "site": sending.site(self.desk.root), "asks": self._asks(said)}
+        said, people, count, gone = team.state(self.desk.root), self._file()[1], {}, {}
+        for i in self.desk.edits.log():
+            if (group := str(i.get("group"))).startswith(edits.TEAM) and i["files"] and not i["undone"]:
+                number = group.removeprefix(edits.TEAM)
+                count[number], gone[number] = count.get(number, 0) + 1, i.get("voice") or "somebody"
+        listed = [p | {"changes": count.get(p["number"], 0)} for p in people]
+        gone = [{"number": n, "name": name, "changes": count[n]} for n, name in gone.items() if all(p["number"] != n for p in people)]
+        return {"ready": True, "team": listed, "gone": gone, "told": said["team"] == team.mark(people), "waiting": said["waiting"], "at": said["at"], "site": sending.site(self.desk.root), "asks": self._asks(said)}
 
     def feedback(self, asked=None):
         """What people wrote, now. `asked`: one of the presses of the page."""
@@ -56,9 +62,29 @@ class TeamList:
             raise Refused(409, str(e))
         return self.list() | {"saved": saved}
 
+    def changes(self, number):
+        """What one person changed and what still holds of it, on any day, the newest first (D-240)."""
+        return {"changes": [{"id": i["id"], "what": i["what"], "at": i["at"]} for i in self.desk.edits.of(f"{edits.TEAM}{number}")]}
+
+    def back(self, asked):
+        """Take back all of one person, or `ids` of it. What something newer stands on stays, and is named."""
+        number, ids = asked.get("number"), asked.get("ids")
+        if not isinstance(number, str) or not team.NUMBER.fullmatch(number) or not (ids is None or isinstance(ids, list) and all(type(i) is int for i in ids)):
+            raise Refused(400, "no such change")
+        went, stayed = self.desk.edits.take_back(f"{edits.TEAM}{number}", ids)
+        why = self.desk.reread() if went else None
+        return self.list() | {"went": len(went), "stayed": [i["what"] for i in stayed], "why": why}
+
     def person(self, asked):
-        """Put somebody on the list, or take them off it (`away`: their number). It counts with the next sync."""
+        """Put somebody on the list, take them off it (`away`: their number), or say whether they are trusted (`trust`:
+        their number, `yes`). Who is on the list counts with the next sync, and trust at once."""
         text, people = self._file()
+        if (one := asked.get("trust")) is not None:
+            old = [p for p in edits.KINDS["person"].entries(text) if p.get("number") == one]
+            if not old or not isinstance(asked.get("yes"), bool):
+                raise Refused(409, "The file changed meanwhile.", ask="reload")
+            new = {k: v for k, v in old[0].items() if k != "trusted"} | ({"trusted": True} if asked["yes"] else {})
+            return self._wrote(f"{'Trusted' if asked['yes'] else 'Not trusted any more'}: {old[0]['name']}", old, [new])
         if (away := asked.get("away")) is not None:
             old = [p for p in edits.KINDS["person"].entries(text) if p.get("number") == away]
             if not old:
