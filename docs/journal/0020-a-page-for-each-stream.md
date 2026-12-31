@@ -49,6 +49,10 @@ and nothing where words were taken out.
 - Nobody looks at the pictures from all over a stream before they are on the site.
   `picture = false` takes all of a stream away. **DESIGN bet:** D-243.
 
+## Later that day
+Version 0.6.0.dev5. The Arch package runs its tests in eight processes
+(`python-pytest-xdist`), and the README says how all of this was built.
+
 ## How to verify
 `make test T="tests/test_stream_page.py tests/test_trusted.py tests/test_frames.py"` and
 `make test-browser T="tests/test_stream_page.py tests/test_team_list.py

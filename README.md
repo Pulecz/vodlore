@@ -24,7 +24,8 @@ issues: [GitHub](https://github.com/Pulecz/vodlore).
 ![The Words page: every second at which one word was said](docs/public/words.png)
 
 - **Words.** Type a word or a sentence and get every second at which it was said, over
-  thousands of streams. A press opens YouTube at that second.
+  thousands of streams. A press opens the page of that stream: the video at that second,
+  and everything said in it, running along beside it.
 - **Trips.** A route file and a date make a day on a globe, with what was said and done
   there. A Google map on which a fan pinned streams and times makes a trip too, with the
   hotels left out.
@@ -107,6 +108,16 @@ decisions and the numbers.
 Two commands can not be used by anybody else yet: `vodlore listen` (words for streams
 without captions) and `vodlore twitch` (what viewers clipped) need `vid2text`, a program for
 speech recognition that is not published.
+
+## How it was built
+The code was written in many sessions, and a new one remembers nothing of the last. So the
+decisions are written down: `DESIGN.md` has 243 of them, each with its date, and a script
+refuses a commit that names one which is not there. An example: for a stream that is not
+spoken in English, YouTube also offers English captions. They look like the better choice,
+and they are a machine's translation, not what was said. D-033 says to take the language
+that was spoken, so nobody "repairs" it. The rules for this way of working are
+[llm_slop_rules](https://github.com/Pulecz/llm_slop_rules). They keep the record; whether
+the code is right is what the tests are for.
 
 ## Related projects
 | project | what it is for |

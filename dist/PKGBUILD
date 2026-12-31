@@ -5,7 +5,7 @@
 #
 # Built from this checkout: `make build`, or `make install`, which asks for your password.
 pkgname=vodlore
-pkgver=0.6.0dev4
+pkgver=0.6.0dev5
 pkgrel=1
 pkgdesc="Makes a searchable website out of a streamer's YouTube archive (vibecoded)"
 arch=('any')
@@ -16,7 +16,7 @@ license=('AGPL-3.0-or-later' 'LicenseRef-vodlore-website-exception')
 # calls vodlore.cli.main an uninstalled dependency: that is this package itself.
 depends=('python' 'python-rich' 'python-tomlkit' 'yt-dlp' 'ffmpeg' 'curl')
 makedepends=('python-build' 'python-installer' 'python-hatchling')
-checkdepends=('python-pytest' 'git')
+checkdepends=('python-pytest' 'python-pytest-xdist' 'git')
 optdepends=('pmtiles: street maps and the satellite globe'
             'gdal: the satellite globe'
             'nginx: to give the finished site out on a server')
@@ -33,14 +33,14 @@ check() {
   # Each test makes its own archive in a folder of its own and asks no server but its own. The browser tests are not
   # run here: they need the system Chromium and a machine that nobody measures on. test_public_sync and
   # test_package ask this repository, not the package. The desk starts vodlore as an installed program, so it is installed, anew each run.
-  if python -c "import pytest" 2>/dev/null; then
+  if python -c "import pytest, xdist" 2>/dev/null; then
     local testenv
     testenv=$(mktemp -d "$PWD/testenv.XXXXXX")
     python -m venv --without-pip --system-site-packages "$testenv"
     "$testenv/bin/python" -m installer wheels/*.whl
-    "$testenv/bin/python" -m pytest -q -p no:cacheprovider --ignore=tests/test_{public_sync,package}.py
+    "$testenv/bin/python" -m pytest -q -p no:cacheprovider -n auto --maxprocesses 8 --dist worksteal --ignore=tests/test_{public_sync,package}.py
   else
-    echo "pytest not installed, skipping check()"
+    echo "pytest or pytest-xdist not installed, skipping check()"
   fi
 }
 
