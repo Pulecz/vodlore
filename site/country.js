@@ -343,7 +343,7 @@ const PLACE_KINDS = [["nature", word("Nature")], ["sights", word("Sights")], ["f
     function guideOf(t) {
       const box = elem("div", "from-guide"), line = elem("p", "side-meta"), all = elem("ul"), named = [...new Set(t.guide.map(([, , article]) => article))];
       for (const [name, what, article] of t.guide) {
-        const li = elem("li"), text = elem("span"), b = elem("button", "suggest-this", say("Suggest this"));
+        const li = elem("li"), text = elem("span"), b = iconed(elem("button", "suggest-this", say("Suggest this")), "plus");
         text.append(elem("b", "", name), " ", elem("span", "", what));
         b.type = "button";
         b.hidden = !suggest;

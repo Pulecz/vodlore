@@ -264,7 +264,8 @@ LEAP_DAY = """if (/(\\/|index\\.html)$/.test(location.pathname)) {
 
 def goto(page, site, path):
     page.goto(site["url"] + "/" + path)
-    page.wait_for_function("document.getElementById('site-title').textContent !== '…'")
+    # stats.html leads on to the years: for a moment there is a page without a title
+    page.wait_for_function("(document.getElementById('site-title')?.textContent ?? '…') !== '…'")
     page.wait_for_function("document.getElementById('f-count')?.textContent !== ''")     # the first page counts its list last
     return page
 
@@ -314,7 +315,7 @@ def test_browser_reaches_loopback_only(browser):
 def test_home_lists_videos_and_filters(page, site):
     goto(page, site, "index.html")
     assert page.locator("#videos > li").count() == 3
-    assert page.inner_text("#f-count") == "3 videos, the newest first"
+    assert page.inner_text("#f-count") == "3 videos"
     assert page.locator("#videos .n-chapters").all_inner_texts() == ["1 chapter"]
     assert page.locator(".pic").count() == 0 and page.get_by_text("1:00:00").count() == 3, "an archive without pictures"
     assert page.locator("#f-clear").is_hidden()
@@ -948,7 +949,7 @@ def test_a_channel_without_trips_shows_nothing_about_them(page, german_site):
         goto(page, german_site, path)
         page.wait_for_load_state("networkidle")
         shown = page.locator("body").inner_text().lower()
-        assert not [w for w in ("trip", "route", "countr", "moment", "collection", "language", "on the globe",
+        assert not [w for w in ("trip", "route", "countr", "moment", "collection", "language", "on the map",
                                 "undefined", "nan") if w in shown], (path, shown[:400])
         assert page.locator("header nav a:visible").all_inner_texts() == ["Streams", "Words", "Years"], path
         assert_clean(page)
@@ -1214,8 +1215,8 @@ def test_the_sheet_of_a_phone_opens_from_below(page, world_trip_site):
     page.mouse.move(box["x"] + 60, box["y"] - 40, steps=4)
     page.mouse.up()
     assert days.is_visible(), "and one that goes up opens it"
-    page.locator("#year").fill("0")
-    assert page.inner_text("#pull-says") == "1 country, 236 to go"
+    page.select_option("#year-pick", "2023")
+    assert page.inner_text("#pull-says") == "1 country"
     page.get_by_role("button", name="Trips").click()
     page.wait_for_function("document.getElementById('map').map.getLayer('route')")
     assert days.is_hidden() and page.inner_text("#pull-says") == "1 trip" and "v=trips" in page.url
@@ -1289,6 +1290,23 @@ def photo_site(tmp_path_factory):
         yield s
 
 
+
+def setting(page, name, close=True):
+    """Presses a button in the box of the map's settings (D-251); returns it."""
+    if page.locator("#settings-box").is_hidden():
+        page.locator("#gear").click()
+    button = page.locator("#settings-box").get_by_role("button", name=name, exact=True)
+    button.click()
+    if close:
+        page.locator("#gear").click()
+    return button
+
+
+def pressed(page, box):
+    """What is chosen in a switch of that box, open or not."""
+    return page.locator(f"#{box} [aria-pressed='true']").text_content()
+
+
 def test_map_switches_to_the_satellite_picture(page, photo_site):
     """Map or Satellite: the picture is really drawn, its source is named, the choice is
     kept, and the route stays on top."""
@@ -1296,7 +1314,7 @@ def test_map_switches_to_the_satellite_picture(page, photo_site):
     map_ready(page)
     ground = on_screen(page, 16.05, 48.12)
     assert pixel(page, *ground) == (0xff, 0xff, 0xff)            # the drawn map, light
-    page.get_by_role("button", name="Satellite").click()
+    setting(page, "Satellite")
     page.wait_for_function("document.getElementById('map').map.getLayer('photo')")
     map_ready(page)
     assert pixel(page, *ground) == (20, 140, 60)
@@ -1304,9 +1322,9 @@ def test_map_switches_to_the_satellite_picture(page, photo_site):
     assert "NASA Blue Marble" in page.inner_text("#credit")
     page.reload()
     map_ready(page)
-    assert page.locator('#background [aria-pressed="true"]').inner_text() == "Satellite"
+    assert pressed(page, "background") == "Satellite"
     assert pixel(page, *ground) == (20, 140, 60)
-    page.get_by_role("button", name="Drawn").click()
+    setting(page, "Drawn")
     page.wait_for_function("!document.getElementById('map').map.getLayer('photo')")
     map_ready(page)
     assert pixel(page, *ground) == (0xff, 0xff, 0xff)
@@ -1317,16 +1335,15 @@ def test_the_globe_turns_until_it_is_touched(page, photo_site):
     goto(page, photo_site, "map.html")
     map_ready(page)
     lng = "document.getElementById('map').map.getCenter().lng"
-    turn = page.locator("#turn")
-    assert turn.get_attribute("aria-pressed") == "false"
+    assert pressed(page, "turn") == "Off"
     before = page.evaluate(lng)
-    turn.click()
-    assert turn.get_attribute("aria-label") == "Stop turning"
+    setting(page, "On")
+    assert pressed(page, "turn") == "On"
     page.wait_for_function(f"(from) => Math.abs({lng} - from) > 0.3", arg=before)
     box = page.locator("#map").bounding_box()
     page.mouse.move(box["x"] + 200, box["y"] + 200)
     page.mouse.down()
-    assert turn.get_attribute("aria-pressed") == "false"
+    assert pressed(page, "turn") == "Off"
     held = page.evaluate(lng)
     page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
     assert page.evaluate(lng) == held
@@ -1337,6 +1354,7 @@ def test_the_globe_turns_until_it_is_touched(page, photo_site):
 def test_no_background_switch_without_a_picture(page, trip_site):
     goto(page, trip_site, "map.html")
     map_ready(page)
+    page.locator("#gear").click()
     assert page.locator("#background").is_hidden() and page.locator("#turn").is_visible()
 
 
@@ -1391,19 +1409,18 @@ def test_countries_light_up_in_the_order_of_their_dates(page, world_site):
     goto(page, world_site, "map.html")
     map_ready(page)
     assert page.locator("#nav-map").is_visible() and page.locator("#view").is_hidden()
-    assert page.locator("#turn").get_attribute("aria-pressed") == "false"   # reduced motion
+    assert pressed(page, "turn") == "Off"                                    # reduced motion
     assert page.inner_text("#days .land-head").split("\n") == ["3", "countries", "233 to go"], "the one only passed through is neither"
     assert [t.split("\n") for t in page.locator(".lands a").all_inner_texts()] == [["Germany", "1 stream"], ["Japan", "1 stream"], ["South Korea", "1 stream"]]
     assert page.locator(".lands a").last.get_attribute("title") == "1 stream, first 1 June 2023"
     page.get_by_text("In numbers").click()
     assert "3 of the 193 UN members - passed through: 1" in page.inner_text("#days") and page.locator(".continent").count() == 7
     assert "No country is noted yet" not in page.inner_text("#days"), "the first video has one"
-    assert page.inner_text("#year-said") == "from country to country, in the order of the streams" and page.inner_text("#year-at") == "2025"
-    for year, said, lit in ((0, "1 country by the end of 2023", "KR"), (1, "2 countries by the end of 2024", "JP KR"), (2, "from country", "DE JP KR")):
-        page.locator("#year").fill(str(year))
-        assert page.inner_text("#year-said").startswith(said) and page.evaluate(LIT) == lit
-    page.locator("#year").fill("0")
-    assert page.inner_text("#days .big-count b") == "1" and "y=2023" in page.url
+    assert page.locator("#year-pick option").all_inner_texts() == ["All years", "2025", "2024", "2023"]
+    for year, said, lit in (("2024", ["1", "country in 2024", "The whole year"], "JP"), ("", ["3", "countries", "233 to go"], "DE JP KR"), ("2023", ["1", "country in 2023", "The whole year"], "KR")):
+        page.select_option("#year-pick", year)
+        assert page.inner_text("#days .land-head").split("\n") == said and page.evaluate(LIT) == lit and page.input_value("#year-pick") == year
+    assert "y=2023" in page.url
     page.reload()
     map_ready(page)
     assert page.inner_text("#days .big-count b") == "1", "the year is in the link"
@@ -1439,9 +1456,8 @@ def test_the_own_count_stands_above_what_was_found(page, tmp_path):
         assert "5 of 100 countries, the goal" in page.inner_text("#days")
         text = page.inner_text("#days")
         assert "2 of them are found in the streams so far" in text and "2 of the 193 UN members" in text
-        page.locator("#year").fill("0")
-        assert page.inner_text("#days .land-head").split("\n") == ["1", "country", "99 to go"] and not said.is_visible(), "said later than 2023"
-        assert page.inner_text("#year-said") == "1 country by the end of 2023"
+        page.select_option("#year-pick", "2024")
+        assert page.inner_text("#days .land-head").split("\n") == ["1", "country in 2024", "The whole year"] and not said.is_visible(), "it counts all years"
         page.evaluate("localStorage.setItem('language', 'ko')")
         goto(page, site, "map.html")
         page.get_by_text("\uc2a4\ud2b8\ub9ac\uba38\uac00 \uc9c1\uc811 \uc13c \uc218").wait_for()
@@ -1469,7 +1485,7 @@ def test_countries_beside_trips_and_a_press_opens_the_streams(page, world_trip_s
     page.wait_for_function("document.getElementById('map').map.getLayer('country')")
     map_ready(page)
     assert "v=countries" in page.url and page.locator("#days .trip").count() == 0
-    assert page.locator('#background [aria-pressed="true"]').inner_text() == "Satellite"
+    assert pressed(page, "background") == "Satellite"
     page.evaluate("document.getElementById('map').map.jumpTo({ center: [114, 37], zoom: 3 })")
     map_ready(page)
     assert pixel(page, *on_screen(page, 128.0, 36.4)) == (20, 140, 60), "visited: the picture itself"
@@ -1484,7 +1500,7 @@ def test_countries_beside_trips_and_a_press_opens_the_streams(page, world_trip_s
     assert tip.inner_text().split("\n")[1:3] == ["1 stream", "1 hour"] and page.locator(".place").count() == 0
     page.mouse.move(*on_screen(page, 145, 25))
     tip.wait_for(state="hidden")
-    page.locator("#turn").click()
+    setting(page, "On")
     lng = "document.getElementById('map').map.getCenter().lng"
     page.wait_for_function(f"(from) => {lng} !== from", arg=page.evaluate(lng))
     page.mouse.move(*on_screen(page, 100, 36))
@@ -1494,7 +1510,7 @@ def test_countries_beside_trips_and_a_press_opens_the_streams(page, world_trip_s
     assert page.evaluate(lng) == held and tip.is_visible(), "it waits while somebody reads"
     page.mouse.move(2, 2)
     page.wait_for_function(f"(from) => {lng} !== from", arg=held)
-    page.locator("#turn").click()
+    setting(page, "Off")
     page.mouse.click(*on_screen(page, 128.0, 36.4))
     page.wait_for_url("**/country.html?c=KR")
     page.get_by_role("link", name="Show all 1").click()
@@ -1522,8 +1538,8 @@ def test_the_countries_globe_turns_by_itself(page, world_site):
     lng = "document.getElementById('map').map.getCenter().lng"
     before = page.evaluate(lng)
     page.wait_for_function(f"(from) => Math.abs({lng} - from) > 0.3", arg=before)
-    page.locator("#turn").click()
-    assert page.locator("#turn").get_attribute("aria-pressed") == "false"
+    setting(page, "Off")
+    assert pressed(page, "turn") == "Off"
     assert_clean(page)
 
 
@@ -1560,7 +1576,7 @@ def test_the_numbers_of_everything_lead_to_the_streams(page, world_site):
     page.locator(".records li").first.wait_for()
     counted = json.loads((world_site["root"] / "site/data/stats.json").read_text())
     strip = [t.split("\n") for t in page.locator(".strip > div").all_inner_texts()]
-    assert strip[0] == ["3 streams", "since 1 June 2023"] and strip[2] == ["3 countries", "on the globe"]
+    assert strip[0] == ["3 streams", "since 1 June 2023"] and strip[2] == ["3 countries", "on the map"]
     assert strip[3] == [f"{counted['words']} words said", f"{counted['different']} different ones"] and len(strip) == 4, "no trip, no kilometres"
     ahead = page.get_by_role("region", name="Still ahead").locator(".continent")
     assert ahead.count() == 12 and ahead.first.inner_text().split("\n") == ["10 countries", "3 of 10"]

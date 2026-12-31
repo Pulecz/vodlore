@@ -127,6 +127,37 @@ function groupSpots(placed, project, gap) {
 // Kilometres of a day's lines, without the hop between two of them.
 const dayKm = (lines) => lines.reduce((sum, l) => sum + l[l.length - 1][2] - l[0][2], 0);
 
+// The days of a trip that have a road, in their order: [{ day, lines, km, before, ids, towns }] (D-252), `before` the kilometres until that
+// morning. `days`: {day: [[[lon, lat, km], ...], ...]}; `towns` as in places.json, those of a day in the order in which its road comes near them.
+function roadDays(streams, days, towns) {
+  let before = 0;
+  return Object.keys(days).map(Number).sort((a, b) => a - b).map((day) => {
+    const lines = days[day], km = dayKm(lines), road = lines.flat();
+    const ids = Object.keys(streams).map(Number).filter((id) => streams[id].day === day).sort((a, b) => (streams[a].part || 0) - (streams[b].part || 0) || a - b);
+    const near = (at) => road.reduce((best, p, i) => { const d = hav(p, at); return d < best[0] ? [d, i] : best; }, [Infinity, 0])[1];
+    const names = towns.filter((t) => t[4].some((id) => ids.includes(id))).map(([, name, lat, lon]) => [near([lon, lat]), name]).sort((a, b) => a[0] - b[0]);
+    const out = { day, lines, km, before, ids, towns: [...new Set(names.map(([, name]) => name))] };
+    before += km;
+    return out;
+  });
+}
+
+// The first part of a day's lines, `share` from 0 to 1 of its kilometres, and where that ends: { lines, at: [lon, lat] }.
+function roadUntil(lines, share) {
+  let left = dayKm(lines) * share;
+  const out = [];
+  for (const line of lines) {
+    const from = line[0][2], i = share >= 1 ? -1 : line.findIndex((p) => p[2] - from > left);
+    if (i < 0) { out.push(line); left -= line.at(-1)[2] - from; continue; }
+    const [a, b] = [line[Math.max(0, i - 1)], line[i]], f = b[2] > a[2] ? (left - (a[2] - from)) / (b[2] - a[2]) : 0;
+    const at = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+    return { lines: [...out, [...line.slice(0, i), at]], at };
+  }
+  return { lines: out, at: out.at(-1).at(-1).slice(0, 2) };
+}
+
+const boxAround = (points) => points.reduce(([w, s, e, n], [x, y]) => [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)], [Infinity, Infinity, -Infinity, -Infinity]);
+
 // A map fit: bbox into width x height with a border -> ([lon, lat]) => [x, y], Mercator.
 function fitBox(bbox, width, height, border) {
   // past 85 degrees Mercator runs off to infinity, and Antarctica's outline reaches the pole
@@ -156,15 +187,16 @@ function streamsNote({ videos, streams, first, years }) {
 }
 
 // ("2025-04-18", "2025-04-23") -> "18-23 Apr 2025"; the year is said once when it can be.
-function dateSpan(a, b) {
+function dateSpan(a, b, year = true) {
   if (language !== "en") {
-    const at = (d) => new Date(`${d}T00:00:00Z`), how = { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" };
+    const at = (d) => new Date(`${d}T00:00:00Z`), how = { ...(year && { year: "numeric" }), month: "short", day: "numeric", timeZone: "UTC" };
     return new Intl.DateTimeFormat(LANGUAGES[language].locale, how).formatRange(at(a), at(b));
   }
-  if (a === b) return `${shortDay(a)} ${a.slice(0, 4)}`;
-  if (a.slice(0, 7) === b.slice(0, 7)) return `${Number(a.slice(8))}-${shortDay(b)} ${b.slice(0, 4)}`;
+  const end = year ? ` ${b.slice(0, 4)}` : "";
+  if (a === b) return `${shortDay(a)}${end}`;
+  if (a.slice(0, 7) === b.slice(0, 7)) return `${Number(a.slice(8))}-${shortDay(b)}${end}`;
   const y = a.slice(0, 4) === b.slice(0, 4) ? "" : ` ${a.slice(0, 4)}`;
-  return `${shortDay(a)}${y} - ${shortDay(b)} ${b.slice(0, 4)}`;
+  return `${shortDay(a)}${y} - ${shortDay(b)}${end}`;
 }
 
 // What a trip says about itself: "6 days - 11 videos - 412 km", and its dates.
@@ -385,11 +417,11 @@ function weekShader(hours) {
 }
 
 // ---- countries ----------------------------------------------------------------
-// The rows of places.json as they stood at the end of `year` (null: today, with the streams
-// that have no date). `is`: "visited", "passed" (only a layover) or "" (still to go).
-function countryRows(countries, videos, year = null) {
+// The rows of places.json as they stood at the end of `to`, a year or a day (null: today, with the streams
+// that have no date), counted from `from` on. `is`: "visited", "passed" (only a layover) or "" (still to go).
+function countryRows(countries, videos, to = null, from = null) {
   const known = (ids) => ids.map((id) => videos[id])
-    .filter((v) => v && (!year || (v.date && v.date.slice(0, year.length) <= year)));
+    .filter((v) => v && (!to && !from || inDays(v.date, from, to)));
   return countries.map(([code, name, continent, un, on, way]) => {
     const here = known(on), by = known(way);
     const days = (here.length ? here : by).map((v) => v.date).filter(Boolean).sort();
@@ -400,19 +432,27 @@ function countryRows(countries, videos, year = null) {
   });
 }
 
+// Whether a day lies between two, each a day or the beginning of one ("2024" is the whole year) or nothing.
+const inDays = (day, from, to) => Boolean(day) && (!from || day.slice(0, from.length) >= from) && (!to || day.slice(0, to.length) <= to);
+
 // Which of the five colours from cold to hot of "Most visited" a country with `n` streams has, 0 for none (D-223). Each step is
 // about three times the one before: with one step for each hundred streams all but a few countries looked empty.
 const HEAT = [1, 3, 10, 30, 100];
 const heatOf = (n) => HEAT.filter((from) => n >= from).length;
 
-// The streams as a journey (D-224): [{ day, v, code, first }], one each time that another country comes, the
-// oldest first. `countries` as in places.json. A day can have several streams and a stream two countries: what
-// is still in the country of before comes first, or somebody would leave and come back who did neither.
-function arrivalsOf(countries, videos) {
+// The streams as a journey (D-224): [{ day, v, code, first, on }], one each time that another country comes, the
+// oldest first, `on` all the streams until the next one. `countries` as in places.json. A day can have several streams and a stream
+// two countries: what is still in the country of before comes first, or somebody would leave and come back who did neither.
+// Between two days (`from`, `to`) `first` still looks at everything before (D-247).
+function arrivalsOf(countries, videos, from = null, to = null) {
   const at = new Map(), days = new Map(), seen = new Set(), out = [];
   let here = "";
   for (const [code, , , , on] of countries) {
-    for (const id of on) if (videos[id] && videos[id].date) at.set(id, [...(at.get(id) || []), code]);
+    for (const id of on) {
+      const day = videos[id] && videos[id].date;
+      if (inDays(day, from, to)) at.set(id, [...(at.get(id) || []), code]);
+      else if (from && day && !inDays(day, from, null)) seen.add(code);
+    }
   }
   for (const id of at.keys()) days.set(videos[id].date, [...(days.get(videos[id].date) || []), id]);
   for (const day of [...days.keys()].sort()) {
@@ -420,11 +460,37 @@ function arrivalsOf(countries, videos) {
     while (left.length) {
       const [id] = left.splice(Math.max(0, left.findIndex((v) => at.get(v).includes(here))), 1), was = here;
       for (const code of at.get(id).sort((a, b) => (b === was) - (a === was))) {
-        if (code === here) continue;
-        out.push({ day, v: id, code, first: !seen.has(code) });
+        if (code !== here) out.push({ day, v: id, code, first: !seen.has(code), on: [] });
         seen.add(here = code);
+        out.at(-1).on.push(id);
       }
     }
+  }
+  return out;
+}
+
+// The towns of one arrival, each once, as they were reached: [{ name, at: [lon, lat], v, day }] (D-247). `towns` as in places.json.
+// Some streams have several, and nobody wrote which came first: then it is the nearest one, seen from the one before.
+function townsOf({ code, on }, towns, videos) {
+  const of = new Map(on.map((id) => [id, []])), out = [];
+  for (const [c, name, lat, lon, ids] of towns) if (c === code) for (const id of ids) if (of.has(id)) of.get(id).push({ name, at: [lon, lat], v: id, day: videos[id].date });
+  let here = null;
+  for (const left of of.values()) {
+    while (left.length) {
+      const far = (t) => (here ? hav(here.at, t.at) : 0);
+      [here] = left.splice(left.indexOf(left.reduce((a, b) => (far(b) < far(a) ? b : a))), 1);
+      if (!out.some((t) => t.name === here.name)) out.push(here);
+    }
+  }
+  return out;
+}
+
+// Towns that would stand on top of each other are one stop: [{ names, points, at, v, day }], where `km` is how near that is.
+function townGroups(towns, km) {
+  const out = [];
+  for (const t of towns) {
+    const g = out.find((o) => hav(o.at, t.at) <= km);
+    if (g) { g.names.push(t.name); g.points.push(t.at); } else out.push({ names: [t.name], points: [t.at], at: t.at, v: t.v, day: t.day });
   }
   return out;
 }
@@ -721,6 +787,46 @@ function listFromLink(hash) {
   return items.length ? { name: oneLine(q.get("list") || "", LIST_NAME), items } : null;
 }
 
+// Where the streams were, for a list from east to west (D-257). It begins at the date line in the Pacific, where the day does, and goes by
+// the place on the map and not by the time zone: China is one zone from end to end. `places` as in places.json. -> {lonOf(code), at(id)}, the
+// latter {code, town, lon} or null. A country stands where half of its streams were further east; a stream over a border counts for the
+// country in which it began, and one with several towns for the most eastern of them.
+function eastward(places) {
+  const lonOf = new Map(Object.entries(places.lon || {})), of = new Map(), town = new Map();
+  for (const [code, name, , lon, ids] of places.towns || []) {
+    if (!of.has(code)) of.set(code, []);
+    for (const id of ids) {
+      of.get(code).push(lon);
+      const key = `${code} ${id}`;
+      if (!(town.get(key)?.lon >= lon)) town.set(key, { town: name, lon });
+    }
+  }
+  for (const [code, all] of of) lonOf.set(code, all.sort((a, b) => a - b)[Math.floor(all.length / 2)]);
+  const began = new Map();
+  for (const kind of [5, 4]) for (const row of places.countries) for (const id of row[kind]) began.set(Number(id), row[0]);        // a stay goes over a layover
+  for (const [id, [[, code]]] of Object.entries(places.parts || {})) began.set(Number(id), code);
+  return { lonOf: (code) => lonOf.get(code) ?? null, at(id) {
+    const code = began.get(Number(id));
+    return code === undefined ? null : { code, town: "", lon: null, ...town.get(`${code} ${id}`) };
+  } };
+}
+
+// The streams of `counts`, [[id, n], ...], in one part for each country: [{code, n, ids: [[id, n], ...]}], from east to west or, with `back`,
+// from west to east; inside a country by town, then the newest first. What has no place stands at the end either way.
+function byPlace(counts, places, videos, back = false) {
+  const east = eastward(places), parts = new Map(), turn = back ? -1 : 1;
+  const last = (a, b) => (a === null) - (b === null) || turn * (b - a);
+  for (const [id, n] of counts) {
+    const at = east.at(id), code = at ? at.code : "";
+    if (!parts.has(code)) parts.set(code, { code, n: 0, ids: [] });
+    parts.get(code).n += n;
+    parts.get(code).ids.push([id, n, at]);
+  }
+  const day = (id) => (videos[id] && videos[id].date) || "";
+  for (const p of parts.values()) p.ids.sort((a, b) => (p.code ? last(a[2].lon, b[2].lon) : 0) || day(b[0]).localeCompare(day(a[0])) || a[0] - b[0]);
+  return [...parts.values()].sort((a, b) => !a.code - !b.code || last(east.lonOf(a.code), east.lonOf(b.code)) || a.code.localeCompare(b.code));
+}
+
 // "1 minute 50", "45 seconds", "1 hour 2 minutes"
 function spanText(seconds) {
   const s = Math.round(seconds), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
@@ -730,5 +836,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { weekHours, placePoints, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, groupLines, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, HEAT, heatOf, arrivalsOf, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, nextGame, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
+  module.exports = { eastward, byPlace, weekHours, placePoints, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, roadDays, roadUntil, boxAround, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, groupLines, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, HEAT, heatOf, inDays, arrivalsOf, townsOf, townGroups, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, nextGame, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
 }

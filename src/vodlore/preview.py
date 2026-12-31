@@ -43,7 +43,7 @@ def picture(site):
                          'like "https://example.org/extra/preview.jpg"')
     return address
 
-FOOTER = '<footer id="site-footer" hidden></footer>'      # of every page; common.js writes the rest of it
+FOOTER = '<footer id="site-footer" hidden></footer>'      # of every page but the map, which fills its window; common.js writes the rest of it
 FIRST = ("streams", "globe")
 
 
@@ -101,11 +101,31 @@ def names(site):
             raise SystemExit(f"vodlore.toml: site.streamer_page = {page!r}: an address that begins with https://")
         if not site.get("streamer"):
             raise SystemExit("vodlore.toml: site.streamer_page needs site.streamer, the name that leads there")
+    made_with(site.get("made_with"))
+
+
+CODE_AT = ("github", "zabagit")          # the places of code that have a sign in site/icons.js
+
+
+def made_with(what):
+    """`[site.made_with]`: the program that the operator names at the bottom of every page, and where its code is (D-254)."""
+    if what is None:
+        return
+    if not isinstance(what, dict):
+        raise SystemExit("vodlore.toml: site.made_with is a part of its own, [site.made_with], with a name and where the code is")
+    name = what.get("name")
+    if not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name) > 60 or name != name.strip():
+        raise SystemExit(f"vodlore.toml: site.made_with.name = {name!r}: one name, in quotes, of at most 60 letters")
+    for place, href in what.items():
+        if place != "name" and place not in CODE_AT:
+            raise SystemExit(f"vodlore.toml: site.made_with has {place!r}; it knows name, {' and '.join(CODE_AT)}")
+        if place != "name" and not (isinstance(href, str) and OUTSIDE_RE.fullmatch(href)):
+            raise SystemExit(f"vodlore.toml: site.made_with.{place} = {href!r}: an address that begins with https://")
 
 
 def menu(page, text, own):
     """The page with the operator's links in its footer."""
-    if not own:
+    if not own or page == "map.html":
         return text
     if text.count(FOOTER) != 1:
         raise RuntimeError(f"{page}: it has no footer, or two")

@@ -166,6 +166,9 @@ title = ""
 # try = ["ferry", "your mom", "goat|ferry"]  # your own examples on the Words page: a word, words in a row, one or the other
 # [site.colors]           # replace any page colour, in both themes; or in one, under
 # accent = "#4ea1ff"      # [site.colors.dark] / [site.colors.light] - see MANUAL
+# [site.made_with]        # "Made with NAME" at the bottom of every page, with the sign of each place that has its code
+# name = "a program"
+# github = "https://github.com/example/program"      # and zabagit = "https://..."
 # [[site.links]]          # a link of your own at the bottom of every page; as many as you like
 # title = "My guide"
 # href = "extra/guide/index.html"   # a path inside the site, or an https:// address
@@ -195,6 +198,7 @@ error_attempts = 5      # consecutive failures before 'unavailable'
 # [live]                # the pages say when the channel is live now; first see "Live now" in the manual
 # twitch = "mara"       # the name of the channel as it stands in its address
 # kick = "mara"
+# youtube = "mara"      # the name behind the @, of the channel that is live
 
 [listen]                # words for streams without captions
 # keep_sound_gb = 5     # the sound stays until its words are checked on the desk, at most so much of it;
@@ -204,9 +208,9 @@ error_attempts = 5      # consecutive failures before 'unavailable'
 # [site]/[features] are open-ended (branding / page gates) - not key-checked.
 # [site]: what the pages read, and what only the programs do. A key that is on neither list is not published: it
 # may be one of the second list, written wrong.
-SITE_SHOWN = {"title", "footer", "made_by", "streamer", "streamer_page"}
+SITE_SHOWN = {"title", "footer", "made_by", "made_with", "streamer", "streamer_page"}
 SITE_PRIVATE = {"address", "colors", "first_page", "hide_nights", "hold_days", "hold_minutes", "hold_returns", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview", "try"}
-CHANNEL = re.compile(r"[a-z0-9_-]{1,40}")
+CHANNEL = re.compile(r"[a-z0-9_-][a-z0-9._-]{0,39}")
 KNOWN_KEYS = {
     "site": SITE_SHOWN | SITE_PRIVATE,
     "channel": {"urls", "sub_lang", "title_date"},
@@ -215,7 +219,7 @@ KNOWN_KEYS = {
     "clips": {"max_height", "on_page"},
     "translate": {"model", "url", "into"},
     "listen": {"keep_sound_gb"},
-    "live": {"twitch", "kick"},
+    "live": {"twitch", "kick", "youtube"},
     "recordings": {"twitch", "kick"},
     "ytdlp": {"extra_args", "cookies", "sleep_min", "sleep_max",
               "halt_after_consecutive_rate_limits", "retry_none_days", "error_attempts"},
@@ -238,7 +242,7 @@ class Config:
     translate_url: str = "http://localhost:11434"
     translate_into: list = field(default_factory=list)  # [{"lang", "collections"?}, ...]
     keep_sound: int = 5_000_000_000  # [listen] keep_sound_gb, in bytes (D-142)
-    live: dict = field(default_factory=dict)  # {"twitch": name, "kick": name}, in the order of the file (D-218)
+    live: dict = field(default_factory=dict)  # {"twitch": name, "kick": name, "youtube": name}, in the order of the file (D-218)
     recordings: dict = field(default_factory=dict)  # the same: whose lists of recordings `fetch` asks for (D-229)
     site: dict = field(default_factory=dict)
     features: dict = field(default_factory=dict)
@@ -275,9 +279,9 @@ def read_settings(path):
 def _channels(path, section, said):
     """The channels in `[live]` or `[recordings]`: names as they stand in their addresses."""
     for key in KNOWN_KEYS[section] & set(said):
-        if not isinstance(said[key], str) or not CHANNEL.fullmatch(said[key].lower()):
+        if not isinstance(said[key], str) or not CHANNEL.fullmatch(said[key].lower().removeprefix("@")):
             raise SystemExit(f"{path}: {section}.{key} = {said[key]!r}: the name of the channel as it stands in its address, without the rest of it")
-    return {k: v.lower() for k, v in said.items() if k in KNOWN_KEYS[section]}
+    return {k: v.lower().removeprefix("@") for k, v in said.items() if k in KNOWN_KEYS[section]}
 
 
 def load_config(path):

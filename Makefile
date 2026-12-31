@@ -61,6 +61,9 @@ check-site: ## validate the site shell, the setup page and the desk (tidy = hard
 	uv run python -m vodlore.checksite admin_page
 
 DEMO ?= demo
+man: ## write the manual page docs/vodlore.1 out of the commands
+	uv run python -m vodlore.usage > docs/vodlore.1.new && mv docs/vodlore.1.new docs/vodlore.1
+
 demo: ## a made-up streamer in demo/ and the site of their archive; nothing in it is real
 	uv run python scripts/demo.py $(DEMO)
 
@@ -105,5 +108,6 @@ install: dist ## build and install the Arch package (makepkg asks for your passw
 uninstall: ## print the command that takes the package off
 	@echo "take it off with:"
 	@echo "  sudo pacman -Rns $(PKGNAME)"
+
 
 .PHONY: help test test-js test-browser lint check-site demo serve dist build install uninstall _verguard _bumpguard

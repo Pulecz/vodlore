@@ -25,7 +25,7 @@ function lifeTold(stats) {
 
 function lifeBox(stats, videos, site) {
   const told = lifeTold(stats), box = elem("section", "panel life"), text = elem("div", "life-said"), months = elem("div", "life-months"), names = elem("div", "life-years"), facts = elem("dl", "life-facts");
-  const save = savesPicture(elem("button", "", say("Save as a picture")), () => ({ told, site, year: say("A life on stream") }), drawLife);
+  const save = savesPicture(iconed(elem("button", "", say("Save as a picture")), "image"), () => ({ told, site, year: say("A life on stream") }), drawLife);
   box.setAttribute("aria-label", say("A life on stream"));
   text.append(elem("h2", "", say("A life on stream")), elem("strong", "life-share", told.big), elem("p", "life-head", told.head), elem("p", "side-meta", told.sum), save);
 

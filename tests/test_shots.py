@@ -35,7 +35,7 @@ QUIET = """
     country/towns/name country/towns/t country/towns/v country/wishes/t country/wishes/v geo/markers.json/m geo/routes.geojson/day geo/routes.geojson/guess meta.json/achievements meta.json/chapters
     meta.json/counters meta.json/countries meta.json/ctx_pad meta.json/diary_rev meta.json/doors meta.json/doors/href meta.json/feed meta.json/features meta.json/features/* meta.json/guess
     meta.json/index meta.json/index/* meta.json/large_pictures meta.json/moments meta.json/page_occ meta.json/pictures meta.json/recap meta.json/satellite_tiles meta.json/site meta.json/stopwords
-    meta.json/tokenizer_rev meta.json/tr meta.json/tr_rev meta.json/world_tiles meta.json/years moments.json/clip moments.json/len moments.json/start places.json/goal places.json/next
+    meta.json/tokenizer_rev meta.json/tr meta.json/tr_rev meta.json/world_tiles meta.json/years moments.json/clip moments.json/len moments.json/start places.json/lon places.json/lon/* places.json/goal places.json/next
     places.json/next/c places.json/next/ideas places.json/next/said places.json/of places.json/pages places.json/sure places.json/told recap.json/* recap.json/*/challenges/have
     recap.json/*/challenges/of recap.json/*/challenges/status recap.json/*/challenges/t recap.json/*/challenges/unit recap.json/*/challenges/v recap.json/*/countries recap.json/*/days
     recap.json/*/different recap.json/*/hours recap.json/*/later recap.json/*/said recap.json/*/streams recap.json/*/words stats.json/different stats.json/first stats.json/hours stats.json/last stats.json/life stats.json/life/days stats.json/life/months

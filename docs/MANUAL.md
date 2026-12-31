@@ -58,6 +58,10 @@ debugging step.
 
 ## Command reference
 
+`vodlore --help` shows the everyday commands, `vodlore --help all` every command in its group,
+and `vodlore --help search` one of them with its options. With the Arch package there is
+`man vodlore`, too.
+
 ### `vodlore init [DIR]`
 
 Creates a new archive in DIR (default: current directory). Refuses a non-empty
@@ -522,6 +526,26 @@ the cron target:
 0 */6 * * *  cd /home/me/archives/streamer && vodlore update --limit 200
 ```
 
+With systemd a morning on which the computer was off is made up for. Two files in
+`~/.config/systemd/user/`, then `systemctl --user enable --now vodlore-daily.timer`:
+
+```
+# vodlore-daily.timer
+[Timer]
+OnCalendar=*-*-* 07:00:00
+Persistent=true
+[Install]
+WantedBy=timers.target
+
+# vodlore-daily.service; the second line, your upload, runs only when the first went well
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/vodlore -C /home/me/archives/streamer update
+ExecStart=/home/me/bin/upload-site
+```
+
+What you saved on the desk goes out with it, finished or not.
+
 A rate-limit halt exits nonzero mid-run and loses nothing — the next tick
 resumes exactly where it stopped. During the first big load this cron IS the
 backfill; at steady state it absorbs one new video a day and republishes the
@@ -741,7 +765,7 @@ vodlore compare --write        # fill it, as one change
 ## The site's pages
 
 **Streams** (the first page) begins with what a new visitor needs: what the site is, one
-field, and the visited countries on a small map that opens the globe. **The field** finds titles and
+field, and the visited countries on a small map that opens the large one. **The field** finds titles and
 chapters while somebody types, and says how often a single word was said. **Enter** or
 **Show every place** opens the Words page with all of them. The three moments are those with
 `start = true`; where there are fewer, others are drawn by chance at each visit. The three texts beside "Try" come
@@ -753,7 +777,8 @@ newest trip, the country game, and pages of your own that have a picture (see "A
 own"). The archive fills the first three by itself. With a goal for the countries, the small
 map says how far it is. The three moments for somebody new stand below the doors.
 
-The list has every video, the newest first, and the newest one plays with one press. The filters narrow by year, trip, country
+The list has every video, the newest first, and the newest one plays with one press. The buttons
+above it give another order (see "The order of a list"). The filters narrow by year, trip, country
 and caption language; **Clear filters** resets them all. Each square of the calendar is one
 week; the stronger its colour, the more hours were streamed that week, compared with this
 archive's other weeks. Click a square to see only that week, click it again to undo. With
@@ -765,8 +790,8 @@ field still finds the whole title as YouTube has it. On a phone **Start here**, 
 and **Trips** jump further down, **Filters** opens the rest.
 
 **The bottom of every page** has all pages of this archive in groups, your own links, your
-footer and whom to tell. The map has only the last group, and the country game has none,
-because the globe fills the screen.
+footer and whom to tell. The map and the country game have none, because the globe fills the
+screen.
 
 **How this site works** (`help.html`, linked there) is the manual for your visitors: the idea
 in five steps, then a short part for each page with examples to press. You write nothing for
@@ -789,13 +814,28 @@ calendar. The coloured **Island loop, day 6** in a stream's line opens that day 
 trip's page.
 
 **Words** finds what was said: a word, a phrase, or `one|other` for either. It
-shows how often it was said per year and the moments, newest first; the time is
+shows how often it was said per year and the moments, newest first or in another order; the time is
 a link to the page of that stream at that second. A sentence is found wherever it was said, with the same
 count as `vodlore search`. When its words are all frequent, the newest years come first and
 a button looks in the older ones; until then the line above says from which year on it
 counted. A very common word alone ("the", "and") has no index; use `vodlore search` for it.
 A sentence of only such words ("it is what it is") is looked for in 20 streams at a time,
 newest first, each press 20 more.
+
+**The order of a list.** Three buttons above the words and above the streams, and four beside the
+globe, say what comes first. Press the one that is on once more and the order turns around.
+
+| List | Orders |
+|---|---|
+| Words | newest first, east to west, most said first |
+| Streams | newest first, east to west, longest first |
+| Countries | most streams, east to west, last visited, A to Z |
+
+**East to west** begins in the Pacific, where the day begins, and has a heading with a number
+for each country. A press opens it; inside, the towns go from east to west, too. A stream whose
+country nobody has written down stands at the end, so the countries and towns you confirm
+(`vodlore places`, "Check" on the desk) are what makes this order good. **Most said first** has a heading for each stream. On a phone the buttons
+of the streams are behind **Filters**. The address keeps the order, so a link shows the same list.
 
 With an empty search field the page shows three examples to press, **Said most** and the
 words you confirmed for each trip. A word is under **Said most** when at least one stream in
@@ -1002,6 +1042,20 @@ sentence names nobody. The feed of new streams calls the streamer its author.
 every page, in English or Korean like the page. Use it when the streamer did not ask for the
 site: people see that it is not official, and somebody who is in a stream knows whom to ask.
 Leave it out for a site of the streamer's own.
+
+**What it is made with.** The site never names vodlore by itself. If you want to say it, or to name
+another program of yours, write
+
+```toml
+[site.made_with]
+name = "a program"
+zabagit = "https://git.example.org/program/"
+github = "https://github.com/example/program"
+```
+
+The bottom of every page then says "Made with a program", and behind it stands the sign of each
+place that has the code, GitHub before zabagit. One place is enough, and the name alone works,
+too.
 
 **Another page first.** The site opens with its streams. With
 
@@ -1352,9 +1406,8 @@ the Arch packages `gdal` and `pmtiles`, 2 GB of free disk while it works, and 3 
 memory. If it is interrupted, run it again; it goes on where it was. `--dry-run` only prints
 what it would do.
 
-After the next `vodlore export` the map page has a switch **Satellite** / **Drawn**, and the
-browser remembers the choice. The round arrow lets the globe turn; a touch stops it, and on
-a slow computer it stops by itself. To hide the switch: `satellite = false` under
+After the next `vodlore export` the settings of the map (the gear, see "The settings of the map")
+have **Satellite** / **Drawn**, and the browser remembers the choice. To hide the switch: `satellite = false` under
 `[features]`.
 
 ### Bringing in trips from the old per-trip tool
@@ -1653,9 +1706,14 @@ After the next `vodlore export` the map page opens with the countries, and has a
 **Countries** / **Trips**. Visited countries are bright with an edge, a layover has a dashed
 edge, the rest is dark. The list on the map begins with the countries that have the most
 streams. **Find one** looks among all of them, **59 to go** shows what is left, and **In
-numbers** counts them by continent. The slider with the years shows how it grew.
+numbers** counts them by continent.
 
-**Most visited** colours the countries by their number of streams, from cold to hot: blue for
+**One year:** the field beside the play button has "All years" and each year. A year shows its own
+countries, those for the first time in orange, and the list counts the streams of that year. **The
+whole year** leads to its page, and "on the map" there leads back. The address keeps it:
+`map.html?v=countries&y=2026`.
+
+**Most visited**, in the settings of the map, colours the countries by their number of streams, from cold to hot: blue for
 1 or 2, light blue from 3, yellow from 10, orange from 30, red from 100. The colours mean the
 same in every year and in every archive, and people who do not see red or green can tell them
 apart. **Save as a picture** below the colours makes a file for a chat. The address of the page
@@ -1663,11 +1721,28 @@ keeps it: `map.html?v=countries&by=streams`.
 
 **Play the journey**, the button beside the years, goes from country to country in the order of
 the streams. Where the streamer arrives, the picture of that stream pops up; a new country
-stays twice as long. **Speed** goes from 3 seconds a picture down to 0.2, also while it plays,
-and the browser remembers it. It begins with the year on the slider. "Stop" holds it, and the
-button goes on from there. Who moves the globe by hand meanwhile keeps their view. A press on a
+stays twice as long. The text below the picture says where and when, and the bar above how many of
+the countries are done. With one year chosen the globe comes nearer and goes from town to town in
+each country; towns close to each other are one stop, "Seoul, Suwon +2". When a stream has several
+towns, nobody wrote which came first, so the nearest one comes next. The globe takes its time over
+an ocean, at any speed.
+
+**Pause** holds it, and the same button goes on from there. The arrows beside it go **one place back**
+or **forward**; press several times for several places. On a keyboard it is the space bar and the
+arrow keys. **Speed** goes from 3 seconds a picture down to 0.2, also while it plays, and the browser
+remembers it. On a phone the other buttons go away until you press pause. Who moves the globe by hand meanwhile keeps their view. A press on a
 picture opens the video. For a visitor whose computer asks for less motion no picture pops up
 and the globe does not turn.
+
+**The settings of the map** open with the gear in the lower left corner, on a phone at the upper
+right: the background, the colours, whether a year plays **Town by town** or **Countries only**,
+and whether the globe turns by itself. The browser remembers each of them.
+
+**Play a trip:** open a trip on the map and press play. Each day draws its road, the picture of its
+stream travels along, and the bar counts the kilometres. The arrows go one day back or forward, and
+an open day is where it begins. The day numbers are those of the collection: count as the titles of
+the streams do, also when a day of rest lies between two of them. A trip that has no route has no
+play button.
 
 Under the mouse a country says how many streams and hours it has
 and when the first and the last one were; a press opens its page. On a phone a tap opens a card
@@ -2060,10 +2135,10 @@ them on the site", and upload it.
   for at most a day.
 - **Reported**: "Keep it" or "Take it away". Until then the idea stays on the page.
 - **Ignore this person**: everything of theirs goes and nothing more comes. They are not told.
-- **Where was it?** stands in each row of the list of streams for somebody of the team, once they
-  logged in in that browser. Country, towns, and for a day at a border the time from which on it
-  was in another country, like `2:09:18`. **Send it**, and it counts with your next `update` when
-  you marked them as trusted. The same goes for a corrected subtitle.
+- **Where was it?** stands on the page of each stream: press its title in the list. Country,
+  towns, and for a day at a border the time from which on it was in another country, like
+  `2:09:18`. **Send it**, and it counts with your next `update` when you marked them as trusted.
+  The same goes for a corrected subtitle.
 - **Not taken by the site**: something had a yes, and your computer could not read it. That
   needs a fault in the program, so tell whoever runs the site, then press **Delete**.
 
@@ -2162,13 +2237,15 @@ login**. At most 300 texts without a login wait at a time.
 
 ### Live now
 
-The pages can say that the channel is live right now: a red dot and "Live now" beside the name
-of the site, and on the first page "Live now for 1 hour 20 minutes: Twitch, Kick". A press opens
-the channel. The title of the stream is never shown, since it can name a hotel.
+The pages can say that the channel is live right now: on the first page "Live now for 1 hour 20
+minutes: Twitch, Kick, YouTube", on every other page a red dot and "Live now" beside the name of
+the site, with the sign of each place. A press on a place opens the channel there. On a phone it is
+the one word "Live", which leads to the first page. The title of the stream is never shown, since it can name a hotel.
 
-A small program on your server asks Twitch and Kick once a minute, and the pages read its answer
-from your site. No visitor asks Twitch or Kick, and the program opens no port. It needs Python
-3.11 or newer, systemd and nginx. One of the two channels is enough.
+A small program on your server looks at the public pages of Twitch, Kick and YouTube every two
+minutes, and the pages read its answer from your site. You register nothing and need no key. No
+visitor asks any of the three, and the program opens no port. It needs Python 3.11 or newer,
+systemd and nginx. One of the three channels is enough.
 
 **Once, to set it up:**
 
@@ -2178,48 +2255,42 @@ from your site. No visitor asks Twitch or Kick, and the program opens no port. I
    [live]
    twitch = "mara"       # https://www.twitch.tv/mara
    kick = "mara"         # https://kick.com/mara
+   youtube = "mara"      # https://www.youtube.com/@mara
    ```
 
-   The first one that is live gets the badge.
-2. An application for each, which is only a name and a password for the program. Both sites want
-   a login with a second factor first.
-   - Twitch: <https://dev.twitch.tv/console/apps>, "Register Your Application". Any name,
-     `http://localhost` as the redirect URL, "Confidential" as the client type. Then "Manage":
-     copy the **Client ID**, press "New Secret".
-   - Kick: <https://kick.com/settings/developer>, a new application with the same redirect URL.
-
-   Keep the secrets in your password manager; each is shown once.
-3. On your computer, with the address of your site:
+   The page shows them in the order in which you write them here. For YouTube it is the channel that is live, which
+   can be another one than that of your archive. Its other videos are left alone.
+2. On your computer, with the address of your site:
 
    ```
    vodlore live setup --site https://example.org/streams/
    ```
 
-   It writes four files into `data/sending/for-the-server/`. Write the two Client IDs into
-   `live.toml` there, in quotes behind `client`.
-4. On the server, as root: make the folder `/etc/vodlore-live`, and copy `live.pyz` and
-   `live.toml` into it so that everybody may read them (`install -m 644`). Write each secret into
-   a file beside them that only root may read (`chmod 600`): `twitch-secret` and `kick-secret`.
-   Then ask one time, as root:
+   It writes four files into `data/sending/for-the-server/`.
+3. On the server, as root: make the folder `/etc/vodlore-live`, and copy `live.pyz` and
+   `live.toml` into it so that everybody may read them (`install -m 644`). Then ask one time:
 
    ```
    python3 -I /etc/vodlore-live/live.pyz /etc/vodlore-live/live.toml --once
    ```
 
-   It prints `twitch: live since ...` or `twitch: not live`, and the same for Kick.
-5. Copy `live.service` to `/etc/systemd/system/vodlore-live.service`, and put the lines of
+   It prints `twitch: live since ...` or `twitch: not live`, and the same for the others.
+4. Copy `live.service` to `/etc/systemd/system/vodlore-live.service`, and put the lines of
    `live-nginx.conf` beside the location of your site. Then `systemctl daemon-reload`,
    `systemctl enable --now vodlore-live`, `nginx -t`, and reload nginx.
-6. On your computer `vodlore export`, then upload the site.
+5. On your computer `vodlore export`, then upload the site.
 
 - **Nothing shows although the channel is live.** Look at `journalctl -u vodlore-live`. It says
-  when a site gives no answer and why: `it answered 401` or `403` is a wrong Client ID or secret,
-  `there is no such channel` a wrong name.
-- **It is up to three minutes behind,** also at the end of a stream. When the program stops, the
-  pages say nothing within three minutes.
+  when a place gives no answer and why: `it answered 404` or `no page of such a channel` is a
+  wrong name, `it answered 403` or `429` a site that refuses your server, `an answer about
+  something else` a page that has changed, so look for a newer vodlore. The other places go on.
+  A place that was live a moment ago keeps its link while the same stream runs at another one.
+- **It is up to five minutes behind,** also at the end of a stream. When the program stops, the
+  pages say nothing within five minutes.
+- **Their terms** do not like programs that read their pages. This one asks seldom and says its
+  name, `live-now`. The worst is that a site refuses your server.
 - **To switch it off,** take `[live]` out of `vodlore.toml` and export. On the server:
   `systemctl disable --now vodlore-live`.
-- **A new secret** goes into its file, then `systemctl restart vodlore-live`.
 
 ### Achievements
 

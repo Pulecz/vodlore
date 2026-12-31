@@ -195,7 +195,7 @@ async function mountSending(box, code, own, draw) {
       const f = elem("form", "change-form"), label = elem("label", "", say("What is wrong with it? May stay empty")), input = elem("input");
       Object.assign(input, { type: "text", maxLength: REPORT_LONG, autocomplete: "off" });
       label.append(input);
-      const row = elem("div", "change-row"), here_ = toldLine(), go = elem("button", "go", say("Tell the team"));
+      const row = elem("div", "change-row"), here_ = toldLine(), go = iconed(elem("button", "go", say("Tell the team")), "send");
       row.append(go, press(say("Leave it"), () => { f.remove(); b.focus(); }), here_);
       f.append(label, row);
       f.addEventListener("submit", async (e) => {
@@ -241,7 +241,7 @@ async function mountSending(box, code, own, draw) {
 
   function write(idea = {}) {
     form = elem("form", "change-form");
-    const near = toldLine(), { fields, read } = ideaFields({ ...idea, country: code }, near), row = elem("div", "change-row"), go = elem("button", "go", say("Send it to the team"));
+    const near = toldLine(), { fields, read } = ideaFields({ ...idea, country: code }, near), row = elem("div", "change-row"), go = iconed(elem("button", "go", say("Send it to the team")), "send");
     const named = elem("input"), tick = elem("label", "tick");
     named.type = "checkbox";
     tick.append(named, say("Show my name beside it: {name}", { name: who.name }));

@@ -24,15 +24,17 @@ issues: [GitHub](https://github.com/Pulecz/vodlore).
 ![The Words page: every second at which one word was said](docs/public/words.png)
 
 - **Words.** Type a word or a sentence and get every second at which it was said, over
-  thousands of streams. A press opens the page of that stream: the video at that second,
-  and everything said in it, running along beside it.
+  thousands of streams, the newest first, from the east of the world to the west, or where
+  it was said most. A press opens the page of that stream: the video at that second, and
+  everything said in it, running along beside it.
 - **Trips.** A route file and a date make a day on a globe, with what was said and done
-  there. A Google map on which a fan pinned streams and times makes a trip too, with the
-  hotels left out.
+  there, and plays day by day with the pictures of its streams. A Google map on which a fan
+  pinned streams and times makes a trip too, with the hotels left out.
 - **Countries.** A page for each country: its towns, the parks, sights and markets that
   a stream named, each with a picture of that second, and what to do there the next
   time. A person says where each stay was, a whole year on one sheet. The globe shows from
-  cold to hot where most streams were, and plays the journey from country to country.
+  cold to hot where most streams were, and plays the journey from country to country, of
+  all years or of one.
 - **Moments.** Visitors keep moments in a list and send it as a link; `vodlore super` cuts
   the same list, or every time a word was said, into one video or a timeline for an editor.
 - **A year on one page.** Its days, countries, months and chosen moments, and a show of it
@@ -51,8 +53,9 @@ issues: [GitHub](https://github.com/Pulecz/vodlore).
 - **Feedback**: a button on every page for everybody, without a login. You read it on the
   admin's desk. A short calculation in the browser and a limit on your server keep the spam
   small.
-- **Live now**, if you want it: a small program on your server asks Twitch and Kick, and the
-  pages say that the channel is live. No visitor asks them, and no title is shown.
+- **Live now**, if you want it: a small program on your server looks at Twitch, Kick and
+  YouTube, without a key, and the pages say that the channel is live. No visitor asks them,
+  and no title is shown.
 - **Work for the person behind it** is on a page of their own computer (`vodlore admin`):
   sort streams, correct what captions misheard, draw a route, choose the moments of a year,
   take something out.
@@ -80,8 +83,9 @@ uv run vodlore -C demo serve       # http://localhost:8000
 
 Then `uv run vodlore init my-archive` and `uv run vodlore -C my-archive setup`, which asks
 for the channel on a page in your browser. `docs/TUTORIAL.md` goes on from there,
-`docs/MANUAL.md` has every command. A large archive takes disk: about 3,000 videos of 7
-hours each are 15 GB on the computer and 5 GB on the server.
+`vodlore --help` shows the commands for every day, and `docs/MANUAL.md` has all of them. A
+large archive takes disk: about 3,000 videos of 7 hours each are 15 GB on the computer and
+5 GB on the server.
 
 ## Why not one of these
 | | vodlore | [yt-fts](https://github.com/NotJoeMartinez/yt-fts) 0.1.62 | [SubTubular](https://github.com/h0lg/SubTubular) 5.0.0 | [Tube Archivist](https://github.com/tubearchivist/tubearchivist) 0.6.1 | [Filmot](https://filmot.com) |
@@ -111,7 +115,7 @@ speech recognition that is not published.
 
 ## How it was built
 The code was written in many sessions, and a new one remembers nothing of the last. So the
-decisions are written down: `DESIGN.md` has 243 of them, each with its date, and a script
+decisions are written down: `DESIGN.md` has 257 of them, each with its date, and a script
 refuses a commit that names one which is not there. An example: for a stream that is not
 spoken in English, YouTube also offers English captions. They look like the better choice,
 and they are a machine's translation, not what was said. D-033 says to take the language

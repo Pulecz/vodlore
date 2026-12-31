@@ -85,7 +85,7 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
     const [first, others] = [shown.filter((t) => t.isTrip), shown.filter((t) => !t.isTrip)];
     byId("trips-cards").replaceChildren(...[first.length && grid(first), others.length && real.length && elem("h3", "", say("Series")), others.length && grid(others)].filter(Boolean));
     byId("trips-hint").replaceChildren(...(drawn ? [say("Press a trip for its days. The trips with a route are on the map, too."), " ",
-      pageLink("map.html?v=trips", say("Open the map"))] : []));
+      iconed(pageLink("map.html?v=trips", say("Open the map")), "globe")] : []));
   }
 
   function tripCard(t) {
@@ -267,7 +267,7 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
       head.append(steps);
     }
     const links = elem("div", "day-links");
-    if (lines) links.append(pageLink(`map.html?${new URLSearchParams({ c: t.slug, d: number })}`, say("{day} on the map", { day: name })));
+    if (lines) links.append(iconed(pageLink(`map.html?${new URLSearchParams({ c: t.slug, d: number })}`, say("{day} on the map", { day: name })), "globe"));
     links.append(pageLink(`index.html?${new URLSearchParams({ c: t.slug, y: date })}`,
       say(ids.length === 1 ? "Its stream in the list" : "Its streams in the list")));
     box.setAttribute("aria-label", name);
@@ -320,7 +320,7 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
 
   function route(t) {
     if (!t.way || !t.way.days) return null;
-    const { box, plot } = statBox(say("Route"), pageLink(`map.html?c=${encodeURIComponent(t.slug)}`, say("Open the map")));
+    const { box, plot } = statBox(say("Route"), iconed(pageLink(`map.html?c=${encodeURIComponent(t.slug)}`, say("Open the map")), "globe"));
     box.classList.add("box-route");
     const { svg, path } = miniMap({ width: 560, height: 400, bbox: t.way.bbox, land: t.way.land, trips: [t.way],
       label: say("the route of {trip}", { trip: t.title }) });

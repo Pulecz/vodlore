@@ -408,21 +408,23 @@ def test_the_desk_knows_the_team_and_asks_the_server(page, people, front, arch):
 
 
 
-def test_the_team_says_where_a_stream_was_from_the_list(people, front, arch):  # noqa: F811
-    """T-119: from the list of streams to the archive, without the computer of the site."""
+def test_the_team_says_where_a_stream_was_from_its_page(people, front, arch):  # noqa: F811
+    """T-119, D-256: from the page of a stream to the archive, without the computer of the site. The list has no button for it."""
     root, _, conn = arch
     crew(root, ("Ana", PEOPLE["Ana"]["id"], True))
     ana = people("Ana")
     ana.goto(front.site)
     ana.wait_for_selector("#videos > li")
-    assert ana.get_by_role("button", name="Where was it?").count() == 0, "in the list it is only for the team"
     ana.goto(front.site + "team.html")
     ana.get_by_role("button", name="Log in with Discord").click()
     ana.get_by_text("Waiting for a yes").wait_for()
     ana.goto(front.site)
-    row = ana.locator("#videos > li", has_text="t-BB")
-    row.get_by_role("button", name="Where was it?").click()
-    form = row.locator(".change-form")
+    ana.wait_for_selector("#videos > li")
+    assert ana.get_by_role("button", name="Where was it?").count() == 0, "a list is for finding a stream, also for the team"
+    ana.locator("#videos > li", has_text="t-BB").get_by_role("link", name="t-BB").click()
+    beside = ana.locator("#stream-do")
+    beside.get_by_role("button", name="Where was it?").click()
+    form = ana.locator(".change-form")
     form.get_by_text("Today it says: Japan.").wait_for()
     assert form.get_by_label("Country", exact=True).input_value() == "Japan"
     send = form.get_by_role("button", name="Send it")
@@ -440,14 +442,14 @@ def test_the_team_says_where_a_stream_was_from_the_list(people, front, arch):  #
     form.get_by_label("From when on, for example").fill("1:10:00")
     form.get_by_label("Towns there").last.fill("Busan")
     send.click()
-    row.get_by_role("button", name="Sent").wait_for()
+    beside.get_by_role("button", name="Sent").wait_for()
     assert_clean(ana)
     assert sending.tell(conn, root)
     assert conn.execute("SELECT t, gone, came FROM borders").fetchall() == [(4200, "JP", "KR")] and conn.execute("SELECT name FROM towns").fetchall() == [("Busan",)]
     said = told(arch)
     assert said["parts"] == {"2": [[0, "JP"], [4200, "KR"]]}
     ana.reload()
-    ana.locator("#videos > li", has_text="t-BB").get_by_role("button", name="Where was it?").click()
+    beside.get_by_role("button", name="Where was it?").click()
     ana.get_by_text("Today it says: Japan, from 1:10:00 on South Korea (Busan).").wait_for()
     assert ana.get_by_label("The other country").input_value() == "South Korea" and ana.get_by_label("The other country").is_visible(), "open where there is one"
 

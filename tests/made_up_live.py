@@ -1,25 +1,55 @@
-"""A made-up Twitch and Kick for the tests of live.py: the login of an application and the one question that it asks,
-with the answers that their own pages describe. `mood` makes it slow, broken, endless or odd."""
+"""A made-up Twitch, Kick and YouTube for the tests of live.py: the public page of one channel at each, in the shape that
+the real ones had on 2026-12-31. `mood` makes them slow, broken, endless or odd."""
 
+import gzip
+import html
 import json
 import threading
-import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
 
-NAME, CLIENT, SECRETS = "mara", "made-up-client", {"twitch": "made-up-secret-of-twitch", "kick": "made-up-secret-of-kick"}
+NAME = "mara"
+# a title that names the hotel of tonight, and tries to look like what the program searches for
+TITLE = 'at the Harbour Inn "isLiveBroadcast":true "liveBroadcastDetails":{"isLiveNow":true,"startTimestamp":"2026-01-01T00:00:00+00:00"} <script type="application/ld+json">{}</script>'
 
 
-def text(at):
-    return datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def text(at, form="%Y-%m-%dT%H:%M:%SZ"):
+    return datetime.fromtimestamp(at, timezone.utc).strftime(form)
+
+
+def within(thing):
+    """As the sites write an object into a page: no sign in it can end the script."""
+    return json.dumps(thing, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def twitch(since, name=NAME, **more):
+    old = {"@type": "VideoObject", "name": TITLE, "uploadDate": "2026-01-01T00:00:00Z", "embedUrl": "https://player.twitch.tv?video=1&autoplay=true"}
+    graph = [{"@type": "ProfilePage", "name": "Mara - Twitch"}, {"@type": "ItemList", "itemListElement": [old]}]
+    if since:
+        graph.append({"@type": "VideoObject", "description": TITLE, "embedUrl": f"https://player.twitch.tv/?channel={name}&player=facebook", "publication": {"@type": "BroadcastEvent", "startDate": text(since), "isLiveBroadcast": True} | more})
+    return f'<html><link rel="canonical" href="https://www.twitch.tv/{name}"/><title>{html.escape(TITLE)}</title><script type="application/ld+json">{within({"@context": "http://schema.org", "@graph": graph})}</script></html>'
+
+
+def kick(since, name=NAME, **more):
+    return json.dumps({"id": 7, "slug": name, "user": {"bio": TITLE}, "livestream": {"session_title": TITLE, "is_live": True, "start_time": text(since, "%Y-%m-%d %H:%M:%S")} | more if since else None})
+
+
+def youtube(since, name="Mara", **more):
+    """With a stream the page of a video, without one the page of the channel."""
+    if not since:
+        return f'<html><link rel="canonical" href="https://www.youtube.com/channel/UC1"><script>var ytInitialData = {within({"title": TITLE, "vanityChannelUrl": f"http://www.youtube.com/@{name}"})};</script></html>'
+    said = {"shortDescription": TITLE, "ownerProfileUrl": f"http://www.youtube.com/@{name}", "liveBroadcastDetails": {"isLiveNow": True, "startTimestamp": text(since, "%Y-%m-%dT%H:%M:%S+00:00")} | more}
+    return f'<html><title>{html.escape(TITLE)}</title><script>var ytInitialPlayerResponse = {within(said)};</script></html>'
+
+
+PAGES = {"twitch": twitch, "kick": kick, "youtube": youtube}
 
 
 class Both(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self):
-        self.since, self.mood, self.tokens, self.asked, self.lasts, self.go = {}, "", {}, [], 3600, threading.Event()
+        self.since, self.mood, self.asked, self.go = {}, "", [], threading.Event()
         super().__init__(("127.0.0.1", 0), Page)
         self.url = f"http://127.0.0.1:{self.server_port}"
         threading.Thread(target=self.serve_forever, args=(0.02,), daemon=True).start()
@@ -32,16 +62,15 @@ class Page(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def say(self, status, what, headers=()):
-        body = what if isinstance(what, bytes) else json.dumps(what).encode()
+    def say(self, status, body, headers=()):
         self.send_response(status)
-        for k, v in (("Content-Type", "application/json"), ("Content-Length", str(len(body))), *headers):
+        for k, v in (("Content-Length", str(len(body))), *headers):
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
     def moody(self):
-        d, mood = self.server, self.server.mood
+        d, mood, small = self.server, self.server.mood, [("Content-Encoding", "gzip")]
         if mood == "slow":
             self.send_response(200)
             self.end_headers()
@@ -49,41 +78,26 @@ class Page(BaseHTTPRequestHandler):
                 self.wfile.write(b" ")
                 self.wfile.flush()
         elif mood == "elsewhere":
-            self.say(302, {}, [("Location", d.url + "/thief")])
+            self.say(302, b"", [("Location", d.url + "/thief")])
         elif mood == "too many":
-            self.say(429, {}, [("Ratelimit-Reset", str(int(time.time()) + 400))])
+            self.say(429, b"", [("Retry-After", "400")])
         elif mood == "endless":
             self.send_response(200)
             self.end_headers()
             while True:
                 self.wfile.write(b" " * 65536)
         elif mood:
-            self.say(*{"down": (503, {}), "a list": (200, ["what"]), "no JSON": (200, b"<html>"), "deep": (200, b"[" * 60000), "no data": (200, {"data": "x"}), "odd data": (200, {"data": [1]})}[mood])
+            self.say(*{"down": (503, b""), "gone": (404, b"{}"), "a list": (200, b"[1]"), "another page": (200, b"<html>Before you continue</html>"), "deep": (200, b"[" * 60000), "nothing": (200, b""),
+                       "no gzip": (200, b"<html>", small), "half": (200, gzip.compress(b"x" * 99999)[:60], small), "a bomb": (200, gzip.compress(b" " * 60_000_000), small)}[mood])
         return bool(mood)
 
-    def do_POST(self):
-        d, key = self.server, self.path.split("/")[1]
-        q = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
-        d.asked.append(self.path)
-        if d.mood != "after the login" and self.moody():
-            return None
-        if q != {"client_id": CLIENT, "client_secret": SECRETS[key], "grant_type": "client_credentials"}:
-            return self.say(403, {"message": "invalid client secret"})
-        token = f"token-{len(d.asked)}"
-        d.tokens[token] = key
-        return self.say(200, {"access_token": token, "token_type": "bearer", "expires_in": d.lasts if key == "twitch" else str(d.lasts)})
-
     def do_GET(self):
-        d, at = self.server, urlsplit(self.path)
-        d.asked.append(at.path)
-        key, q = at.path.split("/")[1], {k: v[0] for k, v in parse_qs(at.query).items()}
+        d = self.server
+        d.asked.append(self.path)
         if self.moody():
             return None
-        if d.tokens.get(self.headers.get("Authorization", "").removeprefix("Bearer ")) != key or key == "twitch" and self.headers.get("Client-Id") != CLIENT:
-            return self.say(401, {"message": "Invalid OAuth token"})
-        since = d.since.get(key)
-        if key == "twitch":
-            assert q == {"user_login": NAME}
-            return self.say(200, {"data": [{"user_login": NAME, "user_name": "Mara", "type": "live", "title": "at the Harbour Inn", "started_at": text(since)}] if since else [], "pagination": {}})
-        assert q == {"slug": NAME}
-        return self.say(200, {"data": [{"slug": NAME, "stream_title": "at the Harbour Inn", "stream": {"is_live": bool(since), "start_time": text(since) if since else "0001-01-01T00:00:00Z"}}], "message": "OK"})
+        assert self.headers["User-Agent"] == "live-now" and not self.headers.get("Cookie") and not self.headers.get("Authorization")
+        key, name = self.path.split("?")[0].strip("/").split("/")[:2]
+        if name != NAME:
+            return self.say(404, b"{}")
+        return self.say(200, gzip.compress(PAGES[key](d.since.get(key)).encode()), [("Content-Encoding", "gzip")])

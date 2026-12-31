@@ -19,7 +19,7 @@ function mountWordMap({ meta, videos, css, names, onDay, onChange, onAsk }) {
   field.type = "search";
   field.placeholder = say("a word said on this trip");
   field.setAttribute("aria-label", field.placeholder);
-  const go = elem("button", "", say("Show it"));
+  const go = iconed(elem("button", "", say("Show it")), "search");
   go.type = "submit";
   form.append(field, go);
   told.setAttribute("role", "status");

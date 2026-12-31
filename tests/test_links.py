@@ -36,7 +36,7 @@ def test_every_page_has_them_in_order_and_none_without_the_setting(seeded, capsy
     assert "export: the link of 'Making <b>games</b> & more' is extra/guide/index.html, which is not in site/ yet" in capsys.readouterr().out
     added = ('<footer id="site-footer"><nav id="elsewhere" aria-label="elsewhere"><a href="extra/guide/index.html">Making &lt;b&gt;games&lt;/b&gt; &amp; more</a>'
              ' <a href="https://shop.example/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">Shop</a></nav></footer>')
-    assert {n: t.replace(added, preview.FOOTER) for n, t in pages(root).items()} == before and all(added in t for t in pages(root).values())
+    assert {n: t.replace(added, preview.FOOTER) for n, t in pages(root).items()} == before and [n for n, t in pages(root).items() if added not in t] == ["map.html"], "the map has no footer"
     assert (root / "site/data/meta.json").read_bytes() == meta, "they stand in the pages and nowhere else"
     (root / "site/extra/guide").mkdir(parents=True)
     (root / "site/extra/guide/index.html").write_text("<p>guide</p>", encoding="utf-8")
@@ -54,7 +54,7 @@ def test_one_with_a_picture_is_a_card_of_the_first_page_and_nowhere_else(seeded,
     out = capsys.readouterr().out
     assert "the picture of 'Ride along' is extra/ride/card.jpg, which is not in site/ yet" in out and "the link of 'Ride along'" in out
     assert json.loads((root / "site/data/meta.json").read_text())["doors"] == [DOOR]
-    assert all("Making" in t and "Ride along" not in t for t in pages(root).values())
+    assert all(("Making" in t) == (n != "map.html") and "Ride along" not in t for n, t in pages(root).items())
     assert preview.doors({"links": [{k: v for k, v in DOOR.items() if k != "text"}]})[0]["text"] == ""
 
 
@@ -113,7 +113,7 @@ def test_the_bottom_of_every_page_leads_there(page, seeded, width):  # noqa: F81
     export.export(conn, cfg, root)
     page.set_viewport_size({"width": width, "height": 800})
     with _served(root, conn, cfg) as site:
-        for name in ("index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html"):
+        for name in ("index.html", "words.html", "stats.html", "trip.html", "moments.html"):
             goto(page, site, name)
             link = page.get_by_role("navigation", name="all pages").get_by_role("link", name="Baking bread")
             link.wait_for()

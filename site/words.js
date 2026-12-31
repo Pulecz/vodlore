@@ -1,7 +1,7 @@
 // Words page: word / phrase / |-alternation search over the exported index.
 // Finding is said.js; here is what the filters leave of it, how much is looked in at once, and
 // the drawing.
-// URL params (?q=&y=&c=&l=) are the permalink API - never rename them.
+// URL params (?q=&y=&c=&l=&o=) are the permalink API - never rename them.
 "use strict";
 
 const AT_ONCE = 150000; // moments of a sentence's rarest word looked through before asking, 4 MB
@@ -9,6 +9,8 @@ const OPEN_AT_ONCE = 20; // streams opened before asking, 4 MB
 const ROWS = 200;       // result rows shown at once; "Show more" adds as many again
 const TRIPS = 4;        // trips whose words stand on the empty page before "Show more"
 const IN_A_ROW = 50;    // lines that play one after another, the newest ones
+const ORDERS = [["", word("Newest first"), "old", word("Oldest first")], ["east", word("East to west"), "west", word("West to east")],
+  ["most", word("Most said first"), "least", word("Least said first")]];
 const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many of these before its word
 
 (async function () {
@@ -46,6 +48,8 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
   fl.value = params.get("l") || "";
   hideIdle(fc, 1);
   hideIdle(fl, 2);
+  let order = orderButtons(byId("order"), ORDERS.filter(([o]) => o !== "east" || meta.countries), params.get("o") || "", (o) => { order = o; submit(); });
+  let places = null;                     // places.json, once somebody asks for that order
 
   function submit() {
     const p = new URLSearchParams();
@@ -53,6 +57,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     if (fy.value) p.set("y", fy.value);
     if (fc.value) p.set("c", fc.value);
     if (fl.value) p.set("l", fl.value);
+    if (order) p.set("o", order);
     history.replaceState(null, "", p.size ? `?${p}` : location.pathname);
     return run();
   }
@@ -80,7 +85,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     const mine = ++latest;
     const live = () => mine === latest;
     results.textContent = more.textContent = summary.textContent = byId("translated").textContent = "";
-    byId("to-translated").hidden = byId("asked-in").hidden = true;
+    byId("to-translated").hidden = byId("asked-in").hidden = byId("order").hidden = true;
     ticked.clear();
     offerRow([], 0);
     if (drawnFor !== q.value) byId("per-year").hidden = true;      // another year or trip of the same word: they stay
@@ -139,9 +144,58 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     return (videoOf(b).date || "").localeCompare(videoOf(a).date || "") || a - b;
   }
 
-  // ... and inside a stream the latest moment first.
-  function newestFirst(rows) {
-    return rows.sort((a, b) => byDay(a.vid, b.vid) || b.t - a.t);
+  // ... and inside a stream the latest moment first. The other way round all of it is turned, but what has no day stays last.
+  function inOrder(rows) {
+    if (order !== "old") return rows.sort((a, b) => byDay(a.vid, b.vid) || b.t - a.t);
+    return rows.sort((a, b) => !videoOf(a.vid).date - !videoOf(b.vid).date || byDay(b.vid, a.vid) || a.t - b.t);
+  }
+  function yearsInOrder() {
+    return order === "old" ? [...years.filter((y) => y !== "undated").reverse(), ...years.filter((y) => y === "undated")] : years;
+  }
+
+  function parted() {
+    return order !== "" && order !== "old";
+  }
+
+  // By place or by how often: a heading for each country or stream, and its lines when it is opened. `counts`: [[video id, n], ...],
+  // `rowsOf(ids)` reads the moments of some streams.
+  async function drawParts(counts, rowsOf, live, after) {
+    let parts;
+    if (order === "east" || order === "west") {
+      places = places || await loadData("places.json");
+      const nameOf = countryNamer(), names = new Map(places.countries.map(([code, name]) => [code, name]));
+      parts = byPlace(counts, places, videos, order === "west").map((p) => ({ ...p, name: p.code ? nameOf(p.code, names.get(p.code)) : say("place not known") }));
+    } else {
+      const turn = order === "most" ? 1 : -1;
+      parts = [...counts].sort((a, b) => turn * (b[1] - a[1]) || byDay(a[0], b[0])).map(([id, n]) => ({ n, ids: [[id, n]],
+        name: [videoOf(id).date, streamName(videoOf(id)).name].filter(Boolean).join("  ") }));
+    }
+    if (!live()) return;
+    const drawn = parts.map(() => []), total = counts.reduce((sum, [, n]) => sum + n, 0);
+    await partList(results, more, parts.map((p, i) => ({ name: p.name, told: plural(p.n, "time"), async draw(list, rest) {
+      const queue = [...p.ids], lines = [];
+      list.classList.toggle("same", order === "most" || order === "least");      // its heading is the title of all of them
+      let shown = 0;
+      async function grow() {
+        while (queue.length && lines.length < shown + ROWS) {
+          const some = new Map();
+          for (let n = 0; queue.length && n < ROWS;) {
+            const [id, count, at] = queue.shift();
+            some.set(id, { rank: some.size, town: at && at.town });
+            n += count;
+          }
+          const rows = await rowsOf(some);
+          if (!live()) return;
+          lines.push(...linesOf(rows.sort((a, b) => some.get(a.vid).rank - some.get(b.vid).rank || a.t - b.t)).map((r) => ({ ...r, town: some.get(r.vid).town })));
+        }
+        for (const row of lines.slice(shown, shown + ROWS)) list.append(momentRow(row));
+        shown = Math.min(lines.length, shown + ROWS);
+        showMore(rest, lines.length - shown + queue.reduce((sum, [, n]) => sum + n, 0), ROWS, grow);
+        drawn[i] = lines.slice(0, shown);
+        offerRow(drawn.flat(), total);
+      }
+      await grow();
+    } })), after);
   }
 
   // One line for moments that stand in each other's line: "bear" and "fox" of bear|fox a second apart, or a
@@ -149,7 +203,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
   function linesOf(rows) {
     let last = null;
     return rows.filter((r) => {
-      if (last && last.vid === r.vid && last.t - r.t <= meta.ctx_pad) return false;
+      if (last && last.vid === r.vid && Math.abs(last.t - r.t) <= meta.ctx_pad) return false;
       last = r;
       return true;
     });
@@ -165,21 +219,26 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     }
     const all = found.counts.filter(([vid]) => anyYear(vid)), v = all.filter(([vid]) => facetPass(vid));
     if (!found.hot) {
-      const rows = newestFirst(await found.rows(null, facetPass));
+      const rows = inOrder(await found.rows(null, facetPass));
       if (!live()) return;
       renderCounts(v, { all });
-      renderRows(linesOf(rows), linesOf(rows).length, live);
+      if (parted()) await drawParts(v, (ids) => rows.filter((r) => ids.has(r.vid)), live);
+      else renderRows(linesOf(rows), linesOf(rows).length, live);
+      if (!live()) return;
       await route.show(v, rows, null, fc.value);
       return;
     }
-    // hot: the moments load a year at a time, newest first
+    // hot: the moments load a year at a time, in the order of the list
     renderCounts(v, { all });
-    const inHits = new Set(v.map(([vid]) => yearOf(videoOf(vid))));
-    const queue = years.filter((y) => inHits.has(y));
-    renderRows([], v.reduce((sum, [, n]) => sum + n, 0), live, async () => {
+    const yearsOf = (ids) => [...new Set([...ids].map((vid) => yearOf(videoOf(vid))))];
+    const inHits = new Set(yearsOf(v.map(([vid]) => vid)));
+    const queue = yearsInOrder().filter((y) => inHits.has(y));
+    if (parted()) await drawParts(v, async (ids) => (await Promise.all(yearsOf(ids.keys()).map((y) => found.rows(y, (vid) => ids.has(vid))))).flat(), live);
+    else renderRows([], v.reduce((sum, [, n]) => sum + n, 0), live, async () => {
       const year = queue.shift();
-      return year ? newestFirst(await found.rows(year, facetPass)) : null;
+      return year ? inOrder(await found.rows(year, facetPass)) : null;
     });
+    if (!live()) return;
     await route.show(v, null, async (trip) => {
       const ofTrip = new Set(v.filter(([vid]) => trip.videos[vid]).map(([vid]) => vid));
       const some = [...new Set([...ofTrip].map((vid) => yearOf(videoOf(vid))))];
@@ -194,20 +253,27 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     const query = alts.map((a) => a.join(" ")).join("|");
     const { common, perYear, find } = await index.sentences(query, facetPass);
     if (!live()) return;
-    const steps = (common ? portions(query) : years.filter((y) => !fy.value || y === fy.value)
+    const steps = (common ? portions(query) : yearsInOrder().filter((y) => !fy.value || y === fy.value)
       .map((year) => ({ year, cost: perYear[year] || 0, run: () => find(year) })))
       .filter((s) => s.cost);
 
     const found = [], lines = [];
     let done = 0, shown = 0, want = ROWS;
-    function fill(idle) {
+    async function fill(idle) {
+      if (parted()) {                        // all of it stands in another order with every year that comes
+        if (idle) await drawParts(perVideo(found), (ids) => found.filter((r) => ids.has(r.vid)), live, () => further(idle));
+        return;
+      }
       for (const row of lines.slice(shown, want)) results.appendChild(momentRow(row));
       shown = Math.min(lines.length, want);
       showMore(more, lines.length - shown, ROWS, () => { want += ROWS; fill(idle); });
       offerRow(lines, done === steps.length ? lines.length : Infinity);
+      further(idle);
+    }
+    function further(idle) {
       if (!idle || done === steps.length) return;
       const b = elem("button", "", common ? say("Look in {videos}", { videos: plural(steps[done].cost, "more video") })
-        : say(done + 1 < steps.length ? "Look in {year} and older too" : "Look in {year} too", { year: yearName(steps[done].year) }));
+        : say(done + 1 === steps.length ? "Look in {year} too" : order === "old" ? "Look in {year} and newer too" : "Look in {year} and older too", { year: yearName(steps[done].year) }));
       b.type = "button";
       b.addEventListener("click", () => {
         b.disabled = true;
@@ -219,23 +285,24 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
       const all = done === steps.length;
       const looked = steps.slice(0, done).reduce((sum, s) => sum + s.cost, 0);
       renderCounts(perVideo(found), { whole: (said) => (all ? said : common
-        ? `${said} - ${say("looked in the newest {videos}: such common words are in no index", { videos: plural(looked, "video") })}`
-        : say("{found} since {year}", { found: said, year: yearName(steps[Math.max(0, done - 1)].year) })),
+        ? `${said} - ${say(order === "old" ? "looked in the oldest {videos}: such common words are in no index" : "looked in the newest {videos}: such common words are in no index", { videos: plural(looked, "video") })}`
+        : say(order === "old" ? "{found} until {year}" : "{found} since {year}", { found: said, year: yearName(steps[Math.max(0, done - 1)].year) })),
       unseen: [...(all ? [] : common ? years : steps.slice(done).map((s) => s.year)), ...(fy.value ? years.filter((y) => y !== fy.value) : [])] });
     }
     async function go() {
       for (let spent = 0; done < steps.length && (!spent || (!common && spent + steps[done].cost <= AT_ONCE));) {
-        const rows = newestFirst(await steps[done].run());
+        const rows = inOrder(await steps[done].run());
         if (!live()) return;
         spent += steps[done].cost;
         done += 1;
         for (const row of rows) found.push(row);
         for (const row of linesOf(rows)) lines.push(row);
         count();
-        fill(false);
+        await fill(false);
       }
       count();
-      fill(true);
+      await fill(true);
+      if (!live()) return;
       await route.show(perVideo(found), found, null, fc.value);
     }
     await go();
@@ -243,7 +310,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
 
   // The newest streams, some at a time, for a sentence no index can find.
   function portions(query) {
-    const all = Object.keys(videos).map(Number).filter((vid) => videoOf(vid).lang && facetPass(vid)).sort(byDay);
+    const all = Object.keys(videos).map(Number).filter((vid) => videoOf(vid).lang && facetPass(vid)).sort((a, b) => (order === "old" ? byDay(b, a) : byDay(a, b)));
     const out = [];
     for (let i = 0; i < all.length; i += OPEN_AT_ONCE) {
       const some = all.slice(i, i + OPEN_AT_ONCE);
@@ -312,6 +379,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
   // years that are not chosen, too. `unseen`: years not looked in yet; every year = no bars.
   function renderCounts(counts, { whole = (said) => said, unseen = [], all = counts } = {}) {
     const total = counts.reduce((sum, [, n]) => sum + n, 0);
+    byId("order").hidden = total < 2;
     summary.textContent = whole(say("{times} in {videos}", { times: plural(total, "time"), videos: plural(counts.length, "video") })) +
       (fl.value ? ` - ${say("{language} tracks only", { language: langName(fl.value) })}` : "");
     const per = {};
@@ -360,11 +428,12 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
   }
 
   // The row says the day already; the part is said here, because its time counts from there.
-  function titleOf(v) {
+  function titleOf(v, town = "") {
     const { name, part } = streamName(v), el = elem("span", "meta"), title = elem("span", "stream-name", name);
     title.title = name;                    // a narrow row cuts it
     el.append(title);
     if (part) el.append(elem("span", "nth", say("part {n}", { n: part })));
+    if (town) el.append(elem("span", "nth", town));
     if (v.heard) {
       const by = elem("span", "nth", say("heard by a program"));
       by.title = say("YouTube has no captions of this stream. A program wrote down what it heard, and it mishears.");
@@ -386,7 +455,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     const li = startRow(row);
     li.dataset.at = keyOf(row);
     if (features.my_list !== false && v.yt && !v.rm) li.firstChild.prepend(tick(row));
-    li.append(said(row), titleOf(v), v.yt ? changeButton(say("Suggest a change"),       // the words of Twitch are there for some days
+    li.append(said(row), titleOf(v, row.town), v.yt ? changeButton(say("Suggest a change"),       // the words of Twitch are there for some days
       { kind: "subtitle", v, t: row.t, was: row.ctx, about: tripDay(row.vid) }, () => li) : "");
     // a row without its translation is still a row, so a failed file is not told
     if (v.tr) translatedAt(v, row.vid, row.t).then((line) => { if (line) li.append(line); }, () => {});
@@ -409,7 +478,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     byId("play-them").hidden = byId("play-note").hidden = !plays;
     byId("picked").hidden = byId("keep-them").hidden = !keeps;
     byId("play-note").textContent = inARow.length * EACH < 60 ? say("{seconds} each", { seconds })
-      : all > inARow.length ? say("the newest {n}, {seconds} each, about {minutes}", { n: inARow.length, seconds, minutes }) : say("{seconds} each, about {minutes}", { seconds, minutes });
+      : all > inARow.length ? say(order ? "the first {n}, {seconds} each, about {minutes}" : "the newest {n}, {seconds} each, about {minutes}", { n: inARow.length, seconds, minutes }) : say("{seconds} each, about {minutes}", { seconds, minutes });
     showTicked();
   }
 
@@ -450,7 +519,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
       return;
     }
     playInARow(inARow.map((r) => ({ ...itemOf(r), key: keyOf(r), title: quoted(r) })), byId("play-them"), (item) => {
-      for (const li of results.children) {
+      for (const li of results.querySelectorAll("[data-at]")) {
         if (item && li.dataset.at === item.key) li.setAttribute("aria-current", "true");
         else li.removeAttribute("aria-current");
       }

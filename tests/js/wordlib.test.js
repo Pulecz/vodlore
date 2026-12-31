@@ -313,6 +313,35 @@ test("arrivalsOf: one for each time that another country comes, in the order of 
   assert.deepEqual(say([], {}), []);
 });
 
+test("one year: what was in it, what is new in it, and nothing of the others", () => {
+  const videos = { 1: { date: "2023-12-30", dur: 60 }, 2: { date: "2024-01-02", dur: 3600 }, 3: { date: "2024-05-01", dur: 60 }, 4: { date: "2025-01-01", dur: 60 }, 5: { date: null, dur: 60 } };
+  const list = [["KR", "South Korea", "Asia", 1, [1, 2, 5], []], ["JP", "Japan", "Asia", 1, [3, 4], []]];
+  assert.deepEqual(L.countryRows(list, videos, "2024", "2024").map((r) => [r.is, r.n, r.hours, r.first]), [["visited", 1, 1, "2024-01-02"], ["visited", 1, 1 / 60, "2024-05-01"]]);
+  assert.deepEqual(L.countryRows(list, videos, "2024-01-02", "2024").map((r) => r.n), [1, 0], "up to a day of it");
+  assert.deepEqual(L.countryRows(list, videos, null, "2025").map((r) => r.n), [0, 1]);
+  assert.deepEqual(L.arrivalsOf(list, videos, "2024", "2024").map((s) => [s.code, s.first, s.day, s.on]), [["KR", false, "2024-01-02", [2]], ["JP", true, "2024-05-01", [3]]], "a stay over New Year begins in January");
+  assert.deepEqual(L.arrivalsOf(list, videos).map((s) => [s.code, s.on]), [["KR", [1, 2]], ["JP", [3, 4]]]);
+  assert.deepEqual([["2024-03-01", "2024", "2024"], ["2025-01-01", "2024", "2024"], ["2023-12-31", "2024", null], ["", null, null], [null, "2024", null]].map((a) => L.inDays(...a)), [true, false, false, false, false]);
+});
+
+test("townsOf: each town of a stay once, the nearest first where a day has several", () => {
+  const videos = { 1: { date: "2024-01-01" }, 2: { date: "2024-01-02" }, 3: { date: "2024-01-03" } };
+  const towns = [["KR", "Busan", 35.2, 129.1, [2]], ["KR", "Daejeon", 36.4, 127.4, [2]], ["KR", "Seoul", 37.6, 127, [1, 3]], ["JP", "Tokyo", 35.7, 139.7, [2]], ["KR", "Jeju", 33.5, 126.5, [9]]];
+  assert.deepEqual(L.townsOf({ code: "KR", on: [1, 2, 3] }, towns, videos).map((x) => [x.name, x.v, x.day]), [["Seoul", 1, "2024-01-01"], ["Daejeon", 2, "2024-01-02"], ["Busan", 2, "2024-01-02"]]);
+  assert.deepEqual(L.townsOf({ code: "DE", on: [1] }, towns, videos), []);
+});
+
+test("townGroups: towns that would stand on each other are one stop, at the first of them", () => {
+  const towns = [["Seoul", 37.6, 127, 1], ["Suwon", 37.3, 127, 1], ["Busan", 35.2, 129.1, 2], ["Incheon", 37.5, 126.7, 3]].map(([name, lat, lon, v]) => ({ name, at: [lon, lat], v, day: `2024-01-0${v}` }));
+  assert.deepEqual(L.townGroups(towns, 100).map((g) => [g.names, g.at, g.v, g.day, g.points.length]), [[["Seoul", "Suwon", "Incheon"], [127, 37.6], 1, "2024-01-01", 3], [["Busan"], [129.1, 35.2], 2, "2024-01-02", 1]]);
+  assert.equal(L.townGroups(towns, 5).length, 4);
+  assert.deepEqual(L.townGroups([], 100), []);
+});
+
+test("dateSpan: without the year where it stands beside it", () => {
+  assert.deepEqual([["2026-03-11", "2026-03-19"], ["2026-01-25", "2026-01-25"], ["2026-01-30", "2026-02-02"]].map(([a, b]) => L.dateSpan(a, b, false)), ["11-19 Mar", "25 Jan", "30 Jan - 2 Feb"]);
+});
+
 test("ownCount: the newest own count by the end of a year, or none", () => {
   const own = [[12, "2022-05-06"], [19, "2023-07-08", 7, 65], [40, "2024-09-10", 9, 4321]];
   assert.deepEqual(L.ownCount(own), { n: 40, day: "2024-09-10", v: 9, t: 4321 });
@@ -436,8 +465,38 @@ test("guessSign: each border has the sign of the better side", () => {
   assert.deepEqual(L.guessLines([]), []);
 });
 
+test("byPlace: from the date line to the west, inside a country by town, what has no place last either way", () => {
+  const countries = [["AA", "A", "", 1, [1, 2, 3], []], ["BB", "B", "", 1, [4, 3], []], ["CC", "C", "", 1, [5], [1]], ["DD", "D", "", 1, [7], []]];
+  const places = { countries, towns: [["AA", "Near", 0, 170, [1]], ["AA", "Far", 0, 178, [2, 1]], ["BB", "Over", 0, -170, [4]]], lon: { CC: 20 }, parts: { 3: [[0, "BB"], [900, "AA"]] } };
+  const videos = { 1: { date: "2020" }, 2: { date: "2021" }, 3: { date: "2022" }, 4: { date: "2023" }, 5: { date: "2024" }, 6: {}, 7: { date: "2025" } };
+  const counts = [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5], [6, 6], [7, 7]], told = (back) => L.byPlace(counts, places, videos, back).map((p) => [p.code, p.n, p.ids.map(([id]) => id)]);
+  assert.deepEqual(told(false), [["AA", 3, [2, 1]], ["CC", 5, [5]], ["BB", 7, [4, 3]], ["DD", 7, [7]], ["", 6, [6]]]);        // 3 began in BB and has no town there
+  assert.deepEqual(told(true).map(([code]) => code), ["BB", "CC", "AA", "DD", ""]);
+  assert.deepEqual(L.eastward(places).at(1), { code: "AA", town: "Far", lon: 178 });
+  assert.equal(L.eastward(places).at(6), null);
+});
+
 test("groupLines: a line ends where it ends on the command line, by one shared fixture (subs.group_cues)", () => {
   const { cases } = JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/lines_parity.json"), "utf8"));
   assert.ok(cases.length > 5);
   for (const c of cases) assert.deepEqual(L.groupLines(c.words), c.lines, c.what);
+});
+
+test("roadDays: the days in their order, each with its kilometres, its streams and its towns along the road", () => {
+  const line = (...points) => { let km = 0; return points.map((p, i) => { if (i) km += L.hav(points[i - 1], p); return [...p, km]; }); };
+  const days = { 10: [line([2, 0], [3, 0])], 2: [line([1, 0], [1.4, 0]), line([1.6, 0], [2, 0])], 1: [line([0, 0], [1, 0])] };
+  const streams = { 7: { day: 2, part: 2 }, 5: { day: 2, part: 1 }, 9: { day: 1 }, 3: { day: null } };
+  const towns = [["XX", "End", 0, 1.9, [7]], ["XX", "Start", 0, 1.1, [5]], ["XX", "Elsewhere", 0, 9, [3]]];
+  const roads = L.roadDays(streams, days, towns);
+  assert.deepEqual(roads.map((r) => [r.day, r.ids, r.towns]), [[1, [9], []], [2, [5, 7], ["Start", "End"]], [10, [], []]]);     // 10 is not after 1
+  assert.ok(Math.abs(roads[1].before - roads[0].km) < 1e-9 && Math.abs(roads[1].km - 0.8 * roads[0].km) < 1e-6, "the gap in a day is no road");
+});
+
+test("roadUntil: a share of the day's road, over a gap, and the whole of it", () => {
+  const lines = [[[0, 0, 0], [1, 0, 100]], [[5, 0, 0], [6, 0, 100]]];
+  assert.deepEqual(L.roadUntil(lines, 0), { lines: [[[0, 0, 0], [0, 0]]], at: [0, 0] });
+  assert.deepEqual(L.roadUntil(lines, 0.25), { lines: [[[0, 0, 0], [0.5, 0]]], at: [0.5, 0] });
+  assert.deepEqual(L.roadUntil(lines, 0.75), { lines: [lines[0], [[5, 0, 0], [5.5, 0]]], at: [5.5, 0] });
+  assert.deepEqual(L.roadUntil(lines, 1), { lines, at: [6, 0] });
+  assert.deepEqual(L.boxAround([[1, 5], [-2, 3], [0, 9]]), [-2, 3, 1, 9]);
 });

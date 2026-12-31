@@ -1,0 +1,828 @@
+.\" Written by `make man` out of src/vodlore/usage.py and the parser: change those.
+.TH VODLORE 1 "" "vodlore" "User Commands"
+.SH NAME
+vodlore \- the streams of one channel as a site: every video, every word said, every place
+.SH SYNOPSIS
+.B vodlore
+[\fB\-C\fR \fIDIR\fR] \fICOMMAND\fR [...]
+.SH DESCRIPTION
+vodlore keeps the streams of one YouTube channel in a folder: their titles, their subtitles, where they were, and a site that finds every word in them. \fBvodlore update\fR does the daily work. Every other command is one part of it, or something that you do by hand.
+.SH OPTIONS
+.TP
+\fB\-h\fR, \fB\-\-help\fR \fIall|COMMAND\fR
+the everyday commands; all of them; or one with its options
+.TP
+\fB\-\-version\fR
+which version this is
+.TP
+\fB\-C\fR \fIDIR\fR
+the folder of the archive, when you are not in it
+.SH COMMANDS
+.SS
+Every day
+.TP
+\fBupdate\fR
+Get what is new, index it and make the site.
+.TP
+\fBstatus\fR
+How far the archive is, in numbers.
+.TP
+\fBadmin\fR
+Correct and add things on a page in your browser.
+.TP
+\fBexport\fR
+Make the site again, after a change.
+.TP
+\fBserve\fR
+Look at the site on this computer.
+.SS
+Find and cut
+.TP
+\fBsearch\fR
+Every place where a word was said, with its second.
+.TP
+\fBvideos\fR
+List the videos by title and time.
+.TP
+\fBsuper\fR
+One video of all the places where a word was said.
+.TP
+\fBsubs\fR
+Clean subtitle files, SRT or VTT.
+.SS
+Begin
+.TP
+\fBinit\fR
+Make a new archive in an empty folder.
+.TP
+\fBsetup\fR
+Choose channel, looks and buttons on a page in your browser.
+.TP
+\fBcheck\fR
+Is everything in order: settings, files, database, tools.
+.TP
+\fBtrust\fR
+Say that this archive is yours; asked once on each computer.
+.SS
+The steps of update, one at a time
+.TP
+\fBdiscover\fR
+Look at the channel for new and removed videos.
+.TP
+\fBfetch\fR
+Get the details and subtitles of new videos.
+.TP
+\fBindex\fR
+Read the subtitles into the word store.
+.SS
+More to read and to see
+.TP
+\fBingest\fR
+Take in videos that lie in a folder already.
+.TP
+\fBlisten\fR
+Write down what is said in streams without subtitles.
+.TP
+\fBtranslate\fR
+Translate subtitles with a local model.
+.TP
+\fBpictures\fR
+Get the small picture of each video.
+.TP
+\fBcompare\fR
+What VODFrogs knows and this archive does not.
+.SS
+Countries, trips and the map
+.TP
+\fBplaces\fR
+The countries that were visited.
+.TP
+\fBcollection\fR
+Trips, series and tags.
+.TP
+\fBgeo\fR
+Routes and places of a trip.
+.TP
+\fBtiles\fR
+Cut the tiles of the map.
+.TP
+\fBrecap\fR
+What the page of a trip tells.
+.SS
+Moments
+.TP
+\fBmoments\fR
+Add a chosen moment.
+.TP
+\fBclips\fR
+Make the own clips of chosen moments.
+.TP
+\fBtwitch\fR
+Find what viewers clipped, as proposals.
+.TP
+\fBread\fR
+Let a local model find what happened in a stream.
+.SS
+Care
+.TP
+\fBtodo\fR
+Which videos nobody has looked at yet.
+.TP
+\fBtakeout\fR
+Find what should not be on the site.
+.TP
+\fBsuggestions\fR
+Take in suggestions from another program.
+.SS
+Programs for your server
+.TP
+\fBreceive\fR
+What people send to the site.
+.TP
+\fBlive\fR
+Say on the site when the channel is live.
+.SH THE COMMANDS WITH THEIR OPTIONS
+.SS
+vodlore update
+Get what is new, index it and make the site.
+.PP
+Discover \-> fetch \-> index \-> export in one shot (the cron target; resumes cleanly after a halt).
+.TP
+\fB\-\-limit\fR \fILIMIT\fR
+fetch budget for this tick
+.TP
+\fB\-\-cookies\fR \fIPATH\fR
+Netscape cookie file for this run (overrides [ytdlp] cookies)
+.SS
+vodlore status
+How far the archive is, in numbers.
+.PP
+Pipeline + date\-source counts per stage.
+.SS
+vodlore admin
+Correct and add things on a page in your browser.
+.PP
+What waits for you, on a page in your browser: correct subtitles beside the video, draw on the map; everything can be undone.
+.TP
+\fB\-\-port\fR \fIPORT\fR
+a fixed port, for ssh \-L (default: any free one)
+.TP
+\fB\-\-no\-browser\fR
+only print the address
+.SS
+vodlore export
+Make the site again, after a change.
+.PP
+Emit the static site (site/ inside the archive).
+.TP
+\fB\-\-full\fR
+regenerate everything (tokenizer/slug changes)
+.TP
+\fB\-\-gzip\fR
+also write .gz siblings (nginx gzip_static); or [export] gzip
+.TP
+\fB\-\-dry\-run\fR
+list would\-write/would\-delete, write nothing
+.SS
+vodlore serve
+Look at the site on this computer.
+.PP
+Preview the exported site over HTTP (pages never work from file://).
+.TP
+\fB\-\-port\fR \fIPORT\fR
+\&
+.TP
+\fB\-\-lan\fR
+let other computers and phones in your network open it too
+.SS
+vodlore search
+Every place where a word was said, with its second.
+.PP
+Search the archive: word, phrase, or |\-alternation \-> youtube_id / date / timestamp / context.
+.TP
+\fIquery\fR
+e.g. "bear spray" or "shut up|shut your|wonder"
+.TP
+\fB\-\-year\fR \fIYEAR\fR
+effective stream year
+.TP
+\fB\-\-date\fR \fIA..B\fR
+effective date range
+.TP
+\fB\-\-limit\fR \fILIMIT\fR
+stop after N occurrences
+.TP
+\fB\-\-lang\fR \fICODE\fR
+only videos whose caption track is in this language, e.g. ko
+.TP
+\fB\-\-translated\fR
+search the translated tracks instead: what a program wrote, not what was said
+.SS
+vodlore videos
+List the videos by title and time.
+.PP
+List videos by title/time axes (title = LIKE over titles+chapters; overrides win).
+.TP
+\fB\-\-title\fR \fITITLE\fR
+substring over effective title + chapter titles
+.TP
+\fB\-\-year\fR \fIYEAR\fR
+effective stream year
+.TP
+\fB\-\-date\fR \fIA..B\fR
+effective date range, YYYY\-MM\-DD..YYYY\-MM\-DD
+.TP
+\fB\-\-undated\fR
+only videos with no date
+.TP
+\fB\-\-limit\fR \fILIMIT\fR
+max rows
+.SS
+vodlore super
+One video of all the places where a word was said.
+.PP
+Build a supercut of a word/phrase from the archive (fetches missing clip ranges into data/clips/).
+.TP
+\fIquery\fR
+word, phrase, or |\-alternation (same as \fBsearch\fR)
+.TP
+\fB\-\-list\fR \fIFILE\fR
+instead of a word: a list that somebody saved on the site's Moments page, in its order
+.TP
+\fB\-\-collection\fR \fISLUGS\fR
+comma\-separated collection slugs; clips ordered collection\-major, then day/part
+.TP
+\fB\-\-year\fR \fIYEAR\fR
+effective stream year
+.TP
+\fB\-\-date\fR \fIA..B\fR
+effective date range, YYYY\-MM\-DD..YYYY\-MM\-DD
+.TP
+\fB\-\-pre\fR \fIPRE\fR
+seconds before each occurrence (1; with \-\-list 0)
+.TP
+\fB\-\-post\fR \fIPOST\fR
+seconds after each occurrence (1; with \-\-list 0)
+.TP
+\fB\-\-gap\fR \fIGAP\fR
+black+silence spacer between clips
+.TP
+\fB\-\-captions\fR
+embed a soft caption track (each clip's spoken context) as mov_text
+.TP
+\fB\-\-order\fR \fIchrono|reverse\fR
+video order (chrono = collection day/part, else stream date)
+.TP
+\fB\-\-order\-ids\fR \fIORDER_IDS\fR
+comma\-separated youtube_ids: only those, in that order
+.TP
+\fB\-\-order\-file\fR \fIORDER_FILE\fR
+file of youtube_ids (one/line, # comments): only those, in order
+.TP
+\fB\-\-local\-only\fR
+never fetch clips; videos without a local VOD are skipped
+.TP
+\fB\-\-yes\fR
+skip the fetch confirmation for big clip batches (cron/scripts)
+.TP
+\fB\-\-cookies\fR \fIPATH\fR
+Netscape cookie file for clip fetches (overrides [ytdlp] cookies)
+.TP
+\fB\-o\fR, \fB\-\-out\fR \fIOUT\fR
+output; extension picks format: .mp4 bake | .edl mpv\-preview | .xml FCP7/Premiere/Resolve timeline, its moments as files beside it (.edl = local VODs only)
+.TP
+\fB\-\-demo\fR
+list matched clips + YouTube deep links (no render, no media); query check
+.TP
+\fB\-\-keep\fR
+keep temp segments
+.SS
+vodlore subs
+Clean subtitle files, SRT or VTT.
+.PP
+Export sanitized, editable SRT/VTT (dedup + tag\-strip) into a folder.
+.TP
+\fIinput\fR
+a subs dir (batch) or a single sub file
+.TP
+\fB\-o\fR, \fB\-\-out\fR \fIOUT\fR
+output FOLDER (created; originals untouched)
+.TP
+\fB\-\-format\fR \fIsrt|vtt\fR
+output format (default srt)
+.TP
+\fB\-\-gap\fR \fIGAP\fR
+start a new cue after a pause > N s (default 1.2)
+.TP
+\fB\-\-collapse\-gap\fR \fICOLLAPSE_GAP\fR
+merge an ASR\-repeated word within N seconds (0 = keep all; default 0.5)
+.TP
+\fB\-\-censor\fR \fICENSOR\fR
+replace YouTube "[ __ ]" bleeps (default "[censored]")
+.SS
+vodlore init
+Make a new archive in an empty folder.
+.PP
+Create a new archive (config + SQLite store + data dirs).
+.TP
+\fIdir\fR
+target directory (default: .)
+.TP
+\fB\-\-force\fR
+allow a non\-empty directory
+.TP
+\fB\-\-no\-fts\fR
+skip the optional FTS5 accelerator (search results identical)
+.SS
+vodlore setup
+Choose channel, looks and buttons on a page in your browser.
+.PP
+Choose channel, privacy, looks and buttons on a page in your browser; can be run again at any time.
+.TP
+\fB\-\-port\fR \fIPORT\fR
+a fixed port, for ssh \-L (default: any free one)
+.TP
+\fB\-\-no\-browser\fR
+only print the address
+.SS
+vodlore check
+Is everything in order: settings, files, database, tools.
+.PP
+Doctor: config, tomls, DB integrity, external tools.
+.SS
+vodlore trust
+Say that this archive is yours; asked once on each computer.
+.PP
+Say that this archive is yours, or from somebody you trust; asked once on each computer.
+.TP
+\fB\-\-forget\fR
+take that back
+.SS
+vodlore discover
+Look at the channel for new and removed videos.
+.PP
+Yt\-dlp channel scan \-> upsert video rows, stamp removals.
+.TP
+\fB\-\-cookies\fR \fIPATH\fR
+Netscape cookie file for this run (overrides [ytdlp] cookies)
+.TP
+\fB\-\-many\-removed\fR
+note videos as removed even when a tenth of the channel is gone
+.SS
+vodlore fetch
+Get the details and subtitles of new videos.
+.PP
+Fetch pending metadata + auto\-subs (one yt\-dlp call per video).
+.TP
+\fB\-\-limit\fR \fILIMIT\fR
+cap this run at N videos
+.TP
+\fB\-\-retry\-none\fR
+also retry old 'none' rows (young ones auto\-retry)
+.TP
+\fB\-\-retry\-unavailable\fR
+also retry 'unavailable' rows (age\-gated/members\-only/private)
+.TP
+\fB\-\-cookies\fR \fIPATH\fR
+Netscape cookie file for this run (overrides [ytdlp] cookies)
+.SS
+vodlore index
+Read the subtitles into the word store.
+.PP
+Index fetched subs into the word store (re\-hash pass picks up hand\-edited sub files).
+.TP
+\fB\-\-limit\fR \fILIMIT\fR
+cap this run at N videos
+.SS
+vodlore ingest
+Take in videos that lie in a folder already.
+.PP
+File\-based discover over a local yt\-dlp dir ('<title> [id].ext').
+.TP
+\fIsrc\fR
+directory of yt\-dlp output (VODs / subs / info.json)
+.TP
+\fB\-\-symlink\fR
+symlink sub files into data/subs/ instead of copying
+.SS
+vodlore listen
+Write down what is said in streams without subtitles.
+.PP
+Words for streams without captions: loads their sound, one at a time, and lets vid2text recognise it on this computer.
+.TP
+\fIID\fR
+only these videos (youtube ids); a heard one is heard again
+.TP
+\fB\-\-limit\fR \fILIMIT\fR
+stop after N streams
+.TP
+\fB\-\-year\fR \fIYEAR\fR
+only streams of this year
+.TP
+\fB\-\-lang\fR \fILANG\fR
+the language spoken, e.g. en (default: heard in the first half minute)
+.TP
+\fB\-\-dry\-run\fR
+list the streams, load nothing
+.TP
+\fB\-\-sound\fR
+only load the sound of these streams again, to check their words in \fBvodlore admin\fR
+.SS
+vodlore translate
+Translate subtitles with a local model.
+.PP
+Translate caption tracks with a local model into data/translated/ (the [translate] list in vodlore.toml).
+.TP
+\fIID\fR
+only these videos (youtube ids)
+.TP
+\fB\-\-to\fR \fILANG\fR
+only this target language, e.g. en
+.TP
+\fB\-\-collection\fR \fISLUG\fR
+only this trip or tag
+.TP
+\fB\-\-limit\fR \fILIMIT\fR
+stop after N videos
+.TP
+\fB\-\-redo\fR
+also make again what was made from an older caption file
+.SS
+vodlore pictures
+Get the small picture of each video.
+.PP
+Get each video's small picture from YouTube, once, and the few that a page shows large.
+.TP
+\fB\-\-limit\fR \fIN\fR
+at most N pictures this time, the newest videos first
+.TP
+\fB\-\-dry\-run\fR
+say how many are missing, get nothing
+.SS
+vodlore compare
+What VODFrogs knows and this archive does not.
+.PP
+What the list of VODFrogs knows about the streams and this archive does not: streams without a video, countries, towns; it only says how many.
+.TP
+\fINAME\fR
+load the list first: the last part of vodfrogs.com/streamer/NAME
+.TP
+\fB\-\-write\fR
+fill what is missing, as one change with one Undo; nothing that is here is changed
+.TP
+\fB\-\-again\fR
+also the streams that somebody took off the site before
+.SS
+vodlore places
+The countries that were visited.
+.PP
+Countries visited (data/diary/places.toml).
+.SS
+vodlore places suggest
+.PP
+Which countries the titles name; writes nothing.
+.TP
+\fIcode\fR
+list the titles of this country, e.g. KR
+.TP
+\fB\-\-alone\fR
+list single flags with no other stream of their country within two weeks (often a plan, not a visit)
+.SS
+vodlore places stays
+.PP
+Where the streamer seems to have been, from when to when; writes nothing.
+.TP
+\fB\-\-year\fR \fIYYYY\fR
+only this year
+.SS
+vodlore places read
+.PP
+Let the local model read where each stream was; it only proposes (hours, can be stopped).
+.TP
+\fB\-\-limit\fR \fIN\fR
+stop after N streams
+.TP
+\fB\-\-year\fR \fIYYYY\fR
+only this year
+.SS
+vodlore places confirm
+.PP
+Write many visits in one go.
+.TP
+\fIwhat\fR
+only this country code, or with \-\-trips this trip
+.TP
+\fB\-\-single\-flag\fR
+titles with exactly one flag
+.TP
+\fB\-\-trips\fR
+the countries under each trip's route
+.TP
+\fB\-\-dry\-run\fR
+print the counts, write nothing
+.SS
+vodlore places add
+.PP
+These videos were streamed in this country.
+.TP
+\fB\-\-transit\fR
+only passed through (a layover)
+.TP
+\fIcode\fR
+two\-letter country code, e.g. KR
+.TP
+\fIID\fR
+youtube ids
+.TP
+\fB\-\-trip\fR \fITRIP\fR
+all videos of this trip
+.TP
+\fB\-\-dry\-run\fR
+print the counts, write nothing
+.SS
+vodlore places reject
+.PP
+These titles name a country, but nobody was there.
+.TP
+\fIcode\fR
+two\-letter country code, e.g. KR
+.TP
+\fIID\fR
+youtube ids
+.TP
+\fB\-\-trip\fR \fITRIP\fR
+all videos of this trip
+.TP
+\fB\-\-dry\-run\fR
+print the counts, write nothing
+.SS
+vodlore collection
+Trips, series and tags.
+.PP
+Curation tooling (membership lives in data/collections/<slug>.toml \- hand\-edited).
+.SS
+vodlore collection seed
+.PP
+Write a STARTER toml (suggestions only) from a playlist / date range / title match; re\-run = sync.
+.TP
+\fIslug\fR
+collection slug ([a\-z0\-9\-], names files and URLs)
+.TP
+\fB\-\-playlist\fR \fIPLAYLIST\fR
+YouTube playlist URL (stored for later syncs)
+.TP
+\fB\-\-date\-range\fR \fIA..B\fR
+effective dates, YYYY\-MM\-DD..YYYY\-MM\-DD
+.TP
+\fB\-\-title\-match\fR \fITITLE_MATCH\fR
+accent\-folded substring over titles
+.TP
+\fB\-\-adopt\fR
+insert out\-of\-channel playlist videos (collab VODs) as rows
+.TP
+\fB\-\-wayword\fR \fIVIDEOS_TOML\fR
+a wayword instance's data/videos.toml: its videos with their day and part
+.SS
+vodlore geo
+Routes and places of a trip.
+.PP
+A trip's routes, places and moments (files in data/geo/<slug>/, re\-read by index/update/export).
+.SS
+vodlore geo import
+.PP
+Check GPX / KML / GeoJSON / CSV files, or load a Google map by its link, and copy them into data/geo/<slug>/; nothing is copied if one fails.
+.TP
+\fIslug\fR
+the trip collection's slug (data/collections/<slug>.toml)
+.TP
+\fIfiles\fR
+route, place, anchors or track files, or the link of a Google map
+.TP
+\fB\-\-new\fR \fITITLE\fR
+make the trip from the streams that the map's pins name
+.SS
+vodlore tiles
+Cut the tiles of the map.
+.PP
+Cut map tiles into data/tiles/ with the pmtiles tool: a trip's corridor (street zoom) or \-\-world (the globe).
+.TP
+\fIslug\fR
+the trip whose corridor to cut
+.TP
+\fB\-\-world\fR
+cut the globe base instead
+.TP
+\fB\-\-satellite\fR
+make the satellite picture of the globe: downloads 420 MB from NASA once, needs gdal
+.TP
+\fB\-\-source\fR \fISOURCE\fR
+a Protomaps build URL (https://build.protomaps.com/YYYYMMDD.pmtiles) or a local .pmtiles
+.TP
+\fB\-\-dry\-run\fR
+print the box, zoom and command; run nothing
+.SS
+vodlore recap
+What the page of a trip tells.
+.PP
+What the page of a trip or series tells (data/diary/trips.toml).
+.SS
+vodlore recap suggest
+.PP
+List unusual words and possible challenges; writes nothing.
+.TP
+\fItrip\fR
+the collection's short name, like island\-loop
+.SS
+vodlore recap words
+.PP
+Confirm words that may stand on the page.
+.TP
+\fItrip\fR
+the collection's short name, like island\-loop
+.TP
+\fIWORD\fR
+\&
+.TP
+\fB\-\-dry\-run\fR
+check only, write nothing
+.SS
+vodlore recap challenge
+.PP
+Add a challenge; without \-\-done or \-\-failed it is not finished.
+.TP
+\fItrip\fR
+the collection's short name, like island\-loop
+.TP
+\fItitle\fR
+in quotes
+.TP
+\fB\-\-done\fR
+\&
+.TP
+\fB\-\-failed\fR
+\&
+.TP
+\fB\-\-link\fR \fILINK\fR
+a YouTube link with a time, in quotes: the moment it was decided
+.TP
+\fB\-\-have\fR \fIN\fR
+how far it got, with \-\-of: draws a bar
+.TP
+\fB\-\-of\fR \fIN\fR
+how much it needed
+.TP
+\fB\-\-unit\fR \fIUNIT\fR
+of both numbers, like km
+.TP
+\fB\-\-note\fR \fINOTE\fR
+one more line, in quotes
+.TP
+\fB\-\-dry\-run\fR
+check only, write nothing
+.SS
+vodlore moments
+Add a chosen moment.
+.PP
+Chosen moments (data/diary/moments.toml).
+.SS
+vodlore moments add
+.PP
+Add a moment by its YouTube link; without a link, paste lines of link and title.
+.TP
+\fIlink\fR
+a YouTube link with a time, in quotes
+.TP
+\fItitle\fR
+what happens there
+.TP
+\fB\-\-tag\fR \fITAG\fR
+may be repeated
+.TP
+\fB\-\-start\fR
+show it under "Start here"
+.TP
+\fB\-\-clip\fR \fISECONDS\fR
+ask for an own clip of it
+.TP
+\fB\-\-dry\-run\fR
+check only, write nothing
+.SS
+vodlore clips
+Make the own clips of chosen moments.
+.PP
+Make the own clips that chosen moments ask for.
+.TP
+\fB\-\-limit\fR \fIN\fR
+at most N clips this time
+.TP
+\fB\-\-dry\-run\fR
+list them, make nothing
+.SS
+vodlore twitch
+Find what viewers clipped, as proposals.
+.PP
+Find what viewers clipped live in the published videos, as proposals for moments; no account or key.
+.TP
+\fICHANNEL\fR
+the name in twitch.tv/NAME
+.TP
+\fB\-\-limit\fR \fILIMIT\fR
+load at most N clips (default 20)
+.TP
+\fB\-\-range\fR \fI24hr|7d|30d|all\fR
+the most watched clips of this time (default all)
+.TP
+\fB\-\-lang\fR \fILANG\fR
+the language spoken, e.g. en (default: heard)
+.TP
+\fB\-\-dry\-run\fR
+list the new clips, load nothing
+.SS
+vodlore read
+Let a local model find what happened in a stream.
+.PP
+Let the local model read what happened in a stream, for the desk alone: lines from which you make moments and challenges.
+.TP
+\fIID\fR
+only these videos (youtube ids); one that was read is read again
+.TP
+\fB\-\-limit\fR \fIN\fR
+read N streams, the newest first
+.TP
+\fB\-\-year\fR \fIYEAR\fR
+only streams of this year
+.SS
+vodlore todo
+Which videos nobody has looked at yet.
+.PP
+Cleanup scoreboard: unreviewed videos, year \-> month, newest first.
+.TP
+\fB\-\-year\fR \fIYEAR\fR
+one year only
+.SS
+vodlore takeout
+Find what should not be on the site.
+.PP
+What should not be on the site (cut and blocked_words in data/overrides.toml).
+.SS
+vodlore takeout suggest
+.PP
+List minutes where somebody asks not to clip or to delete, each with the line to paste.
+.TP
+\fIquery\fR
+other phrases to look for, a|b|c (for a channel in another language)
+.SS
+vodlore suggestions
+Take in suggestions from another program.
+.PP
+External categorization interop.
+.SS
+vodlore suggestions import
+.PP
+JSONL {youtube_id, collection, confidence?, note?} \-> commented suggestions in collection tomls.
+.TP
+\fIfile\fR
+\&
+.SS
+vodlore receive
+What people send to the site.
+.PP
+What people send to the site with a Discord login: the program for your server, and the way from there.
+.SS
+vodlore receive setup
+.PP
+Write the program, its settings and a key into data/sending/.
+.TP
+\fB\-\-site\fR \fIURL\fR
+the address of the site, https://.../
+.SS
+vodlore receive sync
+.PP
+Tell the server who is on the team, take what they said yes to; \fBupdate\fR does it, too.
+.SS
+vodlore live
+Say on the site when the channel is live.
+.PP
+The pages say when the channel is live now: the program for your server that looks at Twitch, Kick and YouTube.
+.SS
+vodlore live setup
+.PP
+Write the program and its settings into data/sending/.
+.TP
+\fB\-\-site\fR \fIURL\fR
+the address of the site, https://.../
+.SH FILES
+.TP
+\fIvodlore.toml\fR
+The settings; \fBvodlore check\fR says what is wrong in them.
+.TP
+\fIarchive.db\fR
+The videos and their words; keep a copy of it.
+.TP
+\fIdata/\fR
+Subtitles, pictures, and what was written by hand.
+.TP
+\fIsite/\fR
+The site, made new by \fBvodlore export\fR.
+.SH SEE ALSO
+The whole manual with its examples: /usr/share/doc/vodlore/MANUAL.md. The first steps: /usr/share/doc/vodlore/TUTORIAL.md.

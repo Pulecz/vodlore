@@ -181,7 +181,7 @@ def test_the_newest_stream_is_the_first_line_and_plays(page, year_site):  # noqa
     rows.first.wait_for()
     all_of = page.evaluate("fetch('data/videos.json').then((r) => r.json())")
     ids = sorted((i for i, v in all_of.items() if v.get("date")), key=lambda i: (all_of[i]["date"], -int(i)), reverse=True)
-    assert page.inner_text("#f-count") == f"{len(all_of)} videos, the newest first" and rows.count() == len(all_of)
+    assert page.inner_text("#f-count") == f"{len(all_of)} videos" and rows.count() == len(all_of)
     play = page.locator("#videos").get_by_role("button", name="Play here")
     assert play.count() == rows.first.get_by_role("button", name="Play here").count() == 1
     page.route("**://*.youtube-nocookie.com/**", lambda r: r.fulfill(body="<p>player</p>", content_type="text/html"))
@@ -207,7 +207,7 @@ def test_the_list_begins_beside_the_doors_under_the_search(page, year_site):  # 
     goto(page, year_site, "index.html")
     page.locator(".door").first.wait_for()
     doors, facets, first = (page.locator(x).first.bounding_box() for x in ("#doors", "#facets", "#videos > li"))
-    assert abs(doors["y"] - facets["y"]) < 2 and doors["x"] > first["x"] + first["width"] and first["y"] + first["height"] < 560
+    assert abs(doors["y"] - facets["y"]) < 2 and doors["x"] > first["x"] + first["width"] and first["y"] + first["height"] < 600
     two = [d.bounding_box() for d in page.locator(".door").all()][:2]
     assert two[0]["y"] == two[1]["y"] and two[0]["width"] == two[1]["width"]
 

@@ -122,9 +122,10 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
     document.title = `${now.name} \u2014 ${now.site}`;
     byId("year-title").textContent = now.name;
     byId("save-picture").textContent = say("Save as a picture");
+    iconed(byId("save-picture"), "image");
     byId("year-when").textContent = now.when;
     byId("year-sums").textContent = sums(now);
-    byId("all-years").replaceChildren(hereLink("", say("All years"), ""));
+    byId("all-years").replaceChildren(iconed(hereLink("", say("All years"), ""), "calendar"));
     byId("year-best").replaceChildren(...bestBox(now));
     const days = statBox(say("Every day of the year"), say("press a day for its streams"));
     days.plot.className = "day-grid-box";
@@ -246,13 +247,13 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
   // --- the world -----------------------------------------------------------------------------
 
   function where({ countries, o, year }) {
-    const { box, plot } = statBox(say("Where it went"), pageLink(`map.html?${new URLSearchParams({ v: "countries", y: year })}`, say("on the globe")));
+    const { box, plot } = statBox(say("Where it went"), iconed(pageLink(`map.html?${new URLSearchParams({ v: "countries", y: year })}`, say("on the map")), "globe"));
     const key = elem("div", "world-key"), part = (name, text) => {
       const s = elem("span", "", text);
       s.prepend(elem("b", name));
       return s;
     };
-    const play = elem("button", "", say("Play the year")), told = elem("span", "world-now");
+    const play = iconed(elem("button", "", say("Play the year")), "play"), told = elem("span", "world-now");
     play.type = "button";
     play.disabled = true;
     told.setAttribute("role", "status");

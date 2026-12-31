@@ -327,7 +327,7 @@ function showCards(y, first) {
   if (told.length) cards.push(() => list(say("Challenges"), told.map((c) => [c.title, say(SIGNS[c.status][0])])));
   for (const { c, n } of y.counters) cards.push(() => big(c.name, fmtN(n), "", c.every ? say("times said") : ""));
   cards.push(() => {
-    const sums = elem("div", "sums"), again = elem("button", "", say("Again")), row = elem("div", "end-row");
+    const sums = elem("div", "sums"), again = iconed(elem("button", "", say("Again")), "again"), row = elem("div", "end-row");
     for (const [n, what] of [[say("{n} h", { n: Math.round(o.hours) }), say("Live")], [fmtN(o.days), say("Days live")],
       y.countries.length ? [fmtN(y.countries.length), say("Countries")] : null, o.words ? [bigN(o.words), say("Words said")] : null].filter(Boolean)) {
       const d = elem("div");
@@ -336,7 +336,7 @@ function showCards(y, first) {
     }
     again.type = "button";
     again.addEventListener("click", first);
-    row.append(again, savesPicture(elem("button", "", say("Save as a picture")), () => y));
+    row.append(again, savesPicture(iconed(elem("button", "", say("Save as a picture")), "image"), () => y));
     const s = scene(wall(months.flatMap((m) => y.pictures(m, 5)), 7, "behind"), p(y.site, "month-of"), h(say(y.runs ? "That was {year} so far." : "That was {year}.", { year: y.name })), sums, row);
     s.classList.add("last");
     return s;

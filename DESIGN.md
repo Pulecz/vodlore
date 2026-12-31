@@ -181,7 +181,7 @@ Every capacity claim elsewhere cites this section.
 
 | Block | Location | Tag | Notes |
 |---|---|---|---|
-| CLI dispatch | `src/vodlore/cli.py` | KEEP | argparse only; nothing imports it |
+| CLI dispatch | `src/vodlore/cli.py` | KEEP | argparse only; `usage.py` has the help and the manual page (D-249) |
 | Archive context | `src/vodlore/archive.py` | KEEP | root resolve, config, lock, init |
 | Store | `src/vodlore/db.py` | KEEP | schema, migrations, date chain (D-038) |
 | Overrides | `src/vodlore/overrides.py` | KEEP | files-canonical full sync |
@@ -515,6 +515,13 @@ stays out of scope):
   `--limit 10`, walk init -> discover -> fetch -> index -> search -> collection seed
   -> export -> serve, look at the site, then `rm -rf practice/`. The same steps
   without `--limit` start the real archive.
+
+**The help fits on one screen (D-249).** `vodlore --help` has the everyday commands on at
+most 40 lines, `vodlore --help all` every command in its group with the ones below it,
+`vodlore --help NAME` one of them with its options, and `man vodlore` all of that together.
+The one line for each command stands in one table, `src/vodlore/usage.py`; the options come
+from the parser. `make man` writes `docs/vodlore.1` out of both. A wrong word gets two
+lines: what is wrong, with the nearest right word, and where the help is.
 
 ## 11. Walkthroughs (living acceptance tests)
 
@@ -1222,7 +1229,7 @@ What is new leaves them alone. The numbers stay in the database, never beside th
   with the filters that are on. A sentence gets no number here, because it would cost
   the files of its rarest word. While something is asked for, what greets a visitor is
   gone, so the answer stands at the top. An archive without words promises none and has
-  the field for titles alone. *Below:* the list, the newest first, with the filters
+  the field for titles alone. *Below:* the list, the newest first (D-257), with the filters
   year, trip, country and language in one line (`y=`, `c=`, `p=`, `l=` in the URL). A
   row is a picture (D-119) with the length on it, the title, the date, the trip and day
   as a link to that day, and a button that opens the chapters. Beside it the Trips panel
@@ -1256,6 +1263,26 @@ What is new leaves them alone. The numbers stay in the database, never beside th
   number of words and the examples that play (D-205), each from another stream where there
   is one. On a phone the lines come first, two buttons lead down to the years and to the
   route, and the filters open with a press.
+- **The order of a list (D-257)** `[built 2026-12-31: T-221]`. Above the lines of Words and
+  above the streams stand three buttons, beside the globe four. Each says what comes first,
+  the one that is on has a mark, and a second press turns it around. The order is in the
+  address (`o=`), without a word for the usual one.
+  - *Words:* newest first, east to west, most said first. *Streams:* newest first, east to
+    west, longest first. *Countries:* most streams, east to west, last visited, A to Z.
+  - East to west begins at the date line in the Pacific, where a day begins, and goes by the
+    place on the map, not by the time zone: China is one zone from end to end. A country
+    stands where half of its streams were further east; without a town, in the middle of its
+    largest outline (`lon` in `places.json`). A stream over a border counts for the country
+    in which it began. What has no place comes last either way.
+  - By place and by "most said" the list has parts: a heading with its number for each
+    country or stream, the first one open. The lines of the others are loaded when somebody
+    opens them, 200 at a time, so a frequent word costs no more than before. The numbers of
+    all parts together are the number above the list.
+  - A sentence is looked for year by year, oldest year first with "oldest first". By place
+    and by "most said" the list sorts what was looked in so far, and the line above says
+    since which year. "Play them one after another" plays the open parts in their order.
+  - The newest stream stays on the first screen: on a phone the buttons of the first page
+    are behind "Filters", on a tablet they share the line of the filters.
 - `words.html`, the pane "On the route" (T-028) - places each occurrence along its trip
   day's line, from `trips.json`, as an SVG without the map stack; dots nearer than 12 px
   are one. What cannot be placed is counted and said; a hot word's moments load on a press.
@@ -1328,8 +1355,7 @@ What is new leaves them alone. The numbers stay in the database, never beside th
   to have its numbers (D-206); `stats.html` leads to `year.html` otherwise (D-208).
 - **The site map (D-212, T-172)** `[built 2026-12-30]` is the bottom of every page: what the
   archive has, in groups (find, places, numbers, to play, this site), then the operator's
-  line and whom to tell. Beside the map is room for the last group only; the game fills the
-  screen and has none.
+  line and whom to tell. The map and the game fill the screen and have none (D-247).
 - **"How this site works"**, `help.html` (D-212, T-172) `[built 2026-12-30]`: the idea in
   five steps, the same for every streamer (a tool reads a channel, gets the words, each word
   has its second, many moments make one video, the map), then a short part for each page
@@ -1364,12 +1390,12 @@ tooltip says its count, hours, first and last date, or "still to go"; a press op
 of the country (D-174). A finger opens a card with the same and the links (the Streams page
 has a Country filter). The Map tab shows with a route or with a visit, and without any route
 the page has no *Trips* switch. The background is what the visitor chose last; before that
-*Trips* lies on the drawn map and *Countries* on the picture. The globe turns slowly until
-touched, stops by itself under 30 frames a second, and never turns for a visitor who asked
-for less motion (spike S4). In *Trips* it stands still until the turn button is pressed,
-because turning would carry the trips out of view. Over the picture the drawn map leaves
-only its borders and names. A year slider lights countries up in the
-order of the first visit. The shapes are 0.4 MB on the wire and load only with this view.
+*Trips* lies on the drawn map and *Countries* on the picture (both in the box of D-251). The
+globe turns slowly until touched, stops by itself under 30 frames a second, and never turns
+for a visitor who asked for less motion (spike S4). In *Trips* it stands still until the
+turn button is pressed, because turning would carry the trips out of view. Over the picture
+the drawn map leaves only its borders and names. The shapes are 0.4 MB on the wire and load
+only with this view.
 
 **From cold to hot (D-223).** *Most visited* colours each visited country by its number of
 streams, `&by=streams` in the address. Five steps, `HEAT` in `wordlib.js`: from 1, 3, 10, 30
@@ -1381,17 +1407,82 @@ view, because the orange edge of a visited country would read as heat. The numbe
 words under the mouse and in the list. *Save as a picture* draws the same on a flat map
 (`yearpicture.js`, Equal Earth), with the five countries that come first.
 
+**One year (D-247, T-193).** A field beside the play button has *All years* and each year.
+One year is that year alone and not everything until its end: its countries bright, those of
+other years dark like the ones still to go, those for the first time in orange, and the list
+with the streams of that year. `&y=2026` in the address, where the page of a year leads.
+"For the first time" is as far as the archive knows, as in the journey. The streamer's own
+count and the way to the goal belong to all years and are not there.
+
+**Its journey goes from town to town.** The globe comes nearer (1.5 zoom steps). Towns whose
+pictures would stand on each other, less than 105 pixels apart, are one stop with all their
+names (`townGroups`): at first each town had its own, half a second long, and nobody could
+read them. A stop stays one second, and a quarter more for each further town. A dot stays
+where a town was. The towns are those of `places.json`, so nothing is told that the pages of
+the countries do not have. Which of the towns of one stream came first is written nowhere:
+the nearest one is next.
+
+**A turn takes as long as its way:** 0.8 seconds and 0.36 for each 1,000 km, with an even
+speed, about 4 seconds for a quarter of the earth. The slider shortens it by a third at
+most. A fixed 0.65 seconds was a jerk of 250 degrees a second on the way to another
+continent. Over an ocean the globe goes back to its whole size on the way. A year with 79
+stops turns about 50 times and takes about 4 minutes.
+
+**The text stands below the picture,** because that is where people look: the country and
+whether it is new, the towns, the days. Above is only a bar with "4/29 countries", which is
+nothing to press. Without pictures (less motion) the text is above, too.
+
+**Pause, one place back, one place forward,** also with the space bar and the arrow keys,
+from the first press until the end. Going back takes back what was counted, coloured and
+dotted, at once; the globe follows 0.26 seconds later, so several quick presses are one
+turn. The panel has one line: these, the year, the speed. On a phone everything else goes
+away while it plays.
+
 **The journey (D-224).** *Play the journey* goes through the streams in their order and
 stops where the country changes (`arrivalsOf` in `wordlib.js`, `site/journey.js`, loaded
 with the first press). At each stop the picture of the stream stands on the country, a line
-comes from the one before, the colours of the countries grow with the day, and a card says
-country, day and whether it is new. One second a stop, two in a new country, the same in
+comes from the one before, the colours of the countries grow with the day, and a text says
+where it is. One second a stop, two in a new country, the same in
 every year; a slider goes from 3 seconds down to 0.2 while it plays. The globe turns only to
 a country more than 4,700 km from its middle, because a globe that turns at every stop makes
 people sick. Three pictures at most stand on it. With less motion there are no pictures and
-no turning, only the card and the colours. At the end it says how many countries and
+no turning, only the text and the colours. At the end it says how many countries and
 arrivals. A stream that is not on the site, or whose place still waits (`place_delay_days`),
 is no stop: the page has only what the export wrote.
+
+**The journey of a trip (D-252, T-213).** With a trip open the same panel plays its days
+(`site/roadtrip.js`; `site/playbar.js` has the panel for both). Each day draws its own road,
+in the order of the day numbers, and the picture of its stream travels at the end of it;
+then it stands there for a moment. A usual day takes 1.2 paces to ride and 0.9 to stand, a
+long one up to 2.5 times as long. The map stays near enough to see one day and moves only so
+fast that people can follow. The bar counts the kilometres, and at the end they are those of
+the page of the trip. A trip whose places were only marked has dashed lines and counts days.
+The arrows go one day back or forward, and the roads go back, too. An open day is where it
+begins. The day that rides is lit in the list. The roads are those that the site has anyway,
+cut at both ends (D-107); a trip without a road has no panel. The number of a day is the one
+in the collection, which the operator took from the titles: a day of rest has none.
+
+**The settings of the map (D-251, T-214).** A button in the lower left corner, on a phone at
+the upper right, opens a small box: the background, the colours, whether a year plays from
+town to town or by countries only, and whether the globe turns by itself. What does not
+belong to the view is not in it. The browser keeps each choice. Beside it only the two
+buttons for near and far and the one for the whole globe are left, and the speed stays with
+the play button, since it is used while something plays.
+
+**Icons (D-250, T-216).** A button or a link that does or opens something has an icon before
+its words, never instead of them: 24 drawings of the project's own in `site/icons.js`, lines
+in the colour of the text. Links inside a sentence and in long lists have none. Every link
+to the map has the globe as its icon and says "map" (D-255): the menu and the title of the
+page do, too. "Globe" is the ball on it, which somebody turns or taps. A link to YouTube,
+Twitch or Kick has the sign of that place everywhere, also in lists. A test fails for a
+name without a drawing, for a drawing that nobody uses, and for two scripts of a page that
+declare the same name.
+
+**What it is made with (D-254, T-218).** `[site.made_with]` holds a name and the places of
+its code, `github` and `zabagit`. The bottom of every page says "Made with NAME" and has the
+sign of each place as a link, GitHub first. The places are a list in `preview.py`, and a
+test holds it against the drawings in `site/icons.js`. An export without the setting has no
+such line.
 
 **The numbers of everything (T-040, D-208).** They stand on `year.html` below the years,
 from `stats.json`: a strip (streams, hours live, countries, words said, kilometres on
@@ -2988,7 +3079,7 @@ was made without the full-text index knows only the first two kinds.
 ### Corrections from home (T-119, D-235, D-240) `[built 2026-12-31]`
 
 Who knows where a stream was is seldom the one who has the archive. "Where was it?" is in
-the player for everybody, and in each row of the list of streams for somebody of the team.
+the player and on the page of each stream, for everybody. It is in no list (D-256).
 It asks for the country and its towns, and for a day at a border from when on it was in
 another country. It goes the way of the other corrections (section 27), as a change of the
 kind `where`: the countries with their seconds, the towns, and which countries the page
@@ -3462,6 +3553,13 @@ package is built]`
 Owner, 2026-12-29: somebody else may look after the site one day. They bring their own
 computer, maybe with Windows, and maybe another host. What each of the three needs:
 
+### Every morning by itself (D-244) `[built 2026-12-31]`
+
+`vodlore update` is made for a timer: it asks nothing, goes on where it stopped, and ends
+with an error when somebody has to look. The upload is not part of vodlore, so the timer is
+not either; `docs/MANUAL.md` shows one for systemd.
+
+
 ### The program on another Linux
 
 `uv tool install .` from a checkout, or the Arch package (D-195, `dist/PKGBUILD`). Both need
@@ -3524,35 +3622,59 @@ that easier. The archive moves once, on one day, and the old copy is then only a
 
 A person who only changes pages and code needs no archive: `make demo` makes one.
 
-## 30. Live now (D-218) `[built 2026-12-30: T-177]`
+## 30. Live now (D-218, D-246, D-248) `[built: T-177, T-178, T-211, T-215]`
 
-The pages say that the channel is live, on Twitch or Kick, and since when. The first page
-has one line above the search with a link to each, every page a small badge beside the name
-of the site. YouTube is a task of its own (T-178), since asking it needs a key with a daily
-limit.
+The pages say that the channel is live, on Twitch, Kick or YouTube, and since when. The
+first page has one line above the search with a link to each, every other page a small badge
+beside the name of the site, with the sign of each as its link. Where there is no room for
+three signs the badge is one word, which leads to the line of the first page.
 
 **Visitors ask only the site.** A page that asked Twitch itself would tell Twitch who reads
-the site (D-004). So `src/vodlore/live.py` runs on the server, asks both once a minute and
-writes `live.json`: for each place when it answered, and since when the channel is live. It
-is one file of Python alone, like the program that takes what people send (D-179), it opens
-no port, and `vodlore live setup` writes it with its settings, a unit for systemd and one
-location for nginx. The file lies in `/run`, outside of the site, so an upload never meets
-it.
+the site (D-004). So `src/vodlore/live.py` runs on the server, looks at each place every two
+minutes and writes `live.json`: for each when it could read it, and since when the channel
+is live. It is one file of Python alone, like the program that takes what people send
+(D-179), it opens no port, and `vodlore live setup` writes it with its settings, a unit for
+systemd and one location for nginx. The file lies in `/run`, outside of the site, so an
+upload never meets it.
 
-**What never leaves the program:**
+**It reads the public pages, without a login or a key.** Nobody has to register anything:
 
-- **The title of the stream.** It can name tonight's hotel, and the site hides what is said
-  about hotels (section 15). Neither the file nor the log has it.
-- **The secrets of the two applications.** systemd hands them over as credentials, no
-  message repeats one, and a redirect is not followed. The owner puts them on the server by
-  hand; no session sees them.
+| place | what it reads | what says that the channel is live |
+|---|---|---|
+| Twitch | the page of the channel | the object for search engines has a broadcast of this channel |
+| Kick | what the channel's page asks for, `api/v2/channels/NAME` | `livestream` with `is_live` and its start |
+| YouTube | `@NAME/live`, which is the page of the stream that runs | `liveBroadcastDetails` with its start |
 
-**Not known is not said.** An answer is read like the text of a stranger: 64 KB, 10 seconds,
-the name has to be the one that was asked for, the start has to lie in the last week. After
-an error nothing is written, and the next question comes later each time, up to 15 minutes.
-A page shows nothing when the file is missing, broken or older than three minutes. It takes
-the server's clock from the answer, since a visitor's may be wrong, asks again every two
-minutes, and only while somebody looks.
+It says who it is (`live-now`) and takes the pages packed, 0.4 MB for all three, which is
+about 300 MB a day. The channel at YouTube can be another one than that of the archive;
+none of its videos comes into the archive.
+
+**What never leaves the program: the title of the stream.** It can name tonight's hotel, and
+the site hides what is said about hotels (section 15). Neither the file nor the log has it.
+
+**Not known is not said.** A page is read like the text of a stranger: 4 MB, 20 seconds, no
+other address, the name has to be the one that was asked for, the start has to lie in the
+last week. A page that looks different from what the program knows is no answer, and not
+"not live". What people write into a title stands in these pages with a sign before each
+quote, so it can not look like the words that decide. After an error nothing is written, and
+the next question comes later each time, up to 15 minutes. A page of the site shows nothing
+when the file is missing, broken or older than five minutes. It takes the server's clock
+from the answer, since a visitor's may be wrong, asks again every two minutes, and only
+while somebody looks.
+
+**A place without an answer stays while the same stream runs elsewhere (D-248).** A site
+refuses the server now and then, and its link was gone in the middle of a stream. So a place
+whose last answer was "live" stays in the line as long as another place is live, with a
+fresh answer, and the two began within ten minutes of each other. The page decides this;
+the file of the server says what it always said.
+
+**Each link has the sign of its place and its name (D-248).** The signs stand unchanged, in
+their own colours, 20 pixels high, and only as links to the channel. The shapes are part of
+`site/live.js`, so no page asks another site for them (D-004).
+
+**What can go wrong.** The three sites can change their pages or refuse the server's
+address, and the terms of such sites do not like programs that read them. Then that place is
+missing in the line, and the log says why. The others go on.
 
 **It says when, never where.** That somebody is live is what their channel says to everybody
 at this moment. No place is beside it, and the newest stream on the site is still the one of
@@ -4090,7 +4212,7 @@ the dates of the revision that locked them.
 | D-215 | 2026-12-30 | A command that only reads changes nothing in an archive without a yes, and asks where opening alone would change something. `init --force` in a folder with files is no yes. Extends D-199 | 12 | Security review, 2026-12-30: `status` in somebody else's archive brought the database up to date, also through a link to another program's. Ruled out: a question before every reading command, which is a question that people learn to press away. Against it: an older archive of one's own from another computer asks at `status` already |
 | D-216 | 2026-12-30 | A push of the public copy needs no stamp of the security review. It goes out when the owner says so and all tests have passed; the review reads this program when the owner asks for it. Changes D-181 | 2 | Owner, 2026-12-30. Six reads found and closed what they found, the last two were low and none could be reached from a site. Ruled out: waiting for the stamp, which needs parts of other projects that are not finished. Against it: a later change of the two programs for the server is read by nobody but its author and the tests |
 | D-217 | 2026-12-30 | A streamer came back to a town when a stream somewhere else lies between two in it, or more than 30 days. Another country counts as somewhere else also when its town is not known. Changes D-196 | 15 | Owner, 2026-12-30, after a security review: two nights in a town with one elsewhere between them are two visits, and most likely one bed. Against it: a day trip counts too, so on the practice archive 44 more streams keep their minutes for good, 2,399 of 2,831. Ruled out: only nights elsewhere, since no stream says where somebody slept; fewer days than 30, which does not see a visit of two days |
-| D-218 | 2026-12-30 | A program on the server asks Twitch and Kick once a minute whether the channel is live, and the pages read its answer from a small file of the site: that it is live, since when, and a link. Never the title | 30 | Owner, 2026-12-30: the pages should say that the streamer is live, from YouTube, Twitch and Kick, others later. Against it: one more program and two secrets on the server. Ruled out: the visitor's browser asks (D-004); an embedded player, for the same reason; asking at each export, which is hours old; the title, which can name a hotel |
+| D-218 | 2026-12-30 | (the public pages every two minutes since D-246) A program on the server asks Twitch and Kick once a minute whether the channel is live, and the pages read its answer from a small file of the site: that it is live, since when, and a link. Never the title | 30 | Owner, 2026-12-30: the pages should say that the streamer is live, from YouTube, Twitch and Kick, others later. Against it: one more program and two secrets on the server. Ruled out: the visitor's browser asks (D-004); an embedded player, for the same reason; asking at each export, which is hours old; the title, which can name a hotel |
 | D-219 | 2026-12-30 | A map on the site is named after its content: `<name>.<8 letters of its sha256>.pmtiles`. One that is there already and is the same keeps its name | 20 | The project of the server, 2026-12-30, measured with a map that was replaced under an open page: the picture was missing and nothing said so. A dot stands before the sum, since a trip's slug can end in eight letters of its own but has no dot. Against it: the old file stays on the server until somebody removes it. Ruled out: new names for all maps at once, 1.7 GB to upload for nothing; a number that counts up, which a lost database would start again |
 | D-220 | 2026-12-30 | The page of the years says how much of all time since the first stream was live: a share, its months as columns against a whole month, days in a row, the longest pause, words on a day, and saves it as a picture | 17 | Owner, 2026-12-30, asked for the hours of a life that were live, and for numbers such as words on a day. A stream counts on every day that it ran, or a stream of eight days would be one day and a pause of seven. Against it: a share of time says something about a person, so the box is only on the page of the years, and says "in this archive", since streams that are gone are not counted. Ruled out: "hours until today", which would grow on a site that nobody updates |
 | D-221 | 2026-12-30 | A database with a trigger, a view or a virtual table that is not word for word in the schema of this program, or with a column that is computed from others, is not opened, whoever said yes to it. Extends D-199 | 12 | Security review, 2026-12-30: a trigger runs with the first write, so the paths and addresses that the question showed can be others a moment later; a computed column does the same (found the same day, journal 0167). Ruled out: to name it in the question, since nobody can judge what such a text does; `PRAGMA trusted_schema`, which only forbids functions. Costs: who added a view of their own takes it out, and the message says how |
@@ -4116,6 +4238,20 @@ the dates of the revision that locked them.
 | D-241 | 2026-12-31 | Every title and every time of the site leads to a page of that stream: its video, what is known about it, and all that was said, running along; YouTube is one link there | 17, 33 | Owner, 2026-12-31, who missed what another tool of theirs has for each video. Ruled out: a larger player on each page, which has no address to share; and all chapters in one file, almost 1 MB for one stream. Against it: YouTube is one press further away, and a whole day can be read at once, which makes a hotel that the filter missed easier to find |
 | D-242 | 2026-12-31 | A press on the large picture of the game shows it across the whole window | 17 | Owner, 2026-12-31, who used the zoom of the browser while playing. Ruled out: a larger panel, which takes the room of the globe; and larger files, which YouTube does not give without a login. Against it: the pictures have 320 x 180 points and look soft at that size |
 | D-243 | 2026-12-31 | The page of a stream shows up to six pictures from all over it, one of each part, beside those of its places; the game never asks with them | 33 | Owner, 2026-12-31. Ruled out: frames cut out of the video, which YouTube refuses without a login; and these pictures in the game, because most of them show no place. Against it: nobody looks at all of them before they are on the site |
+| D-244 | 2026-12-31 | On the owner's computer a timer gets the new streams at seven every morning, makes the site and uploads it; a run that stops uploads nothing and shows a notification | 29 | Owner, 2026-12-31. Ruled out: a timer inside of the package, because the upload belongs to one owner; cron, which does not make up for a morning on which the computer was off. Against it: what stands half finished on the desk goes out, too |
+| D-245 | 2026-12-31 | (without a key since D-246) "Live now" asks YouTube, too: with a key of Google, once a minute, two questions of one unit each, and without the title. The channel that is live is named on its own and nothing else of it is read | 30 | Owner, 2026-12-31. Ruled out: the search of YouTube (100 questions a day); reading its public page (135 KB a minute, breaks with each change of the page, and servers are often refused there); a link to YouTube whenever Twitch or Kick is live, since nobody would know whether it is true. Against it: Google wants that visitors agree to a privacy policy, and the site has no such window (D-004), so the key can be taken away |
+| D-246 | 2026-12-31 | "Live now" reads the public pages of Twitch, Kick and YouTube every two minutes, without a login, a registration or a key | 30 | Owner, 2026-12-31. Twitch wants an identity card before it lets somebody register an application. Ruled out: the logins of applications and the key of D-218 and D-245, which are gone from the code. Against it: a site can change its page or refuse the server's address, and their terms do not like programs that read them; then that place is missing and the others go on |
+| D-247 | 2026-12-31 | The globe shows one year alone, chosen in one field, and its journey goes from town to town; the slider "by the end of" is gone, and so is the footer in the panel of the map | 17 | Owner, 2026-12-31, after two globes by fans: the page of a year led to a globe with all countries. Ruled out: a slider with two ends for two dates, since a year does the same with one press; a button for each year, eleven for a choice that is made once; a card above the globe with all of it, since eyes go from it to the picture and back; a line of the year to drag, whose stops are too near to each other to hit. Against it: the order of the towns within one stream is a guess, and an old address with `y=` now means that year alone |
+| D-248 | 2026-12-31 | "Live now" keeps a place that gives no answer while the same stream (a start within ten minutes) is live at another place, and each link has the sign of its place beside the name | 30 | Owner, 2026-12-31: the link to YouTube was missing in the middle of a stream. Ruled out: a longer patience for every place, which would say "live" long after the end; signs without names, which not everybody knows. YouTube allows its sign as a link to a channel, unchanged and at least 20 pixels high; for the two others no page with such a rule was found. Against it: when a stream ends at one place alone and that place gives no answer, its link stays until the others end; and a company can ask to take its sign away |
+| D-249 | 2026-12-31 | `vodlore --help` is one screen of everyday commands, `--help all` has every command in groups, and there is a manual page; one table and the parser make all three | 10 | Owner, 2026-12-31: the list of 36 commands in one block helped nobody. Ruled out: a manual page written by hand, which is wrong after the next option; a program that makes manual pages, one more dependency for 100 lines. Against it: the manual page is a file in the repo that has to be written again with `make man` after each change of an option; a test says so |
+| D-250 | 2026-12-31 | Buttons and links that do or open something have an icon before their words; 24 own drawings in one file, no icon font and no download | 17 | Owner, 2026-12-31: another project of theirs has it on nearly every button. Ruled out: icons without words, which have to be learned; a set from the web, one more licence for 24 small shapes. Against it: on a screen below 1,340 pixels the page names lose theirs while the channel is live, since there is no room |
+| D-251 | 2026-12-31 | One button opens a box with the settings of the map: background, colours, stops of a year, turning | 17 | Owner, 2026-12-31, after a draft with their own data. Ruled out: the speed in the box, since it is used while something plays. Against it: "Most visited" is one press further away |
+| D-252 | 2026-12-31 | A trip plays on the map day by day: each day draws its road, and the picture of its stream travels along | 17 | Owner, 2026-12-31, after a draft with two of their trips. Ruled out: a day number for a day without a stream, since the titles of the streams count without it and chapters say the same number; a film of all roads at once, which shows no day. Against it: trips without a road have nothing to play yet |
+| D-253 | 2026-12-31 | The badge "Live now" has a link to each place that is live, by its sign, and the first page has only its line | 30 | Owner, 2026-12-31: the badge led to one place while the line below had three. Ruled out: a menu that opens, one more press than a sign; both on the first page, since they say the same. Against it: below 840 pixels it is one word and leads to the first page, so a phone needs two presses |
+| D-254 | 2026-12-31 | The operator can write "Made with NAME" to the bottom of every page, with the sign of each place that has its code; nothing says it without the setting, so D-003 holds | 17 | Owner, 2026-12-31: their site should lead to the program. Ruled out: the line on every site, which D-003 and D-125 rule out; a link of their own (D-147), a long text for two places. Against it: the repo explains which words hide a minute, and the line leads the viewers there; those minutes stay hidden all the same |
+| D-255 | 2026-12-31 | Every link to the map page says "map"; "globe" is only the ball on it | 17 | Owner, 2026-12-31: two words for one page. Ruled out: "globe" everywhere, since a trip with its roads is a flat map, and a browser without WebGL or a site without countries has no globe |
+| D-256 | 2026-12-31 | "Where was it?" is in no list any more; it stands on the page of a stream and in the player | 20 | Owner, 2026-12-31: in each row it was in the way of the team, on a line of its own beside the chapters. Ruled out: only the drawing without words, which D-250 rules out. Changes the place that D-235 gave it. Against it: one press more for whoever corrects many streams |
+| D-257 | 2026-12-31 | The lists of words, streams and countries can be ordered: by day, by place from east to west, by how often or how long; a second press turns the order around | 17 | Owner, 2026-12-31: words from the newest to the oldest was the only order. Ruled out: a drop-down, which hides that there is a choice; the time zone as the order, since China is one zone; one long list by place, which needs all moments of a frequent word at once (49 MB for the largest). Against it: a word that is said everywhere mostly shows where most streams were |
 
 ## Benchmarks by id (LIVING, append only)
 One row per recorded benchmark, oldest first (rule 16 of the standard). Cited `B-n` in

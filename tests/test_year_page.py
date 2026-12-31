@@ -655,13 +655,12 @@ def test_the_large_picture_of_the_next_card_is_asked_for_in_advance_and_no_other
         page.keyboard.press("ArrowRight")
     page.wait_for_load_state("networkidle")
     assert asked() == [], "the next one is the map"
-    with page.expect_request("**/large/*.jpg"):
+    with page.expect_request(f"**/large/{ids['march000001']}.jpg"), page.expect_request(f"**/large/{ids['march000003']}.jpg"):
         page.keyboard.press("ArrowRight")                            # the map: next are the new countries
-    page.wait_for_load_state("networkidle")
     assert sorted(asked()) == sorted(f"{ids[y]}.jpg" for y in ("march000001", "march000003")), "one of each new country"
-    page.keyboard.press("ArrowRight")
-    page.wait_for_load_state("networkidle")
-    assert f"{ids['march000002']}.jpg" in asked() and page.locator(".back").count() == 0, "March is not there yet"
+    with page.expect_request(f"**/large/{ids['march000002']}.jpg"):
+        page.keyboard.press("ArrowRight")
+    assert page.locator(".back").count() == 0, "March is not there yet"
 
 
 def test_a_large_picture_that_does_not_come_leaves_the_small_one(page, year_site):  # noqa: F811

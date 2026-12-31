@@ -199,7 +199,7 @@ function openChange(asked, opener, host) {
   const QUIET = straight ? say("Today it says: {where}.", { where: whereWords(asked.now.parts, asked.now.towns, asked.now.names) || say("nothing") }) : features.send === true ? say("Nothing is sent yet. It stays in this browser until you send it.") : say("Nothing is sent. It stays in this browser until you save it.");
   const told = elem("span", "side-meta", QUIET), row = elem("div", "change-row");
   told.setAttribute("role", "status");
-  const yes = elem("button", "go", straight ? say("Send it") : say("Keep this suggestion")), no = elem("button", "", say("Leave it"));
+  const yes = iconed(elem("button", "go", straight ? say("Send it") : say("Keep this suggestion")), straight ? "send" : "mark"), no = elem("button", "", say("Leave it"));
   no.type = "button";
   row.append(yes, no, told);
   form.append(row);

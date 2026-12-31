@@ -2,6 +2,8 @@
 and four places where one thing lay over another."""
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -10,7 +12,7 @@ from tests.test_browser import altered, assert_clean, browser, goto, page, told_
 from tests.test_year_page import opened, year_site  # noqa: F401
 from vodlore import archive, export, preview, report
 
-PAGES = ("index.html", "words.html", "map.html", "year.html", "trip.html", "moments.html", "guess.html", "help.html", "news.html")
+PAGES = ("index.html", "words.html", "year.html", "trip.html", "moments.html", "guess.html", "help.html", "news.html")
 LINE = {"en": "Unofficial, made by a fan. Should something go away? Tell Sam.",
         "ko": "\ube44\uacf5\uc2dd \ud32c \uc0ac\uc774\ud2b8\uc785\ub2c8\ub2e4. \uc9c0\uc6cc\uc57c \ud560 \uac83\uc774 \uc788\uc73c\uba74 Sam\uc5d0\uac8c \uc54c\ub824 \uc8fc\uc138\uc694."}
 OVER = """([one, other]) => { const [a, b] = [one, other].map((q) => document.querySelector(q).getBoundingClientRect());
@@ -51,6 +53,17 @@ def test_a_page_of_the_streamer_is_an_address_with_a_name(more, says):
     preview.names({"streamer": "Mara", "streamer_page": "https://example.org/mara"})
 
 
+@pytest.mark.parametrize("wrong, says", [
+    ("a program", "a part of its own"), ({}, "one name"), ({"name": " x"}, "one name"), ({"name": "x", "gitlab": "https://example.org"}, "knows name, github and zabagit"),
+    ({"name": "x", "github": "http://example.org"}, "begins with https://"), ({"name": "x", "zabagit": "javascript:alert(1)"}, "begins with https://")])
+def test_what_the_site_is_made_with_is_a_name_and_addresses(wrong, says):
+    with pytest.raises(SystemExit, match=says):
+        preview.names({"made_with": wrong})
+    preview.names({"made_with": {"name": "a program", "github": "https://github.com/example/program"}})
+    signs = Path("site/icons.js").read_text(encoding="utf-8").split("const PLACE_SIGNS = {")[1]
+    assert all(re.search(rf"^  {place}: '", signs, re.M) for place in preview.CODE_AT)
+
+
 def test_the_example_of_the_settings_is_a_name():
     line = next(x for x in archive.CONFIG_TEMPLATE.splitlines() if x.startswith("# made_by"))
     assert "\"Sam\"" in line and LINE["en"] in line
@@ -89,6 +102,21 @@ def test_every_page_says_whom_to_tell(page, told_site, lang):  # noqa: F811
         foot = page.locator("#site-footer")
         foot.get_by_text(LINE[lang]).wait_for(state="visible")
         assert foot.locator("p").all_inner_texts() == ["My <b>archive</b>", LINE[lang]], path
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("lang, line, names", [("en", "Made with a program", ["a program on GitHub", "a program on code.example.org"]), ("ko", "a program(\uc73c)\ub85c \ub9cc\ub4e4\uc5c8\uc2b5\ub2c8\ub2e4", ["GitHub\uc758 a program", "code.example.org\uc758 a program"])])
+def test_what_it_is_made_with_has_a_sign_for_each_place(page, told_site, lang, line, names):  # noqa: F811
+    """GitHub stands first, where people report faults, however the file sorts them; each sign says its place to a mouse and to a screen reader."""
+    speak(page, lang)
+    at = {"zabagit": "https://code.example.org/program/", "github": "https://github.com/example/program"}
+    meta_with(page, told_site, made_by="Sam", made_with={"name": "a program"} | at)
+    for path in PAGES:
+        goto(page, told_site, path)
+        page.locator("#made-with").wait_for()
+        assert page.inner_text("#made-with").strip() == line and page.locator("#site-footer > p").last.get_attribute("id") == "made-with", path
+        links = page.locator("#made-with a").evaluate_all("(all) => all.map((a) => [a.href, a.title, a.getAttribute('aria-label'), a.rel, a.querySelectorAll('svg').length, a.getBoundingClientRect().height >= 28])")
+        assert links == [[href, name, name, "noopener noreferrer", 1, True] for href, name in zip([at["github"], at["zabagit"]], names, strict=True)], path
 
 
 @pytest.mark.browser

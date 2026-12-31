@@ -5,7 +5,7 @@
 #
 # Built from this checkout: `make build`, or `make install`, which asks for your password.
 pkgname=vodlore
-pkgver=0.6.0dev5
+pkgver=0.6.0dev16
 pkgrel=1
 pkgdesc="Makes a searchable website out of a streamer's YouTube archive (vibecoded)"
 arch=('any')
@@ -31,14 +31,15 @@ build() {
 check() {
   cd "$srcdir/$pkgname-$pkgver"
   # Each test makes its own archive in a folder of its own and asks no server but its own. The browser tests are not
-  # run here: they need the system Chromium and a machine that nobody measures on. test_public_sync and
-  # test_package ask this repository, not the package. The desk starts vodlore as an installed program, so it is installed, anew each run.
+  # run here: they need the system Chromium and a machine that nobody measures on. test_public_sync, test_package and
+  # test_forerunner ask this repository and its neighbour, not the package. Of pytest's plugins only xdist is loaded: each
+  # other one that is installed here says something of its own. The desk starts vodlore as an installed program, so it is installed, anew each run.
   if python -c "import pytest, xdist" 2>/dev/null; then
     local testenv
     testenv=$(mktemp -d "$PWD/testenv.XXXXXX")
     python -m venv --without-pip --system-site-packages "$testenv"
     "$testenv/bin/python" -m installer wheels/*.whl
-    "$testenv/bin/python" -m pytest -q -p no:cacheprovider -n auto --maxprocesses 8 --dist worksteal --ignore=tests/test_{public_sync,package}.py
+    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$testenv/bin/python" -m pytest -q -p xdist -p no:cacheprovider -n auto --maxprocesses 8 --dist worksteal --ignore=tests/test_{public_sync,package,forerunner}.py
   else
     echo "pytest or pytest-xdist not installed, skipping check()"
   fi
@@ -49,4 +50,5 @@ package() {
   python -m installer --destdir="$pkgdir" wheels/*.whl
   install -Dm644 LICENSE-EXCEPTION site/vendor/LICENSES.txt -t "$pkgdir/usr/share/licenses/$pkgname/"
   install -Dm644 docs/MANUAL.md docs/TUTORIAL.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 docs/vodlore.1 -t "$pkgdir/usr/share/man/man1/"
 }

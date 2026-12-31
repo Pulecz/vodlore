@@ -230,7 +230,7 @@ def test_where_next_beside_the_globe(page, arch):  # noqa: F811
         page.mouse.click(*on_screen(page, 126.8, 40.2))
         page.locator(".place").wait_for()
         assert page.locator(".place a").count() == 0 and "map.html" in page.url
-        page.locator("#year").fill("0")
+        page.select_option("#year-pick", index=1)
         assert box.count() == 0, "what is left is a matter of today"
         goto(page, site, "country.html?c=KP")
         page.get_by_placeholder("the name of a country").fill("korea")

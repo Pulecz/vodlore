@@ -89,7 +89,7 @@ const LEAD_S = 0.4;         // a line is the current one a little before its fir
       a.append(" ", elem("span", "", what));
       return a;
     }));
-    at("stream-do").append(...[v.yt && !v.rm && watchLink(v, start, "button", say("Open on YouTube")), ...(canPlay ? placeLinks(v, start) : []), whereButton(v, () => at("stream-about"))].filter(Boolean));
+    at("stream-do").append(...[v.yt && !v.rm && signed(watchLink(v, start, "button", say("Open on YouTube")), "youtube"), ...(canPlay ? placeLinks(v, start) : []), whereButton(v, () => at("stream-about"))].filter(Boolean));
     if (canPlay) at("stream-note").textContent = say("Plays from YouTube, which sees your visit.");
   }
 

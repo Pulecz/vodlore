@@ -2,7 +2,7 @@
 // countries visited (countries.js).
 // The map library is in vendor/, the tile files are read by globe.js: everything comes from this host.
 // The lists, the switches and the years lie on the map; on a phone they are a sheet at its lower end (D-207).
-// URL params (?c= trip slug, &d= day, &q= a word said on it; ?v=trips; ?v=countries, &y= year, &by=streams) are the permalink
+// URL params (?c= trip slug, &d= day, &q= a word said on it; ?v=trips; ?v=countries, &y= year, &by=streams, &o= order) are the permalink
 // API - never rename them.
 "use strict";
 
@@ -45,10 +45,12 @@ const TURN = 4;         // degrees a second when the globe turns
   const said = new Map();     // video id -> [[seconds, word], ...]
 
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const countries = meta.countries ? mountCountries({ videos, css, year: params.get("y"), most: params.get("by") === "streams", far: () => farZoom(),
+  const player = mountPlaybar({ play: byId("play-years"), back: byId("step-back"), on: byId("step-on"), speed: byId("speed"), arrival: byId("arrival") });
+  let riding = false;           // the journey of the open trip is on the map
+  const countries = meta.countries ? mountCountries({ videos, player, css, year: params.get("y"), most: params.get("by") === "streams", order: params.get("o"), far: () => farZoom(),
     onYear: (y) => { countriesUrl(y); tellPull(); }, onPlay: () => { if (globe) globe.stop(); if (popup) popup.remove(); },
-    boxes: { side: byId("days"), bar: byId("years"), play: byId("play-years"), slider: byId("year"), at: byId("year-at"), said: byId("year-said"),
-      passedKey: byId("passed-key"), most: byId("most"), legend: byId("country-legend"), heat: byId("heat"), save: byId("heat-save"), speed: byId("speed"), arrival: byId("arrival"), photo: () => photo } }) : null;
+    boxes: { side: byId("days"), bar: byId("years"), pick: byId("year-pick"), colours: byId("colours"), stops: byId("stops"), freshKey: byId("fresh-key"), leftKey: byId("left-key"),
+      passedKey: byId("passed-key"), most: byId("most"), legend: byId("country-legend"), heat: byId("heat"), save: byId("heat-save"), arrival: byId("arrival"), photo: () => photo } }) : null;
   if (view === "countries") await countries.load();
   const words = mountWordMap({ meta, videos, css, names: (t) => places.get(t), onAsk: (text) => { query = text; address(); lookFor(); },
     onDay: (d) => {
@@ -68,6 +70,7 @@ const TURN = 4;         // degrees a second when the globe turns
   const globe = map && mountTurning();
   let paintBackground = () => {};
   if (map && photo !== null) mountBackground();
+  mountSettings();
   byId("guess-key").hidden = !trips.some((t) => t.guess);
   byId("route-key").hidden = trips.length > 0 && trips.every((t) => t.guess && t.guess.length === Object.keys(t.days).length);
   if (countries && trips.length) mountViews();
@@ -180,6 +183,7 @@ const TURN = 4;         // degrees a second when the globe turns
   }
 
   function lineOpacity() {
+    if (riding) return ["case", ["!=", ["get", "trip"], trip.slug], 0.15, 0.3];
     return trip ? ["case", ["!=", ["get", "trip"], trip.slug], 0.35,
       ...(day ? [["!=", ["get", "day"], day], 0.45] : []), 1] : 1;
   }
@@ -254,7 +258,11 @@ const TURN = 4;         // degrees a second when the globe turns
       keepClear(m);
       if (aim && view === "trips") fit(aim, false);
     });
-    m.on("style.load", () => { if (view === "countries") countries.paint(m); });
+    m.on("style.load", () => {
+      if (view === "countries") countries.paint(m);
+      else if (riding) redraw();
+      player.again();
+    });
     for (const layer of ["moment", "place", "said", "route", "guess", "start", "country"]) {
       m.on("mouseenter", layer, () => { m.getCanvas().style.cursor = "pointer"; });
       m.on("mouseleave", layer, () => { m.getCanvas().style.cursor = ""; });
@@ -391,8 +399,12 @@ const TURN = 4;         // degrees a second when the globe turns
   function showParts() {
     const world = view === "countries";
     byId("legend").hidden = world || map === null;
-    byId("country-legend").hidden = byId("years").hidden = !world || map === null;
-    byId("most").hidden = !world || map === null;
+    byId("country-legend").hidden = !world || map === null;
+    byId("years").hidden = map === null || !world && !trip;
+    byId("year-pick").hidden = !world;
+    byId("trip-says").hidden = world;
+    byId("settings").hidden = map === null;
+    for (const id of ["colours", "stops"]) byId(id).parentElement.classList.toggle("not-here", !world);
     byId("globe").hidden = world;                     // "Turn the globe" shows the whole of it
     document.body.classList.toggle("of-trips", !world);
     for (const b of byId("view").children) b.setAttribute("aria-pressed", String(b.dataset.to === view));
@@ -407,7 +419,8 @@ const TURN = 4;         // degrees a second when the globe turns
         if (popup) popup.remove();
         if (b.dataset.to === "countries") {
           try { await countries.load(); } catch (e) { note(say("the countries did not load: {what}", { what: e.message })); return; }
-        } else countries.leave();
+        }
+        player.owner(null);
         view = b.dataset.to;
         if (photo !== null) photo = wantsPhoto();
         paintBackground();
@@ -428,16 +441,18 @@ const TURN = 4;         // degrees a second when the globe turns
     const p = new URLSearchParams({ v: "countries" });
     if (year) p.set("y", year);
     if (countries.most()) p.set("by", "streams");
+    if (countries.order()) p.set("o", countries.order());
     history.replaceState(null, "", `?${p}`);
   }
 
   function openCountries() {
+    player.owner(countries.journey);
     countriesUrl(countries.year());
     countries.side();
     tellPull();
     if (!map) return;
     if (map.getZoom() > farZoom() + 0.5) map.jumpTo({ zoom: farZoom() });
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) globe.start();
+    if (localStorage.getItem("map-turns") !== "off" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) globe.start();
   }
 
   function credit() {
@@ -455,7 +470,7 @@ const TURN = 4;         // degrees a second when the globe turns
   // Map or Satellite; the choice is remembered, like the theme.
   function mountBackground() {
     const box = byId("background");
-    box.hidden = false;
+    box.parentElement.hidden = false;
     const paint = paintBackground = () => {
       document.body.classList.toggle("on-photo", photo);
       for (const b of box.children) {
@@ -478,13 +493,9 @@ const TURN = 4;         // degrees a second when the globe turns
   // The globe turns until somebody touches it, and stands still by itself on a computer that
   // draws fewer than 30 frames a second.
   function mountTurning() {
-    const button = byId("turn");
+    const buttons = [...byId("turn").children];
     let run = 0, waits = false;               // the turn that is on; 0 = it stands still
-    const paint = () => {
-      button.setAttribute("aria-pressed", String(run > 0));
-      button.setAttribute("aria-label", say(run ? "Stop turning" : "Turn the globe"));
-      button.title = button.getAttribute("aria-label");
-    };
+    const paint = () => { for (const b of buttons) b.setAttribute("aria-pressed", String((b.dataset.to === "on") === run > 0)); };
     function stop() {
       if (!run) return;
       run = 0;
@@ -512,9 +523,11 @@ const TURN = 4;         // degrees a second when the globe turns
       } else if (map.loaded()) go();
       else map.once("idle", go);
     }
-    button.addEventListener("click", () => {
-      if (countries) countries.stop();              // the journey turns the globe itself
-      if (run) stop(); else start();
+    for (const b of buttons) b.addEventListener("click", () => {
+      localStorage.setItem("map-turns", b.dataset.to);
+      player.pause();                               // the journey turns the globe itself
+      stop();
+      if (b.dataset.to === "on") start();
     });
     for (const e of ["mousedown", "touchstart", "wheel"]) {
       map.getCanvasContainer().addEventListener(e, stop, { passive: true });
@@ -522,6 +535,58 @@ const TURN = 4;         // degrees a second when the globe turns
     map.getCanvas().addEventListener("keydown", stop);
     paint();
     return { start, stop, wait: (on) => { waits = on; } };
+  }
+
+  // The button in the corner and its small box: what is set once and then left alone (D-251).
+  function mountSettings() {
+    const button = byId("gear"), box = byId("settings-box");
+    const open = (on) => { box.hidden = !on; button.setAttribute("aria-expanded", String(on)); };
+    button.title = button.getAttribute("aria-label");
+    button.addEventListener("click", () => open(box.hidden));
+    document.addEventListener("pointerdown", (e) => { if (!box.hidden && !byId("settings").contains(e.target)) open(false); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || box.hidden) return;
+      const inside = box.contains(document.activeElement);
+      open(false);
+      if (inside) button.focus();
+    });
+  }
+
+  // What the panel plays while a trip is open: its days, one after the other (roadtrip.js).
+  function roadOf(t) {
+    const quiet = (on) => {
+      riding = on;
+      if (!on) showDay(null);
+      redraw();
+    };
+    let towns = [];
+    // the panel lies on the map too, and the bar with the kilometres
+    const room = () => {
+      const under = covered(), all = byId("map").getBoundingClientRect();
+      return { ...under, top: Math.max(under.top, 56), bottom: Math.max(under.bottom, all.bottom - byId("years").getBoundingClientRect().top) };
+    };
+    return { does: word("Play this trip"), files: ["journey.js", "roadtrip.js"],
+      onStart() { if (globe) globe.stop(); if (popup) popup.remove(); },
+      async ready() {
+        [{ towns = [] } = {}] = await Promise.all([meta.countries ? loadData("places.json", {}) : {}, loadFull(t)]);
+      },
+      make({ pace, onEnd }) {
+        const from = day;
+        day = null;
+        address();
+        words.mark(null);
+        quiet(true);
+        return roadtripOf({ map, box: byId("arrival"), trip: t, days: full.has(t) ? fineDays(t.days, full.get(t).features) : t.days, from, towns, videos, css, pace, room, onDay: showDay, onEnd });
+      },
+      onEnd() { quiet(false); fit(t.bbox, true); },
+      onLeave() { quiet(false); } };
+  }
+
+  // The list goes with the journey, but not under somebody's hands.
+  function showDay(d) {
+    const side = byId("days"), pane = byId("pane"), it = side.querySelector(`[data-day="${d}"]`);
+    for (const b of side.querySelectorAll(".day")) b.classList.toggle("now", b === it);
+    if (it && !pane.matches(":hover") && !pane.contains(document.activeElement)) pane.scrollTo({ top: it.offsetTop - side.offsetTop, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }
 
   // Put the current trip and day on the map. The style may still be loading: a source that
@@ -533,7 +598,8 @@ const TURN = 4;         // degrees a second when the globe turns
     put("places", dots());
     put("said", words.collect());
     for (const { id, paint } of words.layers()) if (map.getLayer(id)) for (const [k, v] of Object.entries(paint)) map.setPaintProperty(id, k, v);
-    for (const id of ["place", "moment"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", words.any() ? "none" : "visible");
+    for (const id of ["place", "moment"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", words.any() || riding ? "none" : "visible");
+    for (const id of ["start", "names"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", riding ? "none" : "visible");
     byId("said-key").hidden = !words.any();
     byId("said-key").lastElementChild.textContent = say("said here: {word}", { word: words.asked() });
     for (const id of ["moment-key", "place-key"]) byId(id).hidden = words.any();
@@ -552,7 +618,11 @@ const TURN = 4;         // degrees a second when the globe turns
 
   async function open(t, d, animate = true) {
     const other = t !== trip || !words.asked() && query;
+    player.owner(null);
     [trip, day] = [t, d];
+    showParts();
+    byId("trip-says").textContent = trip ? trip.title : "";
+    if (trip && map) player.owner(roadOf(trip));
     tellPull();
     if (animate) pullSheet(false);           // somebody chose it, and wants to see it
     if (globe) globe.stop();
@@ -612,7 +682,7 @@ const TURN = 4;         // degrees a second when the globe turns
       box.appendChild(elem("div", "place-video", [streamName(v).name, v.date && longDay(v.date)].filter(Boolean).join(" - ")));
       const links = elem("div", "place-links");
       links.append(videoLink(v, t, "", say("Open at {time}", { time: fmtTs(t) })), playButton(v, t, p.name, true));
-      const words = elem("button", "link", say("Words said here"));
+      const words = iconed(elem("button", "link", say("Words said here")), "speech");
       words.type = "button";
       const text = elem("p", "place-said");
       text.hidden = true;
@@ -687,7 +757,7 @@ const TURN = 4;         // degrees a second when the globe turns
     facts.append(elem("span", "", trip.facts.dates), elem("span", "", trip.facts.meta));
     head.append(elem("h2", "", trip.title), facts);
     if (meta.recap) {
-      const more = elem("a", "", say("This trip in numbers"));
+      const more = iconed(elem("a", "", say("This trip in numbers")), "chart");
       more.href = `trip.html?c=${encodeURIComponent(trip.slug)}`;
       head.append(more);
     }

@@ -3,6 +3,8 @@
 "use strict";
 
 const ROWS = 50;        // list rows shown at once; "Show more" adds as many again
+const ORDERS = [["", word("Newest first"), "old", word("Oldest first")], ["east", word("East to west"), "west", word("West to east")],
+  ["long", word("Longest first"), "short", word("Shortest first")]];
 const STARTS = 3;       // moments for somebody new
 const TYPING_MS = 250;  // a pause in typing before the index is asked
 const HITS = 5;         // matching chapters shown per stream before "Show more"
@@ -17,11 +19,11 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
   const chaptersOf = new Map(titlesArr.map(([id, chs]) => [String(id), chs]));
   mountPage(meta, "", collections);
   // --- facet state (URL params are the permalink API: y (a year, a month as 2024-03 or a day),
-  // c, p, l, w (a week of the calendar, 2024-9); the title stays local)
+  // c, p, l, w (a week of the calendar, 2024-9), o (the order); the title stays local)
   const params = new URLSearchParams(location.search);
   const state = { y: params.get("y") || "", c: params.get("c") || "", l: params.get("l") || "",
     p: params.get("p") || "", title: "",
-    week: /^\d{4}-\d{1,2}$/.test(params.get("w") || "") ? params.get("w") : null, shown: 0 };
+    week: /^\d{4}-\d{1,2}$/.test(params.get("w") || "") ? params.get("w") : null, shown: 0, o: "" };
   const home = document.getElementById("home");
   const filtered = () => Boolean(state.y || state.c || state.p || state.l || state.title || state.week);
   // Something is asked for: the list comes up, and what greets a visitor goes.
@@ -84,6 +86,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     fl.appendChild(new Option(`${langName(l)} (${l})`, l));
   }
   fl.value = state.l;
+  state.o = orderButtons(document.getElementById("order"), ORDERS.filter(([o]) => o !== "east" || inPlace.size), params.get("o") || "", (o) => { state.o = o; sync(); });
   hideIdle(fc, 1);
   hideIdle(fl, 2);
 
@@ -110,6 +113,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     if (state.p) p.set("p", state.p);
     if (state.l) p.set("l", state.l);
     if (state.week) p.set("w", state.week);
+    if (state.o) p.set("o", state.o);
     history.replaceState(null, "", p.size ? `?${p}` : location.pathname + (document.documentElement.dataset.first ? "#home" : ""));
     state.shown = firstRows();
     const before = home.classList.contains("asked");
@@ -156,7 +160,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       ? say("{n} on the map - click one to filter the list", { n: routed.length }) : say("click one to filter the list")));
     box.appendChild(head);
     if (routed.length) {
-      const open = elem("a", "", say("Open the map"));
+      const open = iconed(elem("a", "", say("Open the map")), "globe");
       open.href = chosen && chosen.days ? `map.html?c=${encodeURIComponent(chosen.slug)}` : meta.countries ? "map.html?v=trips" : "map.html";
       head.appendChild(open);
       const near = chosen && chosen.days;
@@ -307,7 +311,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
         (v.date && `${yearOf(v)}-${weekOf(v.date)}` === state.week))
       .filter(([id, v]) => !pat || titleHit(v, pat) ||
         chapterHits(id, pat).length)
-      .sort(([, a], [, b]) => (b.date || "").localeCompare(a.date || ""));
+      .sort(inOrder());
 
     for (const f of [fy, fc, fp, fl, ft]) f.classList.toggle("on", f.value !== "");
     for (const b of document.querySelectorAll(".hm-cell[data-week]")) {
@@ -322,8 +326,8 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     document.getElementById("f-count").textContent =
       [pat && !entries.length ? say("No title and no chapter has it.") : pat ? plural(entries.length, "video has it in the title or a chapter", "videos have it in the title or a chapter")
         : filtered() ? say("{n} of {all}", { n: entries.length, all: plural(all, absent ? "stream" : "video") })
-          : absent ? say("{videos} and {streams} without one, the newest first", { videos: plural(all - absent, "video"), streams: plural(absent, "stream") })
-            : plural(all, "video, the newest first", "videos, the newest first"),
+          : absent ? say("{videos} and {streams} without one", { videos: plural(all - absent, "video"), streams: plural(absent, "stream") })
+            : plural(all, "video"),
         state.week ? say("week from {day}", { day: longDay(weekStart(...state.week.split("-").map(Number))) }) : ""].filter(Boolean).join(", ");
     const land = document.getElementById("to-country");
     land.hidden = !state.p;
@@ -340,14 +344,26 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
 
     renderTrips();
     const list = document.getElementById("videos");
-    list.textContent = "";
-    for (const [id, v] of entries.slice(0, state.shown)) list.appendChild(videoRow(id, v, pat));
+    const more = document.getElementById("more"), step = oneColumn.matches ? PHONE_STEP : ROWS;
+    list.textContent = more.textContent = "";
+    document.getElementById("order").hidden = entries.length < 2;
+    document.getElementById("order").classList.toggle("on", state.o !== "");
+    if (state.o === "east" || state.o === "west") {
+      partList(list, more, byPlace(entries.map(([id]) => [Number(id), 1]), noted, videos, state.o === "west").map(({ code, n, ids }) => ({
+        name: code ? inPlace.get(code).name : say("place not known"), told: plural(n, "stream"), draw(own, rest) {
+          let shown = 0;
+          const grow = () => {
+            for (const [id, , at] of ids.slice(shown, shown + step)) own.append(videoRow(String(id), videos[id], pat, at && at.town));
+            shown += step;
+            showMore(rest, ids.length - shown, step, grow);
+          };
+          grow();
+        } })));
+    } else for (const [id, v] of entries.slice(0, state.shown)) list.appendChild(videoRow(id, v, pat));
     const none = document.getElementById("none");
     none.hidden = entries.length > 0 || Boolean(pat);        // the line above the list says it
     none.textContent = say(all ? "No stream fits these filters." : "No streams here yet.");
-    const step = oneColumn.matches ? PHONE_STEP : ROWS;
-    showMore(document.getElementById("more"), entries.length - state.shown, step,
-      () => { state.shown += step; render(); });
+    if (state.o !== "east" && state.o !== "west") showMore(more, entries.length - state.shown, step, () => { state.shown += step; render(); });
   }
 
   // --- beside the search: the countries that were visited, on a small map that opens the globe (T-126, D-211) ---
@@ -358,7 +374,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     const line = elem("span", "way-line");
     line.append(elem("b", "", fmtN(n)), elem("span", "", goal ? say("of {n} countries visited", { n: fmtN(goal) }) : say(n === 1 ? "country visited" : "countries visited")));
     if (goal) line.append(goalBar(n, goal));
-    line.append(elem("span", "go", say("Open the globe")));
+    line.append(iconed(elem("span", "go", say("Open the map")), "globe"));
     box.append(line);
     box.hidden = false;
   }
@@ -502,6 +518,12 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     return elem("div", "no-pic");
   }
 
+  // By day, or by length; what has none of it stands at the end either way.
+  function inOrder() {
+    const of = state.o === "long" || state.o === "short" ? (v) => v.dur || 0 : (v) => v.date || "", turn = state.o === "old" || state.o === "short" ? -1 : 1;
+    return ([, a], [, b]) => !of(a) - !of(b) || turn * ((of(b) > of(a)) - (of(b) < of(a))) || (b.date || "").localeCompare(a.date || "");
+  }
+
   // Where the Words page lists every place of a text, with the filters that are on.
   function saidAt(text) {
     const p = new URLSearchParams({ q: text });
@@ -544,7 +566,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
   }
 
   // Picture, title, then the day, the chapters and the trip in one line.
-  function videoRow(id, v, pat) {
+  function videoRow(id, v, pat, town = "") {
     const li = elem("li", "stream");
     const text = elem("div", "stream-text"), line = elem("div", "stream-line");
     if (meta.pictures) li.append(streamPicture(id, v));
@@ -553,6 +575,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     li.append(text);
     line.append(elem("span", "when", v.date || say("undated")));
     if (part) line.append(elem("span", "nth", say("part {n}", { n: part })));
+    if (town) line.append(elem("span", "nth", town));
     if (!v.yt && !v.at) line.append(elem("span", "none", say("no video")));
     line.append(...placeLinks(v, 0));
     if (!meta.pictures && v.dur) line.append(elem("span", "", fmtTs(v.dur)));
@@ -560,7 +583,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     const below = elem("div", "stream-chapters");       // the matching ones, or all after a press
     if (hits.length) below.append(...chapterList(v, hits, pat));
     if (chapters.length) {
-      const b = elem("button", "n-chapters", plural(chapters.length, "chapter"));
+      const b = iconed(elem("button", "n-chapters", plural(chapters.length, "chapter")), "list");
       b.type = "button";
       b.setAttribute("aria-expanded", "false");
       b.addEventListener("click", () => {
@@ -571,7 +594,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       });
       line.append(b);
     }
-    line.append(...onTrip(id, chosenTrip()), kept("team", false) ? whereButton(v, () => text) : "");       // the team corrects it from the list
+    line.append(...onTrip(id, chosenTrip()));
     if (id === newest && !filtered()) line.append(playButton(v, 0, title || v.date, true));
     li.append(below);
     return li;

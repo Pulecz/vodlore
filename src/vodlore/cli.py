@@ -2,16 +2,17 @@
 
 Archive lifecycle: init, discover, fetch, ingest, index, export, update, serve,
 status, videos, todo, check; DB-backed search + super (M2/M4). `subs` stays a
-flat file-conversion utility. Nothing imports this module.
+flat file-conversion utility. The help is usage.py's; only that and the tests
+import this module.
 """
 
-import argparse, sys, time
+import sys, time
 from pathlib import Path
 
-from . import __version__, archive, collections as collections_mod, db
+from . import archive, collections as collections_mod, db
 from . import export as export_mod, fetch as fetch_mod, geo, indexer, ingest as ingest_mod
 from . import clips, compare, edits, frames, listen, live_setup, moments, nights, pictures, places, reading, recordings, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, tokens, translate, twitch
-from . import happened, recap, sending, settle, trust, ui
+from . import happened, recap, sending, settle, trust, ui, usage
 
 
 def cmd_super(args):
@@ -430,11 +431,9 @@ def cmd_trust(args):
 READS = {cmd_init, cmd_subs, cmd_search, cmd_status, cmd_videos, cmd_todo, cmd_check, cmd_serve, cmd_takeout_suggest, cmd_trust}
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog="vodlore")
-    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    ap.add_argument("-C", metavar="DIR", dest="chdir",
-                    help="run as if started in DIR (the archive root)")
+def parser():
+    """All commands with their options. What the help says about each stands in usage.py."""
+    ap = usage.parser()
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     i = sub.add_parser("init", help="create a new archive (config + SQLite store + data dirs)")
@@ -636,7 +635,7 @@ def main(argv=None):
     ry = rcsub.add_parser("sync", help="tell the server who is on the team, take what they said yes to; `update` does it, too")
     ry.set_defaults(func=cmd_receive_sync)
 
-    lv = sub.add_parser("live", help="the pages say when the channel is live now: the program for your server that asks Twitch and Kick")
+    lv = sub.add_parser("live", help="the pages say when the channel is live now: the program for your server that looks at Twitch, Kick and YouTube")
     lvsub = lv.add_subparsers(dest="lvcmd", required=True)
     ls = lvsub.add_parser("setup", help="write the program and its settings into data/sending/")
     ls.add_argument("--site", required=True, metavar="URL", help="the address of the site, https://.../")
@@ -769,6 +768,13 @@ def main(argv=None):
     tt.add_argument("--forget", action="store_true", help="take that back")
     tt.set_defaults(func=cmd_trust)
 
+    return usage.described(ap)
+
+
+def main(argv=None):
+    ap = parser()
+    if not (sys.argv[1:] if argv is None else argv):
+        ap.exit(2, usage.text(ap))
     args = ap.parse_args(argv)
     with archive.private(), ui.plain_output():
         if args.func not in READS or getattr(args, "lan", False):       # to everybody in the house goes what a link in it leads to

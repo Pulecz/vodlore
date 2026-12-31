@@ -33,7 +33,7 @@ def test_what_it_needs_is_what_the_program_needs():
 def test_every_file_it_installs_is_there():
     body = RECIPE[RECIPE.index("package() {"):]
     files = [f for line in re.findall(r"install -Dm644 (.*) -t ", body) for f in line.split()]
-    assert len(files) == 4 and all((REPO / f).is_file() for f in files)
+    assert len(files) == 5 and all((REPO / f).is_file() for f in files)
 
 
 def test_the_folder_of_the_package_is_no_part_of_the_repo():

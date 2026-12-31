@@ -7,6 +7,7 @@ and stays there. This one starts with the public copy.
 ## Index (newest first)
 | # | Date | Title | Commits | Decisions |
 |---|---|---|---|---|
+| 0021 | 2026-12-31 | A trip that plays, and lists that turn around | this commit | D-244 to D-257 |
 | 0020 | 2026-12-31 | A page for each stream, and a team that can be taken back | this commit | D-238 to D-243 |
 | 0019 | 2026-12-30 | The game on a phone, also with large text, and the exact place comes after the countries | this commit | D-237 |
 | 0018 | 2026-12-30 | One question at a time, days at a border, and a game by distance | this commit | D-227 to D-236 |

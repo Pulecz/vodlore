@@ -86,6 +86,14 @@ def world():
     return {code: best[code][1:] for code in sorted(best)}
 
 
+def middle(code):
+    """The longitude in the middle of a country's largest outline: where it stands from east to west when no town of it is known (D-257)."""
+    boxes = [(min(p[0] for p in ring), min(p[1] for p in ring), max(p[0] for p in ring), max(p[1] for p in ring))
+             for c, _, _, rings, _ in _shapes() if c == code for ring in rings]
+    w, _, e, _ = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+    return round((w + e) / 2, 1)
+
+
 def outlines(codes=None):
     """The shapes as GeoJSON for the globe: `c` the code, empty for one that is not in `codes`, `n` the name. The outlines have no
     holes; a country that lies inside another (Lesotho) is cut out of it here, or its colour
@@ -538,7 +546,8 @@ def build(conn, waiting=()):
     `waiting` are videos too young for their place to be told (D-107). `sure`: checks.sure_until,
     so a first visit is one only before that day (D-159). `told`: how many streams have a country,
     and of how many. `towns`: [code, name, latitude, longitude, [video ids]] of what a person said (D-164), without
-    those that are hidden (takeout.shut_towns). `parts`: {video id: [[second, code], ...]} of a stream that crossed a border (D-232)."""
+    those that are hidden (takeout.shut_towns). `parts`: {video id: [[second, code], ...]} of a stream that crossed a border (D-232).
+    `lon`: {code: longitude} of the countries without such a town (D-257)."""
     seen = {}
     for vid, code, kind in conn.execute(
             "SELECT p.video_id, p.country, p.kind FROM visits p JOIN videos v ON v.id=p.video_id "
@@ -555,7 +564,8 @@ def build(conn, waiting=()):
         if vid not in waiting and not shut(*town[1:]):
             towns.setdefault(tuple(town), []).append(vid)
     cross = {str(vid): [[t, code] for t, code in rows] for vid, rows in parts(conn).items() if vid in told}
-    return ({"parts": cross} if cross else {}) | ({"towns": [[*town, vids] for town, vids in towns.items()]} if towns else {}) | {
+    alone = {code: middle(code) for code in sorted(seen.keys() - {town[0] for town in towns})}
+    return ({"parts": cross} if cross else {}) | ({"lon": alone} if alone else {}) | ({"towns": [[*town, vids] for town, vids in towns.items()]} if towns else {}) | {
             "countries": [[code, name, continent, int(code in UN),
                            *(seen.get(code, {}).get(k, []) for k in KINDS)]
                           for code, (name, continent) in world().items()],

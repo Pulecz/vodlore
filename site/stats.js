@@ -21,7 +21,7 @@ async function allNumbers(meta, videos, trips, counters, placed) {
   sum(fmtN(stats.streams), say("streams"), streamsNote(stats));
   sum(hours(stats.hours), say("live"), stats.hours ? say("{h} h {m} min per stream", { h: Math.floor(each), m: Math.floor(each % 1 * 60) }) : "");
   if (placed.countries) {
-    sum(fmtN(meta.countries), say("countries"), pageLink("map.html?v=countries", say("on the globe")),
+    sum(fmtN(meta.countries), say("countries"), iconed(pageLink("map.html?v=countries", say("on the map")), "globe"),
       told[0] < told[1] && `, ${say("{n} of {all} videos have a country so far", { n: fmtN(told[0]), all: fmtN(told[1]) })}`);
   }
   if (stats.words) sum(bigN(stats.words), say("words said"), say("{n} different ones", { n: fmtN(stats.different) }));

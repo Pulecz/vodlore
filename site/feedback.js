@@ -29,7 +29,7 @@ let feedbackBox = null;
 function openFeedback(button, draft) {
   if (feedbackBox) return feedbackBox.hidden ? feedbackBox.show_() : feedbackBox.close_();
   const box = feedbackBox = elem("section", "panel"), form = elem("form", "change-form"), told = toldLine(), who_ = elem("p", "side-meta");
-  const label = elem("label", "", say("What is wrong, what is missing, what do you like?")), text = elem("textarea"), row = elem("div", "change-row"), go = elem("button", "go", say("Send"));
+  const label = elem("label", "", say("What is wrong, what is missing, what do you like?")), text = elem("textarea"), row = elem("div", "change-row"), go = iconed(elem("button", "go", say("Send")), "send");
   const trap = elem("input");
   let who = null, page = draft ? draft.page : pageNow();
   box.id = "feedback-box";

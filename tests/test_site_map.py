@@ -85,8 +85,9 @@ def test_the_groups_of_the_site_map(page, year_site):  # noqa: F811
     nav.wait_for()
     assert "Which country is this?" not in nav.inner_text()
     goto(page, year_site, "map.html")
-    nav.wait_for()
-    assert "How this site works" in nav.inner_text() and "Streams" not in nav.inner_text(), "beside the map is room for the last group only"
+    page.locator("#days .land-head").wait_for()
+    assert page.locator("footer").count() == 0 and nav.count() == 0, "the map fills its window (D-247)"
+    assert_clean(page)
 
 
 def test_the_streams_have_the_address_of_their_tab(page, year_site):  # noqa: F811

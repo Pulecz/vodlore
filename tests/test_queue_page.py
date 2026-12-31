@@ -18,6 +18,7 @@ from tests.test_browser import (  # noqa: F401  (fixtures)
     page,
     photo_site,
     pixel,
+    setting,
     told_site,
 )
 
@@ -174,7 +175,7 @@ def test_a_map_gets_its_tiles_after_a_wait(page, photo_site):  # noqa: F811
     full = Full(page, lambda url, before: url.endswith(".pmtiles") and before < 2)
     goto(page, photo_site, "map.html?c=trip1")
     page.locator("#days h2").wait_for()
-    page.get_by_role("button", name="Satellite").click()
+    setting(page, "Satellite")
     page.locator("#queue").wait_for()
     page.wait_for_function("queue.refused === 0 && !queue.until && !queue.running")
     map_ready(page)
@@ -202,7 +203,7 @@ def test_a_server_without_ranges_is_named_and_not_read_whole(page, photo_site): 
     page.route("**/*.pmtiles", lambda r: r.fulfill(status=200, body=b"x" * 40_000, content_type="application/octet-stream"))
     goto(page, photo_site, "map.html?c=trip1")
     page.locator("#days h2").wait_for()
-    page.get_by_role("button", name="Satellite").click()
+    setting(page, "Satellite")
     page.wait_for_function("queue.running === 0")
     said = page.evaluate("new QueuedTiles(DATA + 'tiles/x.pmtiles').getBytes(0, 16384).catch((e) => e.message)")
     assert said == "the web server sends whole files only, no ranges"
@@ -228,7 +229,7 @@ def test_a_map_that_was_replaced_under_an_open_page_is_drawn_again(page, photo_s
     page.route("**/*.pmtiles", lambda route: piece(route, old, '"old"'))
     goto(page, photo_site, "map.html?c=trip1")
     page.locator("#days h2").wait_for()
-    page.get_by_role("button", name="Satellite").click()
+    setting(page, "Satellite")
     page.wait_for_function("document.getElementById('map').map.getLayer('photo')")
     map_ready(page)
     assert pixel(page, *on_screen(page, 16.05, 48.12)) == (20, 140, 60)

@@ -255,14 +255,15 @@ let known = { meta: {}, collections: {} };      // for what is loaded later: sug
 // shows only when some trip has a route to draw or a country is known.
 function mountPage(meta, page, collections) {
   features = meta.features || {};
+  for (const el of document.querySelectorAll("[data-icon]")) iconed(el, el.dataset.icon);
   known = { meta, collections };
   document.getElementById("nav-moments").hidden = !meta.moments && !keptList().items.length;
   const tab = document.getElementById("nav-trips");
   tab.hidden = !meta.recap;                        // "Series" for a channel that does not travel
-  tab.textContent = say(Object.values(collections).some((c) => c.kind === "trip") ? "Trips" : "Series");
+  tab.lastChild.data = say(Object.values(collections).some((c) => c.kind === "trip") ? "Trips" : "Series");
   document.getElementById("nav-years").hidden = !meta.years;
   if (features.send === true && kept("team", false)) {                     // who was here as one of the team once, in this browser: send.js
-    const team = pageLink("team.html", say("Team"));
+    const team = iconed(pageLink("team.html", say("Team")), "people");
     if (document.getElementById("team-page")) team.setAttribute("aria-current", "page");
     document.querySelector("header nav").append(" ", team);
   }
@@ -272,13 +273,7 @@ function mountPage(meta, page, collections) {
   const title = meta.site.title || say("Archive");
   document.title = page ? `${say(page)} — ${title}` : title;
   document.getElementById("site-title").textContent = title;
-  const footer = document.getElementById("site-footer"), who = meta.site.made_by, own = document.getElementById("elsewhere");
-  const theirs = (meta.from || []).map(([name, href]) => Object.assign(elem("a", "", name), { href, target: "_blank", rel: "noopener" }));
-  const thanks = elem("p");
-  if (theirs.length) thanks.append(...sayParts("Streams that YouTube does not have, and many towns: from {name}. Thank you!", { name: theirs[0] }));
-  footer.replaceChildren(siteMap(meta, collections, own ? [...own.children] : []), ...(theirs.length ? [thanks] : []), ...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go away? Tell {name}.", { name: who })]
-    .filter(Boolean).map((line) => elem("p", "", line)));
-  footer.hidden = false;
+  mountFooter(meta, collections);
   mountThemeToggle(document.getElementById("theme-toggle"));
   if (features.random !== false && (meta.moments || meta.chapters)) mountRandom(meta);
   if (features.feedback === true) mountFeedback();
@@ -287,11 +282,36 @@ function mountPage(meta, page, collections) {
   if (features.send === true && new URLSearchParams(location.search).has("login")) (typeof loginFailed === "function" ? Promise.resolve() : loadLater("send.js")).then(() => loginFailed());
 }
 
+// The map fills its page and has none.
+function mountFooter(meta, collections) {
+  const footer = document.getElementById("site-footer"), who = meta.site.made_by, own = document.getElementById("elsewhere");
+  if (!footer) return;
+  const theirs = (meta.from || []).map(([name, href]) => Object.assign(elem("a", "", name), { href, target: "_blank", rel: "noopener" }));
+  const thanks = elem("p");
+  if (theirs.length) thanks.append(...sayParts("Streams that YouTube does not have, and many towns: from {name}. Thank you!", { name: theirs[0] }));
+  footer.replaceChildren(siteMap(meta, collections, own ? [...own.children] : []), ...(theirs.length ? [thanks] : []), ...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go away? Tell {name}.", { name: who })]
+    .filter(Boolean).map((line) => elem("p", "", line)), ...(meta.site.made_with ? [madeWith(meta.site.made_with)] : []));
+  footer.hidden = false;
+}
+
+// "Made with NAME", and the sign of each place that has its code (D-254); only where the operator wrote it into the settings.
+function madeWith({ name, ...at }) {
+  const line = elem("p", "", say("Made with {name}", { name }));
+  line.id = "made-with";
+  for (const place of ["github", "zabagit"].filter((p) => at[p])) {        // GitHub first: people report faults there
+    const href = at[place], a = Object.assign(elem("a"), { href, target: "_blank", rel: "noopener noreferrer", title: say("{name} on {place}", { name, place: place === "github" ? "GitHub" : new URL(href).host }) });
+    a.setAttribute("aria-label", a.title);
+    a.append(signOf(place));
+    line.append(a);
+  }
+  return line;
+}
+
 // The bottom of every page: what this archive has, in groups, and how it works (D-212). `own`: the operator's links.
-// Beside the map is room for the last group only. The list of streams has the address of its tab, which is another one where the globe opens first.
+// The list of streams has the address of its tab, which is another one where the globe opens first.
 function siteMap(meta, collections, own) {
   const some = Object.values(collections), nav = elem("nav", "site-map"), help = [["help.html", say("How this site works")], meta.news && ["news.html", say("What's new")], features.send === true && meta.countries && ["country.html?idea", say("Send an idea")], meta.feed && [meta.feed, say("New streams as a feed")], features.send === true && ["team.html", say("For the team")]];
-  const groups = document.body.classList.contains("map-page") ? [["", help]] : [
+  const groups = [
     [say("Find"), [[document.querySelector("header nav a").getAttribute("href"), say("Streams")], ["words.html", say("Words")], meta.moments && ["moments.html", say("Moments")]]],
     [say("Places"), [meta.countries && ["map.html?v=countries", say("The countries")], some.some((c) => c.has_geo) && ["map.html?v=trips", say("Trips on the map")],
       meta.recap && ["trip.html", say(some.some((c) => c.kind === "trip") ? "Trips" : "Series")]]],
@@ -466,9 +486,9 @@ function placeLink(v, place, t = 0) {
 // "Twitch" and "Kick (subscribers)" as links, for the line below a title and for the player.
 function placeLinks(v, t) {
   return [["twitch", say("Twitch")], ["kick", v.at && v.at.kick && v.at.kick[2] ? say("Kick (subscribers)") : say("Kick")]].filter(([place]) => v.at && v.at[place]).map(([place, name]) => {
-    const a = elem("a", "place", name);
+    const a = elem("a", "at-place", name);
     Object.assign(a, { href: placeLink(v, place, t), target: "_blank", rel: "noopener" });
-    return a;
+    return signed(a, place);
   });
 }
 
@@ -747,7 +767,7 @@ function mountRandom(meta) {
     const box = openBox("Random moment", say("Random moment"), b);
     const text = elem("div", "card-text");
     const foot = elem("div", "card-foot");
-    const again = elem("button", "", say("Another one"));
+    const again = iconed(elem("button", "", say("Another one")), "again");
     again.type = "button";
     again.addEventListener("click", () => b.click());
     const shown = v.pic || m.at, more = [v.date && longDay(v.date), streamName(v).name].filter(Boolean).join(" - ");
@@ -909,7 +929,7 @@ function openPlayer(v, t, title, opener, more = {}) {
     `?autoplay=1&start=${Math.floor(t || 0)}`;
   const foot = elem("div", "player-foot");
   foot.append(elem("span", "", say("Plays from YouTube, which sees your visit.")),
-    videoLink(v, t, "", say("The whole stream")), watchLink(v, t, "", say("Open on YouTube")), ...placeLinks(v, t), ...playerButtons(v, t, title, more));
+    videoLink(v, t, "", say("The whole stream")), signed(watchLink(v, t, "", say("Open on YouTube")), "youtube"), ...placeLinks(v, t), ...playerButtons(v, t, title, more));
   box.append(frame, foot);
 }
 
@@ -976,12 +996,79 @@ function shuffled(list) {
 
 // Put a "Show N more" button into `box`, or empty it when nothing is left. A second
 // click while the first still loads does nothing; keyboard focus stays on the button.
+const PARTS = 100;       // of a list in parts, before "Show more": all countries of somebody who has seen many
+
+// The order of a list (D-257): a button for each, and a second press on the one that is on turns it around. `choices`: [[key, words, the key
+// of the other way round, its words], ...]. The key "" is the order without a word in the address. -> the key that is on.
+function orderButtons(box, choices, asked, onPick) {
+  let now = choices.some(([one, , other]) => asked === one || asked === other) ? asked : "";
+  const draw = () => box.replaceChildren(...choices.map(([one, words, other, turned]) => {
+    const on = now === one || now === other, b = elem("button", "", say(now === other ? turned : words));
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(on));
+    if (on) {
+      iconed(b, "swap");
+      b.title = say(now === other ? words : turned);          // what a second press gives
+    }
+    b.addEventListener("click", () => {
+      now = now === one ? other : one;
+      draw();
+      box.querySelector("[aria-pressed=true]").focus();
+      onPick(now);
+    });
+    return b;
+  }));
+  draw();
+  return now;
+}
+
+// A long list in parts: each has a heading with its number and opens with a press, the first one is open. `parts`: [{name, told, draw(list,
+// more)}]. `after` is told when the box below the list was drawn anew.
+async function partList(list, more, parts, after = () => {}) {
+  let shown = 0;
+  function part({ name, told, draw }) {
+    const li = elem("li", "part"), head = elem("button", "part-head"), own = elem("ol", "rows"), rest = elem("div", "more");
+    let drawn = false;
+    head.type = "button";
+    head.append(elem("span", "", name), elem("span", "side-meta", told));
+    iconed(head, "down");
+    li.open = async (yes) => {
+      head.setAttribute("aria-expanded", String(yes));
+      own.hidden = rest.hidden = !yes;
+      if (yes && !drawn) {
+        drawn = true;
+        try {
+          await draw(own, rest);
+        } catch (e) {
+          drawn = false;                  // the next press tries again
+          rest.textContent = e.message;
+        }
+      }
+    };
+    head.addEventListener("click", () => li.open(head.getAttribute("aria-expanded") !== "true"));
+    li.append(head, own, rest);
+    return li;
+  }
+  async function grow() {
+    const some = parts.slice(shown, shown + PARTS).map(part), first = !shown;
+    list.append(...some);
+    shown += some.length;
+    showMore(more, parts.length - shown, PARTS, grow);
+    after();
+    for (const [i, li] of some.entries()) if (i || !first) li.open(false);
+    if (first && some.length) await some[0].open(true);
+  }
+  list.textContent = "";
+  await grow();
+}
+
 function showMore(box, left, step, onClick, label = "") {
   const focused = box.contains(document.activeElement);
   box.textContent = "";
   if (left <= 0) return;
   const b = elem("button", "", label || (left > step ? say("Show {n} more of {all}", { n: step, all: left })
     : say("Show {n} more", { n: left })));
+  iconed(b, "down");
   b.type = "button";
   let busy = false;
   b.addEventListener("click", () => {
