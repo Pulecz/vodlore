@@ -5,6 +5,9 @@
 const bigN = (n) => (language !== "en" && n >= 1e4 ? new Intl.NumberFormat(LANGUAGES[language].locale, { notation: "compact", maximumFractionDigits: 1 }).format(n)
   : n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e4 ? `${Math.round(n / 1e3)} k` : fmtN(n));
 
+// 3.9K over a bar as narrow as three letters.
+const shortN = (n) => (n < 1e3 ? fmtN(Math.round(n)) : new Intl.NumberFormat(LANGUAGES[language].locale, { notation: "compact", minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n));
+
 // A panel with a heading and an empty place for its content: {box, plot}.
 function statBox(title, note) {
   const box = elem("section", "panel stat-box");

@@ -7,11 +7,15 @@ const NEXT = 6;           // wanted countries shown at once
 const LISTED = 8;         // visited countries before "Show all"
 const ORDERS = [["", word("Most streams"), "few", word("Fewest streams")], ["east", word("East to west"), "west", word("West to east")],
   ["last", word("Last visited"), "long-ago", word("Longest ago")], ["name", word("A to Z"), "name-back", word("Z to A")]];
+const SEEN = [ORDERS[0], ["seen", word("Most seen"), "unseen", word("Least seen")], ...ORDERS.slice(1)];      // the orders of the list under "Really seen"
+const RIDE_NAMES = { plane: word("By plane"), train: word("By train"), bus: word("By bus"), car: word("By car or taxi"), scooter: word("By scooter or motorbike"), bike: word("By bike"), boat: word("By boat") };
+const AROUND_KM = 40075;
+const TOLD = 3;           // streams of a town on its card
 const CONTINENTS = [word("Asia"), word("Europe"), word("Africa"), word("North America"), word("South America"), word("Oceania"), word("Antarctica")];
 
 // -> {load(), sources(), layers(photo), paint(map), click(features), tip(features), page(features), side(), short(), ...}.
 // `boxes`: the page's elements this view fills. `onYear` is told when the year or the order of the list changes.
-function mountCountries({ videos, boxes, player, css, year, most: shaded, order, far, onYear, onPlay }) {
+function mountCountries({ videos, meta, boxes, player, css, year, by, near: pedantic, went: wanted, order, far, onYear, onPlay }) {
   const nameOf = countryNamer();
   let data = null, shapes = null;     // places.json and countries.geojson
   let told = [0, 0], sure, goal, own, next, of;  // how many streams have a country, of how many; before which day all are checked;
@@ -23,7 +27,11 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
   let lonOf = null;                   // where a country stands from east to west (D-257)
   let years = [];
   let now = "";                       // the day the journey is at (journey.js)
-  let most = shaded;                  // "Most visited": each country from cold to hot, by its number of streams
+  let most = by === "streams";        // "Most visited": each country from cold to hot, by its number of streams
+  let drawn = by === "marker";        // "Really seen": a black and white world, painted only where the streamer was (marker.js)
+  let marker = null, paintLand = null;      // marker.json, and what makes the shapes
+  let dotted = null, inked = null;    // which towns and which land the map shows now
+  let travel = null;                  // the flights and rides (travel.js), once somebody asked for them
   let painted = null;                 // the map the states were set on last
   let ahead = false, asked = "", whole = false, numbersOpen = false;      // the pane: what is left, the field, the whole list, its numbers
 
@@ -36,6 +44,9 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
       .filter((y) => y !== "undated").sort();
     for (let y = Number(seen[0]); y <= Number(seen[seen.length - 1]); y++) years.push(String(y));
     if (!years.includes(only)) only = null;
+    if (drawn) await loadMarker();
+    const first = wanted.filter((kind) => (meta.travel || {})[kind]);
+    if (first.length) await loadTravel(first);
     lonOf = eastward(places).lonOf;
     boxes.passedKey.hidden = !data.some((c) => c[5].length);
     others();
@@ -54,29 +65,50 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
     other = new Set(only ? [...before, ...been(String(Number(only) + 1), null)] : []);
   }
 
+  async function loadMarker() {
+    if (marker) return;
+    const [found] = await Promise.all([loadData("marker.json"), loadLater("marker.js")]);
+    marker = found;
+    paintLand = mountMarker(shapes);
+  }
+
   // --- on the globe ----------------------------------------------------------------
 
   function sources() {
-    return { countries: { type: "geojson", data: shapes } };
+    dotted = inked = null;
+    const none = () => ({ type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    return { countries: { type: "geojson", data: shapes }, town: none(), marker: none() };
   }
 
   // Over the picture the visited ones keep their colours and the others are darkened; on the
   // drawn map the visited ones are tinted.
   function layers(photo, bare) {
+    const fine = drawn && !pedantic ? 0.5 : 1;            // the dots do not cover what the wide marker paints
     const on = ["==", ["feature-state", "is"], "visited"], fresh = ["==", ["feature-state", "fresh"], true];
     return [
       ...(bare ? [{ id: "sea", type: "background", paint: { "background-color": css("--sea") } },
         { id: "ground", type: "fill", source: "countries", paint: { "fill-color": css("--panel") } }] : []),
       { id: "country", type: "fill", source: "countries",
-        paint: most ? { "fill-color": ["match", ["feature-state", "heat"], ...HEAT.flatMap((_, i) => [i + 1, css(`--heat-${i + 1}`)]), css("--space")],
+        paint: drawn ? { "fill-color": css(photo ? "--space" : "--muted"), "fill-opacity": ["case", on, 0, photo ? 0.62 : 0.3] }
+          : most ? { "fill-color": ["match", ["feature-state", "heat"], ...HEAT.flatMap((_, i) => [i + 1, css(`--heat-${i + 1}`)]), css("--space")],
           "fill-opacity": ["case", on, photo ? 0.8 : 0.9, photo ? 0.55 : 0] }
           : photo ? { "fill-color": ["case", fresh, css("--trip"), css("--space")], "fill-opacity": ["case", fresh, 0.35, on, 0, 0.55] }
           : { "fill-color": css("--trip"), "fill-opacity": ["case", fresh, 0.7, on, 0.4, 0] } },
+      { id: "marker", type: "fill", source: "marker", paint: { "fill-color": css("--trip"), "fill-opacity": drawn ? 0.72 : 0, "fill-antialias": false } },
       { id: "border", type: "line", source: "countries",
-        paint: { "line-color": ["case", on, css(most ? "--space" : "--trip"), css("--muted")],
-          "line-width": ["case", on, most ? 0.8 : 1.6, 0.4] } },
+        paint: { "line-color": ["case", on, css(drawn ? (photo ? "--on-space" : "--fg") : most ? "--space" : "--trip"), css("--muted")],
+          "line-width": ["case", on, most || drawn ? 0.8 : 1.6, 0.4] } },
       { id: "passed", type: "line", source: "countries", filter: ["in", ["get", "c"], ["literal", passed()]],
         paint: { "line-color": css(most ? (photo ? "--on-space" : "--fg") : "--trip"), "line-width": 1.4, "line-dasharray": [2, 2] } },
+      // every town that somebody wrote down; from far away small, so that Europe is no heap
+      { id: "town", type: "circle", source: "town", layout: { "circle-sort-key": ["get", "n"] },
+        paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 1, ["*", fine, ["get", "small"]], 6, ["*", 2.4 * fine, ["get", "small"]]],
+          "circle-color": css(photo ? "--on-space" : "--fg"), "circle-stroke-color": css(photo ? "--space" : "--panel"),
+          "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 1, 0.6 * fine, 5, 1.6 * fine] } },
+      { id: "town-name", type: "symbol", source: "town", minzoom: 3.4,
+        layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Medium"], "text-size": 12, "symbol-sort-key": ["-", ["get", "n"]],
+          "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.8 },
+        paint: { "text-color": css(photo ? "--on-space" : "--fg"), "text-halo-color": css(photo ? "--space" : "--panel"), "text-halo-width": 1.4 } },
     ];
   }
 
@@ -113,12 +145,126 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
       lit.set(f.id, state);
       map.setFeatureState({ source: "countries", id: f.id }, { is, fresh, heat });
     }
+    dot(map);
+    ride();
     if (lit.get("way") !== way) map.setFilter("passed", ["in", ["get", "c"], ["literal", passed()]]);
     lit.set("way", way);
   }
 
+  // --- the towns and the marker ------------------------------------------------------
+
+  const shows = (day) => (!only && !now) || inDays(day, only, now || only);
+  const streamsIn = (town) => town[4].filter((id) => videos[id] && shows(videos[id].date || ""));
+
+  // Both follow the year and the journey; what stands there already is not sent again.
+  function dot(map) {
+    const some = towns.map((t, i) => [t, i, streamsIn(t).length]).filter(([, , n]) => n), which = `${some.length} ${only} ${some.reduce((all, [, i, n]) => all + n * (i + 1), 0)}`;
+    if (which !== dotted) {
+      dotted = which;
+      map.getSource("town").setData({ type: "FeatureCollection", features: some.map(([[, name, lat, lon], i, n]) => (
+        { type: "Feature", properties: { i, n, name, small: Math.min(4.2, 1.5 + 0.9 * Math.log10(n)) }, geometry: { type: "Point", coordinates: [lon, lat] } })) });
+      boxes.townKey.hidden = !some.length;
+    }
+    const ink = drawn && marker ? `${which} ${pedantic} ${now}` : "";
+    if (ink === inked) return;
+    inked = ink;
+    map.getSource("marker").setData(ink ? paintLand(inkOf(some), marker.km[pedantic ? 0 : 1]) : { type: "FeatureCollection", features: [] });
+  }
+
+  // Where the marker was, by country: the towns, and generously the ways by land, too.
+  function inkOf(some) {
+    const out = {}, put = (code, lon, lat) => { (out[code] = out[code] || new Map()).set(`${lon} ${lat}`, [lon, lat]); };
+    for (const [[code, , lat, lon]] of some) put(code, lon, lat);
+    if (!pedantic) for (const [code, points] of Object.entries(marker.marks)) for (const [lon, lat, day] of points) if (shows(day)) put(code, lon, lat);
+    return Object.fromEntries(Object.entries(out).map(([code, points]) => [code, [...points.values()]]));
+  }
+
+  // How much of a country was really seen, as people say it; the numbers are of all years.
+  const partOf = (code) => (drawn && marker && !only && marker.seen[code] ? marker.seen[code][pedantic ? 0 : 1] : null);
+
+  function townCard(i) {
+    const [code, name] = towns[i], on = streamsIn(towns[i]).sort((a, b) => (videos[b].date || "").localeCompare(videos[a].date || "") || b - a);
+    const box = elem("div", "place"), head = elem("div", "country-head"), list = elem("ul", "town-streams"), links = elem("div", "card-foot"), all = elem("a", "", say("Show its streams"));
+    const land = nameOf(code, englishOf(code));
+    head.append(elem("span", "place-name", name), elem("span", "side-meta", `${land}, ${plural(on.length, "stream")}`));
+    list.append(...on.slice(0, TOLD).map((id) => { const li = elem("li"); li.append(videoLink(videos[id], 0, "", streamName(videos[id]).name || say("(no title)")), elem("span", "side-meta", videos[id].date || "")); return li; }));
+    all.href = `index.html?${new URLSearchParams({ t: `${code}-${name}`, ...(only && { y: only }) })}`;
+    links.append(iconed(all, "film"), iconed(pageLink(pageOf(code), say("All about {name}", { name: land })), "flag"));
+    box.append(head, list, links);
+    return box;
+  }
+
   // The lines of a tooltip, null at sea.
+  // --- "Travelled by" ---------------------------------------------------------------
+
+  async function loadTravel(kinds) {
+    if (!travel) {
+      const [found] = await Promise.all([loadData("travel.json"), loadLater("travel.js")]);
+      travel = mountTravel({ data: found, videos, css, photo: boxes.photo, shows });
+    }
+    for (const kind of kinds) if (!travel.on.delete(kind)) travel.on.add(kind);
+  }
+
+  let rode = null;                    // what the map shows of it now
+  function ride() {
+    if (!travel || !painted) return;
+    const which = `${only} ${now} ${[...travel.on]} ${boxes.photo()} ${document.documentElement.dataset.theme}`;
+    if (which === rode && painted.getSource("bows")) return;
+    rode = which;
+    travel.draw(painted);
+  }
+
+  // A switch for each kind, above the list of the countries; how often it was, in the chosen year, stands below them.
+  function wentBox() {
+    const kinds = Object.keys(meta.travel || {}), box = elem("div", "went");
+    if (!kinds.length) return "";
+    const draw = (told) => {
+      const row = elem("div", "went-row"), name = elem("div", "side-meta", say("Travelled by")), line = elem("p", "side-meta", told || wentSaid());
+      name.id = "went-name";
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-labelledby", "went-name");
+      line.setAttribute("role", "status");
+      for (const kind of kinds) {
+        const b = iconed(elem("button"), kind);
+        b.type = "button";
+        b.dataset.kind = kind;
+        b.title = say(RIDE_NAMES[kind]);
+        b.setAttribute("aria-label", say(RIDE_NAMES[kind]));
+        b.setAttribute("aria-pressed", String(Boolean(travel && travel.on.has(kind))));
+        b.addEventListener("click", async () => {
+          let bad = "";
+          try { await loadTravel([kind]); } catch (e) { bad = say("Not loaded: {what}", { what: e.message }); }
+          draw(bad);
+          ride();
+          onYear(only);
+          box.querySelector(`[data-kind="${kind}"]`).focus();
+        });
+        row.append(b);
+      }
+      box.replaceChildren(name, row, line);
+    };
+    draw();
+    return box;
+  }
+
+  function wentSaid() {
+    if (!travel || !travel.on.size) return "";
+    const some = [...travel.on].filter((kind) => kind !== "plane").map((kind) => `${say(RIDE_NAMES[kind])}: ${plural(travel.count(kind), "stream")}`), n = travel.count("plane");
+    if (travel.on.has("plane")) some.unshift(`${plural(n, "flight")}${n ? `, ${say("{n} times around the globe", { n: fmtN(Number((travel.km() / AROUND_KM).toFixed(1))) })}` : ""}`);
+    return `${some.join(". ")}.`;
+  }
+
+  const rides = (map) => (travel ? travel.layers(map) : []);
+  const ofTravel = (features, what) => { const f = travel && features.find((x) => x.layer.id === "bow" || x.layer.id.startsWith("ride-")); return f ? travel[what](f) : null; };
+
   function tip(features) {
+    const ridden = ofTravel(features, "tip");
+    if (ridden) return ridden;
+    const at = features.find((x) => x.layer.id === "town");
+    if (at) {
+      const days = streamsIn(towns[at.properties.i]).map((id) => videos[id].date || "").filter(Boolean).sort();
+      return [at.properties.name, nameOf(towns[at.properties.i][0], englishOf(towns[at.properties.i][0])), plural(at.properties.n, "stream"), days.length ? spanOf(days[0], days[days.length - 1]) : ""];
+    }
     const f = features.find((x) => x.layer.id === "country");
     if (!f) return null;
     const r = rows.find((x) => x.code === f.properties.c);
@@ -126,13 +272,15 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
     if (!r.is) return [r.name, say("still to go")];
     if (r.is === "other") return [r.name, say("not this year")];
     if (r.is === "passed") return [r.name, say("only passed through"), plural(r.way, "stream on the way", "streams on the way")];
-    return [r.name, plural(r.n, "stream"), plural(Math.round(r.hours), "hour"), ...(r.fresh ? [say("for the first time")] : []), !r.first ? "" : only ? spanOf(r.first, r.last) : r.first === r.last ? longDay(r.first)
+    const part = partOf(r.code);
+    return [r.name, ...(part === null ? [] : [say("{part} of it really seen", { part: inPercent(part) })]), plural(r.n, "stream"), plural(Math.round(r.hours), "hour"), ...(r.fresh ? [say("for the first time")] : []), !r.first ? "" : only ? spanOf(r.first, r.last) : r.first === r.last ? longDay(r.first)
       : say(isFirst(r) ? "first on {first}, last on {last}" : "found so far: {first} to {last}", { first: longDay(r.first), last: longDay(r.last) })];
   }
 
   const spanOf = (first, last) => (first === last ? longDay(first) : dateSpan(first, last));
 
   const page = (features) => {
+    if (features.some((x) => x.layer.id !== "country")) return "";          // a town opens its card, with the mouse, too
     const f = features.find((x) => x.layer.id === "country");
     return f && f.properties.c ? pageOf(f.properties.c) : "";
   };
@@ -177,8 +325,12 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
     return a;
   }
 
-  // -> the card for the country under a click, or null at sea.
+  // -> the card for the town or the country under a click, or null at sea.
   function click(features) {
+    const ridden = ofTravel(features, "card");
+    if (ridden) return ridden;
+    const at = features.find((x) => x.layer.id === "town");
+    if (at) return townCard(at.properties.i);
     const f = features.find((x) => x.layer.id === "country");
     return f ? card(f.properties.c, f.properties.n) : null;
   }
@@ -209,7 +361,7 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
     const n = rows.filter((r) => r.is === "visited").length, head = elem("div", "land-head"), title = elem("h2", "big-count"), list = elem("div", "lands"), rest = elem("div", "more");
     title.append(elem("b", "", fmtN(n)), elem("span", "", say(n === 1 ? "country in {year}" : "countries in {year}", { year: yearName(only) })));
     head.append(title, pageLink(`year.html?y=${only}`, say("The whole year")));
-    boxes.side.replaceChildren(head, elem("div", "side-meta", newOnes()), findOne(() => fill(list, rest)), orders(list, rest), list, rest, elem("p", "hint", say("Press a country for its page. Drag to turn the globe.")));
+    boxes.side.replaceChildren(head, elem("div", "side-meta", newOnes()), findOne(() => fill(list, rest)), orders(list, rest), wentBox(), list, rest, elem("p", "hint", say("Press a country for its page. Drag to turn the globe.")));
     fill(list, rest);
   }
 
@@ -230,7 +382,7 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
       box.append(line, elem("div", "side-meta", say("{n} of them are found in the streams so far", { n: fmtN(seen.length) })));
     }
     const list = elem("div", "lands"), rest = elem("div", "more");
-    box.append(findOne(() => fill(list, rest)), ...(ahead ? [] : [orders(list, rest)]), list, rest);
+    box.append(findOne(() => fill(list, rest)), ...(ahead ? [] : [orders(list, rest), wentBox()]), list, rest);
     fill(list, rest);
     if (ahead) box.append(...toGo(goal ? goal - n : 0));
     else box.append(elem("p", "hint", say("Press a country for its page. Drag to turn the globe.")), numbers(seen, n));
@@ -255,16 +407,16 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
     const box = elem("div", "orders");
     box.setAttribute("role", "group");
     box.setAttribute("aria-label", say("Order"));
-    order = orderButtons(box, ORDERS, order || "", (o) => { order = o; fill(list, rest); onYear(only); });
+    order = orderButtons(box, drawn && !only ? SEEN : ORDERS, order || "", (o) => { order = o; fill(list, rest); onYear(only); });
     return box;
   }
 
   // What has no place or no day stands at the end either way.
   function inOrder(a, b) {
-    const turn = ["few", "west", "long-ago", "name-back"].includes(order) ? -1 : 1;
+    const turn = ["few", "unseen", "west", "long-ago", "name-back"].includes(order) ? -1 : 1;
     const by = (x, y) => (x === null || x === "") - (y === null || y === "") || turn * ((y > x) - (y < x));
     return (order === "east" || order === "west" ? by(lonOf(a.code), lonOf(b.code)) : order === "last" || order === "long-ago" ? by(a.last, b.last)
-      : order === "name" || order === "name-back" ? turn * a.name.localeCompare(b.name) : by(a.n, b.n)) || a.name.localeCompare(b.name);
+      : order === "name" || order === "name-back" ? turn * a.name.localeCompare(b.name) : order === "seen" || order === "unseen" ? by(partOf(a.code), partOf(b.code)) : by(a.n, b.n)) || a.name.localeCompare(b.name);
   }
 
   function fill(list, rest) {
@@ -274,7 +426,7 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
     const some = whole || pat ? all : all.slice(0, LISTED);
     list.replaceChildren(...some.map((r) => {
       const a = pageLink(pageOf(r.code), "");
-      a.append(elem("span", "", r.name), elem("span", "side-meta", r.is === "visited" ? plural(r.n, "stream") : say(r.is === "other" ? "not this year" : r.is ? "only passed through" : "still to go")));
+      a.append(elem("span", "", r.name), elem("span", "side-meta", r.is === "visited" ? (partOf(r.code) === null ? plural(r.n, "stream") : inPercent(partOf(r.code))) : say(r.is === "other" ? "not this year" : r.is ? "only passed through" : "still to go")));
       if (r.fresh) a.firstChild.append(" ", new_());
       if (r.is === "visited" && only) a.title = `${plural(r.n, "stream")}, ${plural(Math.round(r.hours), "hour")}, ${spanOf(r.first, r.last)}`;
       else if (r.is === "visited") {
@@ -363,7 +515,7 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
     });
     boxes.stops.parentElement.hidden = !towns.length;
     tellStops();
-    for (const b of boxes.colours.children) b.addEventListener("click", () => setMost(b === boxes.most));
+    for (const b of boxes.colours.children) b.addEventListener("click", () => setColours(b.dataset.to));
     label();
     legend();
   }
@@ -403,7 +555,7 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
   const journey = { does: word("Play the journey"), files: ["journey.js"],
     onStart() {
       onPlay();
-      if (!only) setMost(true);            // of one year the picture of the earth tells more than the colours
+      if (!only && !drawn) setColours("streams");            // of one year the picture of the earth tells more than the colours
     },
     make({ pace, onEnd }) {
       const near = Boolean(only) && towns.length > 0 && byTown(), stops = arrivalsOf(data, videos, only, only).map((s) => ({ ...s, towns: near ? townsOf(s, towns, videos) : [] }));
@@ -420,24 +572,64 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
     label();
   }
 
-  // --- "Most visited" --------------------------------------------------------------
+  // --- "Most visited" and "Really seen" ----------------------------------------------
 
-  function setMost(on) {
-    if (on === most) return;
-    most = on;
+  const colours = () => (drawn ? "marker" : most ? "streams" : "visited");
+  const grey = () => (drawn ? -1 : 0);
+
+  async function setColours(to) {
+    if (to === colours()) return;
+    if (to === "marker") {
+      try { await loadMarker(); } catch (e) { boxes.heat.replaceChildren(elem("p", "side-meta", say("Not loaded: {what}", { what: e.message }))); return; }
+    }
+    most = to === "streams";
+    drawn = to === "marker";
+    side();
     legend();
     onYear(only);
     if (!painted || !painted.getLayer("country")) return;
+    if (painted.getLayer("photo")) painted.setPaintProperty("photo", "raster-saturation", grey());
+    recolour();
+  }
+
+  function recolour() {
     for (const { id, paint: paints } of layers(boxes.photo(), false)) for (const [k, v] of Object.entries(paints)) painted.setPaintProperty(id, k, v);
+    dot(painted);
+  }
+
+  function setNear(on) {
+    pedantic = on;
+    side();
+    legend();
+    onYear(only);
+    if (painted && painted.getLayer("marker")) recolour();
+    boxes.heat.querySelector(`[data-to="${on ? 1 : 0}"]`).focus();
+  }
+
+  // How wide the marker is, what it paints, and how little that is.
+  function inkLegend() {
+    const n = marker.km[pedantic ? 0 : 1], box = elem("div", "switch"), [km2, of2] = marker.all[pedantic ? 0 : 1];
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", say("how wide the marker is"));
+    box.append(...[[0, word("Generous")], [1, word("Pedantic")]].map(([to, text]) => {
+      const b = elem("button", "", say(text));
+      b.type = "button";
+      b.dataset.to = to;
+      b.setAttribute("aria-pressed", String(Boolean(to) === Boolean(pedantic)));
+      b.addEventListener("click", () => setNear(Boolean(to)));
+      return b;
+    }));
+    return [box, elem("p", "", say(pedantic ? "{n} km around every town." : "{n} km around every town and stop, and along the ways between them, up to {far} km. Nobody recorded where the longer ones went.", { n, far: 2 * n })),
+      ...(only || !of2 ? [] : [elem("p", "", say("{km} of {all} km\u00b2 of these countries: {part}.", { km: fmtN(km2), all: fmtN(of2), part: inPercent(100 * km2 / of2) }))])];
   }
 
   function legend() {
-    for (const b of boxes.colours.children) b.setAttribute("aria-pressed", String((b === boxes.most) === most));
-    boxes.legend.classList.toggle("by-heat", most);
+    for (const b of boxes.colours.children) b.setAttribute("aria-pressed", String(b.dataset.to === colours()));
+    boxes.legend.classList.toggle("by-heat", most || drawn);
     boxes.freshKey.hidden = !rows.some((r) => r.fresh);
     boxes.leftKey.lastElementChild.textContent = say(only ? "not this year" : "still to go");
     boxes.save.replaceChildren(...(most ? [saveButton()] : []));
-    if (!most) { boxes.heat.replaceChildren(); return; }
+    if (!most) { boxes.heat.replaceChildren(...(drawn ? inkLegend() : [])); return; }
     const bar = elem("div", "heat-bar");
     bar.append(...HEAT.map((from, i) => {
       const part = elem("span", "", i === HEAT.length - 1 ? `${fmtN(from)}+` : `${fmtN(from)}\u2013${fmtN(HEAT[i + 1] - 1)}`);
@@ -464,5 +656,5 @@ function mountCountries({ videos, boxes, player, css, year, most: shaded, order,
     return b;
   }
 
-  return { load, sources, layers, paint: repaint, most: () => most, order: () => order || "", setMost, journey, click, tip, page, side, short, middle, year: () => only };
+  return { load, sources, layers, paint: repaint, by: () => (colours() === "visited" ? "" : colours()), near: () => drawn && pedantic, grey, order: () => order || "", went: () => (travel ? [...travel.on].join(",") : ""), rides, journey, click, tip, page, side, short, middle, year: () => only };
 }

@@ -86,7 +86,7 @@ def test_every_country_has_a_map(arch):
     w, s, e, n = files["NZ"]["box"]
     assert e - w < 40, "nor the line where the day changes"
     assert s < -46 and n > -35, "both of its islands"
-    assert files["GL"].keys() == {"box", "shape", "around", "near"}, "nobody was there"
+    assert files["GL"].keys() == {"box", "shape", "around", "near", "about"}, "nobody was there"
     assert files["FI"]["near"] == [["NO", 0], ["SE", 0]], "both share a border with it"
     assert "near" not in files["NO"]
 

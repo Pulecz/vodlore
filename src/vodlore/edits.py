@@ -13,7 +13,7 @@ import contextlib, difflib, fcntl, hashlib, json, os, re, time, tomllib
 from datetime import datetime
 from pathlib import Path
 
-from . import chapters, checks, collections, counters, diary, elsewhere, fixes, geo, goal, guess, ideas, moments, news, nights, overrides, places, recap, setup, sights, team, towns, wishes
+from . import chapters, checks, collections, counters, diary, elsewhere, fixes, found, geo, goal, guess, ideas, moments, news, nights, overrides, people, places, recap, setup, sights, team, towns, travel, wishes
 from .door import Refused
 
 LOG = "data/desk.json"
@@ -240,16 +240,20 @@ class Ticks:
 
 
 class Lines:
-    """The days drawn by hand, a GeoJSON file that only this page writes."""
+    """What was drawn by hand, a GeoJSON file that only this page writes: the line of a whole day {"day", "line"}, a piece
+    between two stops {"day", "from", "to", "by", "line"}, and the stops of a day {"day", "stops"} (D-278)."""
 
     first, check = "", staticmethod(lambda text: None)
 
     def entries(self, text):
-        return [{"day": f["properties"]["day"], "line": f["geometry"]["coordinates"]}
-                for f in json.loads(text)["features"]] if text else []
+        out = []
+        for f in json.loads(text)["features"] if text else ():
+            e = {k: f["properties"][k] for k in ("day", "from", "to", "by", "stops") if k in f["properties"]}
+            out.append(e | ({"line": f["geometry"]["coordinates"]} if f["geometry"] else {}))
+        return out
 
     def add(self, text, entry):
-        return self._text(sorted([*self.entries(text), entry], key=lambda e: e["day"]))
+        return self._text(sorted([*self.entries(text), entry], key=lambda e: (e["day"], "from" in e, "stops" not in e)))
 
     def take(self, text, entry):
         have = self.entries(text)
@@ -258,8 +262,8 @@ class Lines:
 
     @staticmethod
     def _text(entries):
-        rows = [json.dumps({"type": "Feature", "properties": {"name": f"Day {e['day']}", "day": e["day"]},
-                            "geometry": {"type": "LineString", "coordinates": e["line"]}}) for e in entries]
+        rows = [json.dumps({"type": "Feature", "properties": {"name": f"Day {e['day']}", **{k: v for k, v in e.items() if k != "line"}},
+                            "geometry": {"type": "LineString", "coordinates": e["line"]} if "line" in e else None}) for e in entries]
         return "{\"type\": \"FeatureCollection\", \"features\": [\n" + ",\n".join(rows) + "\n]}\n" if rows else ""
 
 
@@ -357,8 +361,8 @@ KINDS = {
     "goal": Blocks("goal", goal.FIRST, goal.parse), "own": Blocks("own", goal.FIRST, goal.parse), "never": Blocks("never", goal.FIRST, goal.parse),
     "sight": Blocks("sight", sights.FIRST, sights.parse), "picture": Blocks("picture", guess.FIRST, guess.parse),
     "idea": Placed("idea", ideas.FIRST, ideas.parse), "change": Placed("change", news.FIRST, news.parse), "answer": Placed("answer", news.FIRST, news.parse), "stream": Blocks("stream", elsewhere.FIRST, elsewhere.parse),
-    "person": Blocks("person", team.FIRST, team.parse_team),
-    "wish": Blocks("wish", wishes.FIRST, wishes.parse), "visit": Visits(), "border": Blocks("border", places.FIRST, places.parse), "town": Towns(), **{f"tick {p}": Ticks(p) for p in checks.POINTS}, "line": Lines(), "whole": Whole(), "cut": Cuts(), "member": Members(), **{k: Field(k) for k in ("title", "date", "hidden")},
+    "person": Blocks("person", team.FIRST, team.parse_team), "guest": Placed("guest", people.FIRST, people.parse),
+    "trip": Placed("trip", found.FIRST, found.parse), "way": Blocks("came", travel.FIRST, travel.parse), "ride": Blocks("not", travel.FIRST, travel.parse), "wish": Blocks("wish", wishes.FIRST, wishes.parse), "visit": Visits(), "border": Blocks("border", places.FIRST, places.parse), "town": Towns(), **{f"tick {p}": Ticks(p) for p in checks.POINTS}, "line": Lines(), "whole": Whole(), "cut": Cuts(), "member": Members(), **{k: Field(k) for k in ("title", "date", "hidden")},
 }
 _YID, _SLUG = f"(?:{diary.KEY_RE.pattern})", "[a-z0-9-]{1,64}"
 # The only files that a change of each kind writes. The log lies in the archive, and an archive can come from
@@ -366,8 +370,8 @@ _YID, _SLUG = f"(?:{diary.KEY_RE.pattern})", "[a-z0-9-]{1,64}"
 WHERE = {k: re.compile(v) for k, v in {
     **{k: re.escape(str(p)) for k, p in {
         "private": nights.FILE, "moment": moments.FILE, "counter": counters.FILE, "count": counters.FILE, "challenge": recap.FILE, "words": recap.FILE,
-        "goal": goal.FILE, "own": goal.FILE, "never": goal.FILE, "sight": sights.FILE, "picture": guess.FILE, "idea": ideas.FILE, "change": news.FILE, "answer": news.FILE, "person": team.TEAM, "wish": wishes.FILE,
-        "visit": places.FILE, "border": places.FILE, "town": towns.FILE, "stream": elsewhere.FILE, "cut": overrides.FILE, "title": overrides.FILE, "date": overrides.FILE, "hidden": overrides.FILE,
+        "goal": goal.FILE, "own": goal.FILE, "never": goal.FILE, "sight": sights.FILE, "picture": guess.FILE, "idea": ideas.FILE, "change": news.FILE, "answer": news.FILE, "person": team.TEAM, "wish": wishes.FILE, "guest": people.FILE,
+        "trip": found.FILE, "way": travel.FILE, "ride": travel.FILE, "visit": places.FILE, "border": places.FILE, "town": towns.FILE, "stream": elsewhere.FILE, "cut": overrides.FILE, "title": overrides.FILE, "date": overrides.FILE, "hidden": overrides.FILE,
         **{f"tick {p}": checks.DIR / f"{p}.toml" for p in checks.POINTS}}.items()},
     "fix": f"{fixes.DIR}/{_YID}[.]toml", "chapter": f"{chapters.DIR}/{_YID}[.]toml", "member": f"{collections.DIR}/{_SLUG}[.]toml",
     "place": f"{geo.DIR}/{_SLUG}/{re.escape(geo.HAND_PLACES)}", "line": f"{geo.DIR}/{_SLUG}/{re.escape(geo.HAND_LINES)}",
@@ -438,7 +442,11 @@ def _changed(kind, name, old, drop, add):
 def _patch(old, new):
     """[[from, to, lines]]: what makes `old` out of `new` again, the last place first."""
     a, b = new.splitlines(keepends=True), old.splitlines(keepends=True)
-    return [[i, j, b[k:n]] for tag, i, j, k, n in reversed(difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()) if tag != "equal"]
+    # most of a long file is the same at both ends, and looking for it in the middle took half a second
+    head = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    tail = next((n for n, (x, y) in enumerate(zip(a[:head - 1 if head else None:-1], b[:head - 1 if head else None:-1])) if x != y), min(len(a), len(b)) - head)
+    some = difflib.SequenceMatcher(None, a[head:len(a) - tail], b[head:len(b) - tail], autojunk=False).get_opcodes()
+    return [[head + i, head + j, b[head + k:head + n]] for tag, i, j, k, n in reversed(some) if tag != "equal"]
 
 
 def _before(f, now):
@@ -576,9 +584,10 @@ class Edits:
         return item
 
     def undo(self, ids):
-        """Take these changes back, the newest first: all of them or none."""
+        """Take these changes back, the newest first: all of them or none. -> the paths of their files."""
         with self._alone():
             self._undo(ids)
+            return {f["path"] for i in self.log() if i["id"] in ids for f in i["files"]}
 
     def _undo(self, ids):
         log = self.log()

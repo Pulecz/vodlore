@@ -34,7 +34,7 @@ def rows(path):
         for line in f:
             p = line.decode("utf-8").rstrip("\n").split("\t")
             name, code, people = p[1], p[8], int(p[14])
-            if p[7] not in KEEP or people < LEAST and not p[7].startswith("PPLA") or len(code) != 2:
+            if p[7] not in KEEP or people < LEAST and not p[7].startswith(("PPLA", "PPLC")) or len(code) != 2:
                 continue
             others = [p[2], *(p[3].split(",") if people >= BIG else [])]
             seen, more = {plain(name)}, []

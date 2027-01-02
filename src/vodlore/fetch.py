@@ -480,21 +480,30 @@ def _playable(formats):
 
 
 def _apply_info(conn, cfg, root, vid, info_path, now):
-    """Fill one video's metadata and chapters from its info.json; returns the dict."""
+    """Fill one video's metadata and chapters from its info.json; returns the dict. The site is written again only when
+    something that it shows is new: a stream asked once more for its captions mostly says what it said before."""
     from . import chapters, db  # local: avoid import cycle at module load
     info = db.read_info(info_path)
+    (known, waits), before = conn.execute("SELECT meta_fetched_at, export_dirty FROM videos WHERE id=?", (vid,)).fetchone(), _said(conn, vid)
     ts, date, src = db.stream_date_from_info(info)
     conn.execute(
         """UPDATE videos SET title=COALESCE(?, title), channel_id=COALESCE(?, channel_id),
            channel_name=COALESCE(?, channel_name), duration=COALESCE(?, duration),
            stream_ts=?, stream_date=?, date_source=?,
-           info_path=?, meta_fetched_at=?, export_dirty=1 WHERE id=?""",
+           info_path=?, meta_fetched_at=? WHERE id=?""",
         (*db.of_info(info),
          ts, date, src, str(info_path.relative_to(root)), now, vid))
     db.apply_title_dates(conn, cfg, root, only_id=vid)  # title date outranks upload time
     if conn.execute("SELECT chapters_sha1 FROM videos WHERE id=?", (vid,)).fetchone()[0] is None:
         chapters.write(conn, vid, chapters.of_info(info))       # else the operator's own stay (D-137)
+    conn.execute("UPDATE videos SET export_dirty=? WHERE id=?", (int(waits or known is None or _said(conn, vid) != before), vid))
     return info
+
+
+def _said(conn, vid):
+    """What YouTube said about a stream, as far as a page shows it."""
+    return (conn.execute("SELECT title, channel_id, channel_name, duration, stream_ts, stream_date, date_source FROM videos WHERE id=?", (vid,)).fetchone(),
+            conn.execute("SELECT t, title FROM chapters WHERE video_id=? ORDER BY seq", (vid,)).fetchall())
 
 
 def _apply_success(conn, cfg, root, vid, yid, now, stats, say):

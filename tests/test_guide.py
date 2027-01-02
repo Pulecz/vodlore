@@ -1,9 +1,11 @@
-"""Sights out of the travel guide (T-130, D-184) and the states of the US (T-131, D-185): what the two packaged
+"""Sights out of the travel guide (T-130, D-184), what it says about towns and countries and the photos of them (T-222, D-259) and the states of the US (T-131, D-185): what the two packaged
 lists hold, what of them reaches the page of a country, and what never does. The sights here are made up."""
 
 import bz2
+import gzip
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -11,7 +13,7 @@ import pytest
 from tests.helpers import A, B, C, tick_all
 from tests.test_browser import _served, assert_clean, browser, goto, page  # noqa: F401  (fixtures)
 from tests.test_country import BERGEN, OSLO, page_of, seeded
-from vodlore import admin, country, export, guide, indexer, places, towns
+from vodlore import admin, country, export, guide, indexer, photos, places, takeout, towns
 from vodlore.door import Refused
 
 HERE = [("Harbor Castle", 60.40, 5.32, 8, "A castle by the water.", "Bergen"), ("Stone Castle Museum", 60.39, 5.33, 7, "Old stones.", "Bergen"),
@@ -45,24 +47,121 @@ def test_the_list_holds_what_it_promises():
         assert text.isprintable() and not set("<>{}[]|") & set(s.name + s.what) and 3 <= len(s.name) <= 70 and 20 <= len(s.what) <= 170 and s.article, s
 
 
-def test_a_town_shows_the_best_few_that_nobody_saw_yet(sights):
+def test_a_town_shows_where_somebody_was_and_the_best_few_of_the_others(sights):
     two = [{"name": "Bergen", "at": BERGEN}, {"name": "Oslo", "at": OSLO}]
 
-    def names(seen=(), blocked=()):
-        return [[s.name for s in some] for some in guide.of_towns("NO", two, seen, blocked)]
+    def names(seen=(), blocked=(), thought=()):
+        spots = [{"name": n, "town": 0, "v": [[7, 90, 1], [8, 5]]} for n in seen]
+        return [[s.name if v is None else (s.name, v[:2]) for s, v in some] for some in guide.sights_of("NO", two, spots, blocked, thought)]
     assert names() == [["Harbor Castle", "Stone Castle Museum", "Fossa Falls"], ["Ekeberg Garden", "House of <b>Glass</b>"]]
-    assert names(["Stone Castle Museum", "Kveld"])[0] == ["Harbor Castle", "Fossa Falls", "Little Pier"], "the tower has that name, too"
+    assert names(["The Stone Castle Museum", "Kveld"])[0] == [("Stone Castle Museum", [7, 90]), "Harbor Castle", "Fossa Falls", "Little Pier"], "the tower has that name, too: it may be the same"
     assert names(["The old castle"])[0][0] == "Harbor Castle", "a castle is not that castle"
+    assert names(thought=["Harbor Castle"])[0][0] == "Stone Castle Museum", "an idea already"
     assert names(blocked=[("water",)])[0] == ["Stone Castle Museum", "Tower of Kveld", "Little Pier"], "a word that never appears, in the sentence as well"
-    assert guide.of_towns("NO", [], []) == [] and guide.of_towns("XX", two[:1], []) == [[]]
+    assert guide.sights_of("NO", [], []) == [] and guide.sights_of("XX", two[:1], []) == [[]]
     assert guide.link(sights[3]) == "https://en.wikivoyage.org/wiki/Bergen/West"
 
 
-def test_the_page_of_a_country_has_them_apart_from_its_places(arch, sights):
+SHOT = {"file": "0123456789abcdef.jpg", "w": 500, "h": 300, "by": "Ana", "licence": "CC BY 4.0", "url": "https://creativecommons.org/licenses/by/4.0/", "page": "https://commons.wikimedia.org/wiki/File:Bergen_harbor.jpg"}
+JPG = b"\xff\xd8\xff\xe0" + b"0" * 200
+
+
+@pytest.fixture
+def told(monkeypatch):
+    lands = {"NO": guide.About("NO", None, None, "Norway", "Fjord.jpg", "A long country.", "Fish <b>soup</b>.", "Take the shoes off.", "Norwegian", "Hei (hay)", "Takk (tahk)", "Oslo", "krone", "Norwegian")}
+    rows = {"NO": [guide.About("NO", 60.391, 5.322, "Bergen (province)", "", "All around.", ""), guide.About("NO", 60.40, 5.33, "Bergen", "Bergen harbor.jpg", "It rains here.", "Fish at the market.")]}
+    monkeypatch.setattr(guide, "_told", lambda: (lands, rows))
+
+
+def with_photo(root, photo=SHOT):
+    (root / photos.DIR).mkdir(parents=True, exist_ok=True)
+    (root / photos.DIR / photo["file"]).write_bytes(JPG)
+    (root / photos.FILE).write_text(json.dumps({"Bergen harbor.jpg": photo, "Fjord.jpg": None}), encoding="utf-8")
+
+
+def test_the_article_of_a_town_is_found_by_its_name_and_its_place(monkeypatch):
+    rows = [guide.About("DE", 50.94, 6.96, "Cologne", "", "Cologne (German: K\u00f6ln) is large.", ""), guide.About("DE", 50.93, 6.95, "Deutz", "", "Over the river.", ""),
+            guide.About("DE", 48.1, 8.0, "Springfield", "", "Far away.", ""), guide.About("DE", 50.94, 6.97, "Rhineland", "", "A region with towns. " * 5 + "K\u00f6ln", "")]
+    monkeypatch.setattr(guide, "_told", lambda: ({}, {"DE": rows}))
+    of = lambda name, at=(50.94, 6.95): getattr(guide.about_town("DE", name, at), "article", None)  # noqa: E731
+    assert of("K\u00f6ln") == "Cologne" and of("Deutz") == "Deutz" and of("Springfield") is None, "the same name far away is another town"
+    assert of("Rhine") is None and guide.about_town("XX", "Cologne", (50.94, 6.95)) is None
+
+
+def test_the_second_list_holds_what_it_promises():
+    guide._told.cache_clear()
+    lands, towns_ = guide._told()
+    every = [*lands.values(), *(a for some in towns_.values() for a in some)]
+    assert 200 < len(lands) and 20_000 < len(every) < 40_000 and guide.TOLD.stat().st_size < 5_000_000
+    assert set(lands) | set(towns_) <= set(places.world()) and all(a.what or a.article for a in every)
+    assert not [a.article for a in every if not "".join((a.what, a.eat, a.polite, a.hello, a.thanks)).isprintable() or set("{}[]|<>") & set(a.what + a.eat + a.polite)]
+    assert not [a.article for a in every if re.search(r"__|https?:|:Help:|\w#[A-Z]|\.jpe?g|\.png", a.what + a.eat + a.polite, re.IGNORECASE)], "pieces of the wiki"
+    assert max(len(a.what) for a in every) <= 430 and lands["JP"].capital == "Tokyo" and lands["NL"].money == "euro" and "euro" in lands["FR"].money
+
+
+def test_the_export_writes_a_file_for_each_country_and_brings_its_photos(arch, sights, told):
+    root, cfg, conn = arch
+    with_photo(root)
     page = page_of(arch, "NO")  # noqa: F811
-    assert [[g[0] for g in t.get("guide", ())] for t in page["towns"]] == [["House of <b>Glass</b>"], ["Harbor Castle", "Tower of Kveld", "Little Pier"]], "without what was seen"
-    assert page["towns"][1]["guide"][1] == ["Tower of Kveld", "One can see far.", "Bergen/West"]
-    assert not {p["name"] for p in page["places"]} & {"Harbor Castle", "Little Pier"}
+    assert "guide" not in json.dumps(page) and page["about"] == 1 and [t.get("about") for t in page["towns"]] == [1, 1]
+    export.export(conn, cfg, root)
+    data = root / "site/data"
+    found = json.loads((data / "guide/NO.json").read_text(encoding="utf-8"))
+    assert found["land"] == {"article": "Norway", "what": "A long country.", "eat": "Fish <b>soup</b>.", "polite": "Take the shoes off.", "language": "Norwegian", "hello": "Hei (hay)", "thanks": "Takk (tahk)",
+                             "capital": "Oslo", "money": "krone", "languages": "Norwegian"}
+    oslo, bergen = found["towns"]
+    assert "article" not in oslo and bergen["article"] == "Bergen" and bergen["photo"] == SHOT and bergen["what"] == "It rains here."
+    assert [(s[0], len(s)) for s in bergen["sights"]] == [("Stone Castle Museum", 4), ("Harbor Castle", 3), ("Tower of Kveld", 3), ("Little Pier", 3)], "the first with the second of its visit"
+    assert (data / "guide" / SHOT["file"]).read_bytes() == JPG
+    rows = json.loads((data / "places.json").read_text(encoding="utf-8"))["towns"]
+    assert {rows[i][1] for f in (data / "streams").glob("*.json") for i in json.loads(f.read_text(encoding="utf-8")).get("about", ())} == {"Oslo", "Bergen"}
+    conn.execute("INSERT INTO blocked_words (word) VALUES ('rains')")
+    assert "what" not in country.about("NO", page_of(arch, "NO"), takeout.blocked_of(conn), {})["towns"][1], "a word that never appears"
+    cfg.features["guide"] = False
+    export.export(conn, cfg, root)
+    assert not list((data / "guide").glob("*")) and "about" not in json.loads((data / "country/NO.json").read_text(encoding="utf-8")), "switched off, all of it is gone"
+
+
+def test_a_photo_needs_a_name_and_a_free_licence():
+    def said(licence="CC BY-SA 3.0 de", by="<a href='x'>User: Ana &amp; Bo</a>", **more):
+        info = {"mime": "image/jpeg", "thumburl": "https://thumb.wikimedia.org/a/500px-x.jpg?utm=1", "thumbwidth": 500, "thumbheight": 300, "descriptionurl": "https://commons.wikimedia.org/wiki/File:X.jpg",
+                "extmetadata": {"LicenseShortName": {"value": licence}, "Artist": {"value": by}}} | more
+        return photos._checked(info)
+    assert said() == {"from": "https://thumb.wikimedia.org/a/500px-x.jpg", "w": 500, "h": 300, "by": "Ana & Bo", "licence": "CC BY-SA 3.0 de", "url": "https://creativecommons.org/licenses/by-sa/3.0/de/",
+                      "page": "https://commons.wikimedia.org/wiki/File:X.jpg"}
+    assert said("CC0", "")["url"] == "https://creativecommons.org/publicdomain/zero/1.0/"
+    assert not any((said("Public domain"), said("CC BY-NC 4.0"), said("GFDL"), said(by=""), said(mime="image/svg+xml"), said(thumburl="https://example.org/x.jpg"), said(descriptionurl="javascript:alert(1)")))
+
+
+def test_photos_are_fetched_once_and_a_refusal_loses_nothing(tmp_path, monkeypatch, capsys):
+    asked, down = [], []
+    monkeypatch.setattr(photos, "PAUSE", 0)
+    monkeypatch.setattr(photos, "AT_ONCE", 2)
+    monkeypatch.setattr(photos, "_ask", lambda names: asked.append(names) or {n: None if n == "Grave.jpg" else {"from": f"https://thumb.wikimedia.org/{n}"} | {k: v for k, v in SHOT.items() if k != "file"} for n in names})
+
+    def get(address):
+        if down:
+            raise OSError("429")
+        return b"<html>" if "Page" in address else JPG
+    monkeypatch.setattr(photos, "_get", get)
+    names = ["A.jpg", "Grave.jpg", "Page.jpg", "B.jpg", "A.jpg", "", "C.jpg"]
+    assert photos.fetch(tmp_path, names, limit=3) and asked == [["A.jpg", "Grave.jpg"], ["Page.jpg"]]
+    assert "1 new, 2 that may not be shown, 2 for the next run" in capsys.readouterr().out
+    down.append(1)
+    assert photos.fetch(tmp_path, names) is False and "429" in capsys.readouterr().err
+    down.clear()
+    assert photos.fetch(tmp_path, names) and asked[-1] == ["B.jpg", "C.jpg"]
+    have = photos.known(tmp_path)
+    assert {k for k, v in have.items() if v} == {"A.jpg", "B.jpg", "C.jpg"} and (tmp_path / photos.DIR / have["A.jpg"]["file"]).read_bytes() == JPG
+    asked.clear()
+    assert photos.fetch(tmp_path, names) and not asked, "nothing is asked for twice"
+    (tmp_path / "far.jpg").write_bytes(JPG)
+    said = (tmp_path / photos.FILE).read_text(encoding="utf-8")
+    (tmp_path / photos.FILE).write_text(json.dumps({"Far.jpg": SHOT | {"file": "../../far.jpg"}}), encoding="utf-8")
+    assert photos.known(tmp_path) == {}, "no way out of the folder"
+    (tmp_path / photos.FILE).write_text(said, encoding="utf-8")
+    (tmp_path / photos.DIR / have["A.jpg"]["file"]).rename(tmp_path / "aside.jpg")
+    assert photos.fetch(tmp_path, names) and asked == [["A.jpg"]], "a file that is gone comes again"
 
 
 def test_a_visit_that_waits_shows_no_sight(arch, sights):
@@ -71,18 +170,25 @@ def test_a_visit_that_waits_shows_no_sight(arch, sights):
     conn.commit()
     cfg.site["place_delay_days"] = 14
     indexer.index(conn, cfg, root)
-    assert "guide" not in json.dumps(page_of(arch, "NO"))
+    page = page_of(arch, "NO")  # noqa: F811
+    assert not page.get("towns") and "sights" not in json.dumps(country.about("NO", page) or {})
 
 
 def test_another_month_of_the_guide_is_exported(arch, monkeypatch):
     root, cfg, conn = arch
     export.export(conn, cfg, root)
     assert not export.diary_pending(conn, root / "site", None, cfg)
+    with_photo(root)
+    assert export.diary_pending(conn, root / "site", None, cfg), "a new photo"
+    export.export(conn, cfg, root)
     monkeypatch.setattr(guide, "stamp", lambda: "another month")
     assert export.diary_pending(conn, root / "site", None, cfg)
 
 
-def test_the_script_reads_a_dump(tmp_path, capsys):
+TELLS = "It is a place with many hills, two rivers and an old bridge, where the coffee is strong and the winter is long. People come for the music, and they stay for the cake."
+
+
+def test_the_script_reads_a_dump(tmp_path, capsys, monkeypatch):
     spec = importlib.util.spec_from_file_location("make_guide", Path(__file__).parents[1] / "scripts/guide.py")
     make = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(make)
@@ -94,10 +200,21 @@ def test_the_script_reads_a_dump(tmp_path, capsys):
                     see("Long", "word " * 80), see("Bed", "This one is a place to sleep in.", kind="sleep"), *(see(f"Small {n}", "Nobody knows this one, but it is here.", more="") for n in range(6)),
                     "{{see\n| name=Open | lat=48.2 | long=16.37 | content=It never ends and never ends\n"))
     dump = tmp_path / "enwikivoyage-20260102-pages-articles.xml.bz2"
-    pages = "".join(f"<page>\n<title>{t}</title>\n<ns>{ns}</ns>\n<text xml:space=\"preserve\">{x}</text>\n</page>\n" for t, ns, x in (("Vienna &amp; more", 0, text), ("User:X", 2, text), ("Empty", 0, "")))
+    pages = "".join(f"<page>\n<title>{t}</title>\n<ns>{ns}</ns>\n<text xml:space=\"preserve\">{x}</text>\n</page>\n" for t, ns, x in (
+        ("Vienna &amp; more", 0, f"{{{{pagebanner|x.jpg}}}}\n[[File:Grave.jpg|thumb|A grave]]\n'''Vienna''' is {TELLS[6:]} The naked strip club is famous.\n==Eat==\nCake is eaten at any hour of the day, and nobody counts.\n* a list\n==See==\n{text}{{{{geo|48.2|16.37}}}}"),
+        ("Austria", 0, f"[[File:Map of Austria.jpg|thumb|x]]\n[[File:Alps.jpg|thumb|x]]\n'''Austria''' is {TELLS[6:]}\n==Respect==\nSay hello to everybody in the lift, and to nobody in the street.\n"),
+        ("Vienna &amp; more/Center", 0, f"The center is {TELLS[6:]} {{{{geo|48.2|16.37}}}}"), ("German phrasebook", 0, "; Hello. : Hallo. (''HAH-loh'')\n; Thank you. : Danke. (''DAHN-keh'')\n"),
+        ("User:X", 2, text), ("Empty", 0, "")))
     dump.write_bytes(bz2.compress(pages.encode()))
+    monkeypatch.setattr(make, "chosen", lambda: {"Vienna & more": "Roofs.jpg"})
+    monkeypatch.setattr(make, "facts", lambda: {"AT": {"capital": ["Vienna"], "money": ["euro"], "languages": ["German"]}})
     make.main(dump, tmp_path / "out.gz")
-    assert "sights in 1 countries" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "sights in 1 countries" in out and "2 towns and countries" in out
+    head, land, town = gzip.open(tmp_path / make.TOLD, "rt", encoding="utf-8").read().splitlines()
+    assert "CC BY-SA 4.0" in head and "2026-01-02" in head
+    assert land.split("\t") == ["AT", "", "", "Austria", "Alps.jpg", "Austria" + TELLS[2:], "", "Say hello to everybody in the lift, and to nobody in the street.", "German", "Hallo (HAH-loh)", "Danke (DAHN-keh)", "Vienna", "euro", "German"]
+    assert town.split("\t") == ["AT", "48.2000", "16.3700", "Vienna & more", "Roofs.jpg", "Vienna" + TELLS[2:], "Cake is eaten at any hour of the day, and nobody counts."]
     guide._all.cache_clear()
     old, guide.LIST = guide.LIST, tmp_path / "out.gz"
     try:
@@ -146,26 +263,48 @@ def test_the_desk_looks_through_the_guide(arch, sights):
 
 
 @pytest.mark.browser
-def test_guide_and_states_on_the_page_of_a_country(arch, sights, page):  # noqa: F811
+def test_about_a_town_and_the_states_on_the_page_of_a_country(arch, sights, told, page):  # noqa: F811
     root, cfg, conn = arch
     places.add(conn, root, "US", [C])
     text = (root / towns.FILE).read_text(encoding="utf-8")
     (root / towns.FILE).write_text(text + "\n".join(towns.block("Denver", "US", (39.74, -104.99), [(C, "")], "x")) + "\n", encoding="utf-8")
     assert towns.apply(conn, root)
     tick_all(conn, root)
+    with_photo(root)
     indexer.index(conn, cfg, root)
     export.export(conn, cfg, root)
+    asked = []
+    page.on("request", lambda r: asked.append(r.url.rsplit("/", 1)[1]))
     with _served(root, conn, cfg) as s:
         goto(page, s, "country.html?c=NO")
-        box = page.locator("#town-1 .from-guide")
-        box.wait_for()
-        assert box.locator("p").inner_text().startswith("From the travel guide, not from the streams") and box.locator("li").count() == 3
-        assert [(a.inner_text(), a.get_attribute("href")) for a in box.locator("a").all()] == [
-            ("Bergen", "https://en.wikivoyage.org/wiki/Bergen"), ("Bergen/West", "https://en.wikivoyage.org/wiki/Bergen/West"), ("CC BY-SA 4.0", "https://creativecommons.org/licenses/by-sa/4.0/")]
-        assert page.locator("#town-0 .from-guide li").inner_text().startswith("House of <b>Glass</b>") and page.locator(".suggest-this").first.is_hidden(), "nothing takes an idea here"
+        fold = page.locator("#town-1 .about-place")
+        fold.wait_for()
+        page.locator(".about-place", has_text="About Norway").wait_for()
+        assert page.locator(".about-place[open]").count() == 0 and not {"about.js", "NO.json", SHOT["file"]} & {x for x in asked if "country/" not in x} - {"NO.json"}, "closed, and nothing of it is asked for"
+        fold.locator("summary").click()
+        fold.locator("figure img").wait_for()
+        assert [h.inner_text() for h in fold.locator("h4").all()] == ["Sights", "From the travel guide", "Go on from here"]
+        assert [x.split(" ")[0] for x in fold.locator("li").all_inner_texts()] == ["Stone", "Harbor", "Tower", "Little"] and fold.locator("li.been").count() == 1 and page.locator(".suggest-this").first.is_hidden(), "nothing takes an idea here"
+        assert fold.locator(".about-text p").all_inner_texts() == ["It rains here.", "Eating there Fish at the market."] and fold.locator(".about-text [lang=en]").count() == 2
+        assert fold.locator("figcaption").inner_text() == "Photo: Ana, CC BY 4.0" and fold.locator(".credit").inner_text() == "Out of the free travel guide, not from the streams: Wikivoyage, Bergen, CC BY-SA 4.0"
+        assert [a.get_attribute("href") for a in fold.locator(".credit a, figcaption a").all()] == [SHOT["page"], SHOT["url"], "https://en.wikivoyage.org/wiki/Bergen", "https://creativecommons.org/licenses/by-sa/4.0/"]
+        land = page.locator(".about-place", has_text="About Norway")
+        land.locator("summary").click()
+        land.locator(".about-text").wait_for()
+        assert "Eating there Fish <b>soup</b>." in land.inner_text() and land.locator("dd").all_inner_texts() == ["Hei (hay)", "Takk (tahk)", "Norwegian", "Oslo", "krone"]
+        assert_clean(page)
         assert page.locator(".states").count() == 0
         page.locator(".pill[data-kind=nature]").click()
-        assert page.locator(".from-guide").count() == 0, "a chosen kind is of the streams"
+        assert page.locator(".town .about-place").count() == 0, "a chosen kind is of the streams"
+        goto(page, s, f"stream.html?v={A}")                          # the same on the page of a stream, and never the stream itself
+        page.set_viewport_size({"width": 390, "height": 800})
+        page.locator("#stream-tabs button[data-tab=about]").click()
+        there = page.locator(".about-place").first
+        there.locator("summary").click()
+        there.locator(".pills a").first.wait_for()
+        assert there.locator(".pills a").first.get_attribute("href").startswith("country.html?c=NO#town-") and page.locator(".about-tiles .best-one", has_text="no such").count() == 0
+        assert_clean(page)
+        page.set_viewport_size({"width": 1280, "height": 720})
         goto(page, s, "country.html?c=US")
         states = page.locator(".states")
         states.wait_for()

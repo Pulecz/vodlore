@@ -459,6 +459,16 @@ def ends(what):
     return got[0]
 
 
+@pytest.fixture(autouse=True)
+def no_endless_file_stays(tmp_path):
+    """The folder of a test that failed is kept, and a search over the disk reads what lies in it: a link to a device
+    without an end took 37 GB of memory that way (31 December 2026)."""
+    yield
+    for p in tmp_path.rglob("*"):
+        if p.is_fifo() or p.is_symlink() and os.readlink(p).startswith("/dev/"):
+            p.unlink()
+
+
 @pytest.mark.parametrize("name", ["vodlore.toml", "data/overrides.toml", "data/sending/key.toml", "data/collections/zz.toml"])
 @pytest.mark.parametrize("how", ["pipe", "device", "large", "deep"])
 def test_settings_are_a_small_file(arch, name, how):

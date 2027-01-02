@@ -163,6 +163,7 @@ def test_a_sight_of_the_travel_guide_becomes_an_idea(people, front, arch, monkey
     tick_all(conn, root)
     told(arch)
     ben = country(people("Ben"), front, "JP")
+    ben.locator(".town .about-place summary").click()
     ben.get_by_role("button", name="Suggest this: Moss Garden").click()
     form = ben.locator(".sending form")
     form.wait_for()                                          # Discord came between, and the sight is still known
@@ -172,6 +173,12 @@ def test_a_sight_of_the_travel_guide_becomes_an_idea(people, front, arch, monkey
     form.get_by_role("button", name="Send it to the team").click()
     ben.locator(".waits li", has_text="Moss Garden").wait_for()
     assert_clean(ben)
+    ben.goto(f"{front.site}stream.html?v={B}")                # and from the page of the stream, with the form of the country
+    ben.locator(".about-place summary").first.click()
+    ben.get_by_role("link", name="Suggest this").click()
+    form.wait_for()
+    assert form.get_by_label("What is it called?").input_value() == "Moss Garden" and form.get_by_label("Links, one in a line").input_value() == "https://en.wikivoyage.org/wiki/Kyoto/West"
+    assert ben.evaluate("location.search + location.hash") == "?c=JP#ideas", "a page that is loaded again asks nothing"
 
 
 def test_a_link_that_no_browser_opens_costs_only_itself(people, front, arch):  # noqa: F811
@@ -383,8 +390,8 @@ def test_the_desk_knows_the_team_and_asks_the_server(page, people, front, arch):
         box.locator("#team li", has_text="Ben").wait_for()
         box.locator("#team-new").wait_for()
         assert [p["name"] for p in team.team(root)] == ["Ana", "Ben"]
-        page.click("#team-ask")
-        page.locator("#said", has_text="Taken: 1 idea").wait_for()
+        page.click("#refresh")
+        page.locator("#said a", has_text="1 idea is new").wait_for()
         assert box.locator("#team-new").count() == 0, "now it knows"
         go(page, "wishes")
         page.locator("#ideas li", has_text="Cave town, Georgia").wait_for()
@@ -396,7 +403,7 @@ def test_the_desk_knows_the_team_and_asks_the_server(page, people, front, arch):
         box.locator("#team li", has_text="Ben").wait_for()
         assert page.log["errors"] == [] and [f.split("/")[-1] for f in page.log["failed"]] == ["person"], "the number that is none"
         front.down()
-        page.click("#team-ask")
+        page.click("#refresh")
         page.locator("#said", has_text="the program does not run").wait_for()
         page.goto(server.address + "#start")
         page.click("#write")
@@ -467,13 +474,8 @@ def test_a_visitor_says_it_beside_the_player_and_the_team_reads_it_in_words(peop
         ben.set_viewport_size({"width": 390, "height": height})
         assert ben.locator(".player").bounding_box()["y"] >= 0, "the player stays on the screen with the form in it"
     form.get_by_label("Country", exact=True).fill("Taiwan")
-    form.get_by_role("button", name="Keep this suggestion").click()
-    ben.get_by_role("link", name="1 suggestion, look at them").click()
-    box = ben.locator("#suggestions")
-    box.locator(".change-rows b", has_text="Taiwan").wait_for()
-    box.get_by_role("button", name="Log in with Discord to send them").click()
-    box.get_by_role("button", name="Send them to the team").click()
-    box.get_by_text("Sent. The team sees each change before it counts.").wait_for()
+    form.get_by_role("button", name="Log in with Discord and send it").click()
+    ben.locator("header + .change-sent", has_text="Taiwan Sent, thank you! A moderator reads it first.").wait_for()
     ana.goto(front.site + "team.html")
     ana.get_by_role("button", name="Log in with Discord").click()
     ana.get_by_text("not Japan, but: Taiwan").wait_for()

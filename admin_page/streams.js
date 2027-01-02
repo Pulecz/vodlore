@@ -7,11 +7,18 @@ const PER_PAGE = 60;
 const sorting = { where: null, q: "", ticked: new Map(), n: PER_PAGE, list: null };    // the list; `ticked`: id -> title
 let one = null;            // the stream that is open, as the program said it
 let viewer = null;
-let form = null;           // {about(), chapters(), moment()}: whether each part holds something that is not saved
+let form = null;           // {where, about, chapters, moment}: whether each part holds something that is not saved
 
-const busySorting = () => Boolean(one && form && Object.values(form).some((f) => f.changed()));
+const busySorting = () => Boolean(one && form && Object.values(form).some((f) => f?.changed()));
 
-async function openStreams(video) {
+let comingStream = null;        // the promise of the stream that is being opened
+
+function openStreams(video) {
+  comingStream = openOne(video);
+  return comingStream;
+}
+
+async function openOne(video) {
   if (!video) {
     if (busySorting()) {
       window.history.replaceState(null, "", `#streams/${one.video}`);
@@ -55,7 +62,7 @@ function drawSorting() {
         el("label", { className: "field" }, el("span", { className: "muted small" }, "Find a stream"), find)),
       el("div", { className: "row" }, el("label", { className: "tick-all" }, el("input", { type: "checkbox", id: "tick-all", onchange: tickAll }), " tick all that are shown"),
         el("span", { className: "muted small", id: "sort-said", role: "status" })),
-      el("ul", { className: "list", id: "sorted" }), button("Show more", () => {
+      el("div", { id: "judge", hidden: true }), el("ul", { className: "list", id: "sorted" }), button("Show more", () => {
         sorting.n += 4 * PER_PAGE;
         readList().catch((e) => tell(e.message, true));
       }, { id: "sort-more", hidden: true })),
@@ -75,13 +82,31 @@ async function readList() {
   sorting.list = said;
   const where = byId("sort-in");
   where.replaceChildren(el("option", { value: "new" }, "New, in no trip yet"), el("option", { value: "none" }, "All that are in no trip"), el("option", { value: "all" }, "All streams"),
-    ...["trip", "tag"].map((kind) => [kind, said.trips.filter((t) => t.kind === kind)]).filter(([, l]) => l.length).map(([kind, l]) =>
-      el("optgroup", { label: kind === "trip" ? "Trips" : "Tags" }, ...l.map((t) => el("option", { value: t.slug }, `${t.title} (${t.of})`)))));
+    ...[["Trips", (t) => t.kind === "trip" && !t.found], ["Found by the program, and nobody checked them", (t) => t.found && !t.found.checked], ["Found by the program, checked", (t) => t.found?.checked],
+      ["Tags", (t) => t.kind === "tag"]].map(([label, of]) => [label, said.trips.filter(of)]).filter(([, l]) => l.length).map(([label, l]) =>
+      el("optgroup", { label }, ...l.map((t) => el("option", { value: t.slug }, `${t.title} (${t.of})`)))));
   where.value = said.in;
+  judging(said.trips.find((t) => t.slug === said.in));
   byId("sorted").replaceChildren(...said.list.map(sortedRow));
   byId("sort-said").textContent = said.of ? `${plural(said.of, "stream")}${said.of > said.list.length ? `, the first ${said.list.length} are shown` : ""}` : "No stream fits.";
   byId("sort-more").hidden = said.of <= said.list.length;
   return ticks();
+}
+
+// A trip that the program found: its name and its days, and whether it is one.
+function judging(t) {
+  const box = byId("judge");
+  box.hidden = !t?.found;
+  if (!t?.found) return box.replaceChildren();
+  const title = el("input", { type: "text", value: t.title, maxLength: 120, autocomplete: "off" }), from = el("input", { type: "date", value: t.found.from }), to = el("input", { type: "date", value: t.found.to });
+  const tellIt = (is) => async () => {
+    const r = await ask("judge", { trip: t.slug, is, title: title.value.trim(), first: from.value, last: to.value });
+    if (!is) sorting.where = "none";
+    return moved(r, () => is ? `${title.value.trim() || t.title} is right.` : `${t.title} is no trip, and goes off the site with the next update.`);
+  };
+  return box.replaceChildren(el("p", { className: "muted small" }, t.found.checked ? "Somebody checked this trip." : "The program found this trip in the titles, dates and countries of the streams. Below are its streams."),
+    el("div", { className: "row end" }, field("Its name", title), field("The first day", from), field("The last day", to),
+      doing(t.found.checked ? "Save" : "It is right", tellIt(true), { className: "go", id: "trip-right" }), doing("It is no trip", tellIt(false), { id: "trip-no" })));
 }
 
 function sortedRow(s) {
@@ -116,8 +141,8 @@ function ticks() {
   box.hidden = !n;
   if (!n) return box.replaceChildren();
   const before = byId("into")?.value, called = byId("into-title")?.value || "";
-  const here = trips.find((t) => t.slug === sorting.where);
-  const into = el("select", { id: "into", onchange: named }, ...trips.filter((t) => t !== here).map((t) => el("option", { value: t.slug }, t.title)),
+  const here = trips.find((t) => t.slug === sorting.where && !t.found);
+  const into = el("select", { id: "into", onchange: named }, ...trips.filter((t) => t !== here && !t.found).map((t) => el("option", { value: t.slug }, t.title)),
     el("option", { value: "+trip" }, "a new trip"), el("option", { value: "+tag" }, "a new tag"));
   into.value = before && [...into.options].some((o) => o.value === before) ? before : follow || into.options[0].value;
   const title = el("input", { type: "text", id: "into-title", maxLength: 200, value: called, autocomplete: "off" });
@@ -150,22 +175,23 @@ async function moved(r, text) {
 // --- one stream ------------------------------------------------------------------------------
 
 function drawOne() {
-  const screen = el("div", { className: "screen" }), beside = (s, text, id) => (s ? el("a", { href: `#streams/${s.video}`, id }, `${text}, ${shortDay(s.date)}`) : null);
+  const screen = el("div", { className: "screen" }), beside = (s, text, id, key) => (s ? el("a", { href: `#streams/${s.video}`, id, className: "press", "data-key": key, title: `${text}, ${longDay(s.date)}`, ariaLabel: `${text}: ${shortDay(s.date)}` }, shortDay(s.date)) : null);
   const at = el("span", { className: "muted small", id: "one-at", role: "status" });
   byId("page-streams").replaceChildren(
-    el("div", { className: "row small" }, el("a", { href: "#streams", id: "one-other" }, "All streams"), el("span", { className: "gap" }), beside(one.before, "The one before", "one-before"), beside(one.after, "The one after", "one-after")),
+    el("div", { className: "row" }, el("a", { href: "#streams", id: "one-other" }, "All streams"), el("span", { className: "gap" }), beside(one.before, "The one before", "one-before", "ArrowLeft"), beside(one.after, "The one after", "one-after", "ArrowRight")),
     el("div", {}, el("h2", { id: "one-title", className: "question" }), el("p", { className: "muted", id: "one-facts" })),
     el("div", { className: "columns" },
       el("div", { className: "wide" }, el("section", { ariaLabel: "Player" }, screen, el("div", { id: "one-strip" }),
         el("div", { className: "row" }, button("5 seconds back", () => viewer.play(one.video, viewer.at - 5), { id: "one-back", disabled: true }), at, el("span", { className: "gap" }),
           button("A chapter begins here", () => form.chapters.here(viewer.at), { id: "chapter-here", disabled: true }),
-          button("This is a moment", () => form.moment.here(viewer.at), { id: "moment-here", disabled: true }))),
+          button("This is a moment", () => form.moment.here(viewer.at), { id: "moment-here", disabled: true }),
+          one.spot ? button("A new country begins here", () => { borderIn(form.where.spot, viewer.at); drawSpotRows(form.where.spot); byId("one-where").scrollIntoView({ block: "nearest" }); }, { id: "border-here", disabled: true }) : null)),
       el("div", { id: "one-chapters" }), el("div", { id: "one-moments" }), el("div", { id: "one-events" })),
-      el("div", { className: "side" }, el("div", { id: "one-where" }), el("div", { id: "one-about" }), el("div", { id: "one-checks" }))));
+      el("div", { className: "side" }, el("div", { id: "one-where" }), el("div", { id: "one-about" }), el("div", { id: "one-rides" }), el("div", { id: "one-checks" }))));
   viewer = makePlayer(screen, () => {
     if (!byId("one-at")) return;
     byId("one-at").textContent = viewer.silent ? "YouTube's player does not tell its time. Type the time below." : viewer.speaks ? `at ${clock(viewer.at)}` : "";
-    for (const id of ["one-back", "chapter-here", "moment-here"]) byId(id).disabled = !viewer.speaks;
+    for (const id of ["one-back", "chapter-here", "moment-here", "border-here"]) if (byId(id)) byId(id).disabled = !viewer.speaks;
   });
   if (one.pic) screen.append(el("img", { src: `pictures/${one.video}.jpg`, alt: "" }));
   screen.append(one.removed ? el("p", { className: "muted" }, "This stream is not on YouTube any more. It can still be sorted.")
@@ -178,6 +204,7 @@ function drawOne() {
 function drawParts(saved) {
   drawChecks();
   drawSpot();
+  drawRides();
   byId("one-title").textContent = one.title || one.video;
   byId("one-facts").textContent = `${longDay(one.date)}${one.dur ? `, ${clock(one.dur)}` : ""}`;
   for (const [name, draw] of Object.entries({ about: drawAbout, chapters: drawChapters, moment: drawMoments })) {
@@ -185,19 +212,102 @@ function drawParts(saved) {
   }
 }
 
-// --- where it was: read here, said on "Check" ---
+// --- how the streamer got around (D-287): what "Travelled by" on the map has from this stream ---
 
-function drawSpot() {
-  const { parts, towns, airports } = one.where, said = parts.every(([t]) => t !== null) && parts.length > 1;
-  const row = ([, code, name], i) => el("p", {}, el("span", { className: `square part-${i % 4}`, ariaHidden: "true" }), " ", el("b", {}, name), towns[code]?.length ? `, ${towns[code].join(", ")}` : "",
-    said && i < parts.length - 1 ? el("span", { className: "muted" }, ` until ${clock(parts[i + 1][0])}`) : null);
-  byId("one-where").replaceChildren(panel("Where", [el("a", { href: `#check/one/${one.video}`, id: "one-change" }, parts.length ? "Change" : "Say where it was")],
-    ...parts.map(row), parts.length ? null : el("p", { className: "muted" }, "Nobody has said it yet."), airports.length ? el("p", { className: "muted small" }, `Only an airport: ${airports.join(", ")}`) : null,
-    parts.length > 1 && !said ? el("p", { className: "muted small" }, "From when on it was the second one is not said, so the game leaves this stream out.") : null));
-  byId("one-strip").replaceChildren(...(said && one.dur ? [strip({ length: one.dur, parts })] : []));
+function drawRides() {
+  const box = byId("one-rides"), rows = one.rides || [];
+  if (!rows.length) return box.replaceChildren();
+  const say = async (name, body, text) => {
+    const said = await ask(name, body);
+    await readSorted();
+    tell(text, false, said.saved);
+  };
+  const choice = (r) => {
+    const pick = el("select", { ariaLabel: `How it went from ${r.a} to ${r.b}`, onchange: () => say("came", { video: r.video, to: r.to, by: pick.value }, `${r.a} to ${r.b}: ${(WENT_BY[pick.value] || "nobody knows how").toLowerCase()}.`).catch((e) => tell(e.message, true)) },
+      ...Object.entries({ ...WENT_BY, unknown: "Nobody knows" }).map(([by, name]) => el("option", { value: by, selected: by === r.by }, name)));
+    return pick;
+  };
+  return box.replaceChildren(panel("Travelled by", [], el("ul", { className: "list" }, ...rows.map((r) => el("li", { className: "row" },
+    button([icon(PLAY, true), clock(r.t)], () => viewer.play(one.video, Math.max(0, r.t - 5)), { className: "link", ariaLabel: `Play it at ${clock(r.t)}` }),
+    el("span", { className: "text" }, r.a ? `${r.a} to ${r.b}` : `${WENT_BY[r.by]}: ${r.text}`, r.a ? el("div", { className: "muted small" }, r.text ? `"${r.text}"` : r.km ? `${r.km.toLocaleString("en-US")} km, and no chapter says it` : "somebody said so") : null),
+    r.to ? choice(r) : doing("No ride", () => say("noride", { video: one.video, t: r.t, by: r.by }, `"${r.text}" is no ride.`), { ariaLabel: `No ride: ${r.text}` }))))));
 }
 
-// --- its checklist (T-115): seven questions, each with its own answer ---
+// --- where it was: country and towns, one press for both (D-280) ---
+
+function drawSpot() {
+  const { parts } = one.where, said = parts.every(([t]) => t !== null) && parts.length > 1;
+  byId("one-strip").replaceChildren(...(said && one.dur ? [strip({ length: one.dur, parts })] : []));
+  ({ world } = one);
+  if (form.where?.changed()) return undefined;                 // somebody is typing in it
+  const q = one.spot, box = byId("one-where"), look = one.checklist.find((c) => c.point === "where");
+  if (!q) return box.replaceChildren(panel("Where was it?", [], el("p", { className: "muted" }, "This stream is on no page of the site, so nobody asks where it was.")));
+  const spot = makeSpot("one-", q, rowsOfOne(q), q.towns, { save: saySpot, play: (video, t) => viewer.play(video, Math.max(0, t - 5)) }), was = heldIn(spot);
+  form.where = { spot, changed: () => heldIn(spot) !== was };
+  spot.label = () => {
+    const stays = spot.rows.filter((r) => !r.airport), open = spot.rows.some((r) => !r.code && !r.typed?.trim()), towns = stays.flatMap((r) => [...r.towns.filter((t) => t.on).map((t) => t.name), ...(r.town?.trim() ? [r.town.trim()] : [])]);
+    byId("one-right").querySelector(".what").textContent = `${form.where.changed() ? "Save" : "Right"}${one.next ? ", next one" : ""}`;
+    byId("one-right").querySelector(".small").textContent = open ? "Say the country first" : stays.length ? `${inWords(stays.map((r) => r.name || r.typed.trim()))}: ${inWords([...new Set(towns)]) || "no town known"}` : "no country";
+    byId("one-right").disabled = open;
+  };
+  const right = bigButton(el("span", { className: "what" }), "R", saySpot, { className: "go", id: "one-right", says: " " });
+  box.replaceChildren(panel("Where was it?", [el("span", { className: `small ${look.state === "checked" ? "muted" : "afar"}`, id: "one-looked" }, CHECKED[look.state](look))],
+    el("div", { id: "one-change-rows" }),
+    el("div", { className: "row" }, button("Add a country", () => { spot.rows.push(landRow("")); drawSpotRows(spot); byId(`one-land-${spot.rows.length - 1}`)?.focus(); }, { className: "link", id: "one-change-add" }), el("span", { id: "one-change-only" })),
+    parts.length > 1 && !said ? el("p", { className: "muted small" }, "From when on it was the second one is not said, so the game leaves this stream out. Play it, then press \"A new country begins here\".") : null,
+    q.lines.length ? el("details", { open: !parts.length }, el("summary", {}, `${plural(q.lines.length, "sentence")} about countries`), el("ul", { className: "speaks" }, ...q.lines.map((l) => el("li", {},
+      button([icon(PLAY, true), clock(l.t)], () => spot.play(l.video, l.t), { className: "link", ariaLabel: `Play it at ${clock(l.t)}` }), el("span", {}, `"${l.text}"`))))) : null,
+    el("div", { className: "presses" }, right, bigButton("Later", "L", laterSpot, { id: "one-later", disabled: !one.next }), undoButton("one-undo")),
+    el("p", { className: "muted small" }, kept(KEYS, "yes") === "yes" ? "Keys: R right, L later, U undo, and the arrows for the stream before and after." : "The keys are switched off on \"Check\"."),
+    el("datalist", { id: "one-countries" }, ...world.map(([, name]) => el("option", { value: name })))));
+  drawSpotRows(spot);
+  for (const r of spot.rows) if (r.code) townsFor(spot, r).catch((e) => tell(e.message, true));
+  return undefined;
+}
+
+// To the next stream that waits, or stay here when there is none or when something else on this page is not saved.
+async function nextSpot(from, next, text, note, back) {
+  form.where = null;
+  const undo = back && canUndo(async () => {
+    await back();
+    if (one?.video === from) await readSorted();
+    else await goToStream(from);
+    await readBar();
+  });
+  if (!next || busySorting()) await readSorted();
+  else await goToStream(next);
+  tell(note || (next && one.video === from ? `${text} Something else on this page is not saved, so it stays open.` : text), Boolean(note), undo);
+  await readBar();
+}
+
+async function goToStream(video) {
+  const there = new Promise((done) => { window.addEventListener("hashchange", done, { once: true }); });
+  window.location.hash = `#streams/${video}`;
+  await there;                                                 // the way to a page clears the line on top
+  await comingStream;
+}
+
+async function saySpot() {
+  const { video, next, date } = one, said = await spotAnswer(form.where.spot);
+  if (!said) return;
+  const named = [...new Set(said.body.towns.map((t) => t.name))], text = `${shortDay(date)}: ${said.text.slice(0, -1)}${named.length ? `, with ${inWords(named)}` : ""}.`;
+  let r;
+  try {
+    r = await ask("said", { ...said.body, who: byId("check-who").value });
+  } catch (e) {
+    if (e.field) byId(`one-${e.field}`)?.focus();
+    throw e;
+  }
+  await nextSpot(video, next, text, r.note, r.saved ? () => ask("undo", { ids: [r.saved], short: true }) : null);
+}
+
+async function laterSpot() {
+  const { video, next } = one;
+  await ask("later", { kind: "one", key: video });
+  await nextSpot(video, next, "It comes again at the end.", null, () => ask("later", { kind: "one", key: video, off: true }));
+}
+
+// --- its checklist (T-115): each question with its own answer; where it was is answered above it ---
 
 const CHECKED = { none: () => "nobody looked", checked: (c) => `${c.by}, ${longDay(c.day)}`, changed: () => "changed, look again" };
 
@@ -215,13 +325,11 @@ function drawChecks(next) {
     tell(`${points.length > 1 ? "All of it" : points[0].name}: ${off ? "not checked any more" : "checked"}.`, false, saved.length ? async () => { keep(await ask("undo", { ids: saved })); await readSorted(); } : undefined);
     if (points.length === 1) byId(`check-${points[0].point}`)?.focus();
   };
-  const here = one.checklist.filter((c) => c.page !== "where"), open = here.filter((c) => c.state !== "checked"), countries = one.checklist.filter((c) => c.page === "where");
+  const here = one.checklist.filter((c) => c.page !== "where"), open = here.filter((c) => c.state !== "checked");
   const tick = (c) => doing([el("span", { className: `mark ${c.state}`, ariaHidden: "true" }, c.state === "checked" ? icon(TICK) : ""), el("span", { className: "text" }, c.name, el("span", { className: "muted small" }, c.now || "none"))], () => say([c], c.state === "checked"),
     { id: `check-${c.point}`, className: "check", ariaPressed: String(c.state === "checked"), title: c.state === "checked" ? "Press: not checked" : "Press: this is right" });
   byId("one-checks").replaceChildren(panel("Checked", [el("label", { className: "row small" }, "Your name", who)],
-    el("ul", { className: "list", id: "checks" }, ...countries.map((c) => el("li", { className: "row" }, el("a", { href: `#check/one/${one.video}`, className: "check" }, el("span", { className: `mark ${c.state}`, ariaHidden: "true" }, c.state === "checked" ? icon(TICK) : ""),
-      el("span", { className: "text" }, c.name, el("span", { className: "muted small" }, c.now || "none"))), el("span", { className: "muted small" }, CHECKED[c.state](c)))),
-    ...here.map((c) => el("li", { className: "row" }, tick(c), el("span", { className: "muted small" }, CHECKED[c.state](c))))),
+    el("ul", { className: "list", id: "checks" }, ...here.map((c) => el("li", { className: "row" }, tick(c), el("span", { className: "muted small" }, CHECKED[c.state](c))))),
     el("div", { className: "row" }, open.length ? bigButton("All of it is right", "", () => say(open, false), { className: "go", id: "check-all" }) : el("p", {}, "All of it is checked."), one.words ? el("a", { href: `#subtitles/${one.video}`, id: "to-subtitles" }, "Subtitles") : null),
     next ? el("p", {}, el("a", { href: `#${next.page}/${next.video}`, id: "check-next" }, `The next stream for: ${next.name}`)) : null));
 }
@@ -271,7 +379,8 @@ function drawAbout(box) {
         drawParts("about");
         tell(`Taken out of ${t.title}.`, false, r.saved);
       }, { ariaLabel: `Take it out of ${t.title}` }))),
-    one.trips.some((t) => t.kind === "trip") || !one.all_trips.length ? null : el("div", { className: "row end" }, field("It is in no trip. Put it into", into), doing("Put it there", async () => {
+    ...one.found.map((t) => el("p", { className: "muted small" }, `The program counts it to "${t.title}"${t.day == null ? "" : `, day ${t.day}`}. "All streams" shows that trip, and there you can correct it.`)),
+    one.trips.some((t) => t.kind === "trip") || !one.all_trips.length ? null : el("div", { className: "row end" }, field(one.found.length ? "Put it into a trip of your own" : "It is in no trip. Put it into", into), doing("Put it there", async () => {
       const r = await ask("put", { videos: [one.video], into: into.value });
       one = await ask(`stream/${one.video}`);
       drawParts("about");

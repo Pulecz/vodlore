@@ -1,6 +1,7 @@
 """towns.py and its part of the page "Where" (T-124, D-164): proposed from titles and chapters inside one
 country, taken along by a press, and taken back byte for byte."""
 
+import json
 import sqlite3
 
 import pytest
@@ -212,7 +213,10 @@ def test_a_town_that_is_hidden_after_it_was_confirmed_leaves_every_file(desk, ar
         (root / nights.FILE).write_text("[[places]]\nlat = 34.69\nlng = 135.5\nradius_km = 3\n", encoding="utf-8")
         nights.refresh(conn, root)
     assert export.diary_pending(conn, root / "site", 0, cfg), "`update` notices it by itself"
-    assert everywhere(arch, "Osaka") == [] and "data/places.json" in everywhere(arch, "Kyoto")
+    left = set(everywhere(arch, "Osaka"))                    # this writes the site
+    # what strangers wrote about a whole country may name any town: a restaurant in Pointe Noire is called so
+    told = {f"data/guide/{p.name}" for p in (root / "site/data/guide").glob("*.json") if "Osaka" not in json.dumps(json.loads(p.read_text(encoding="utf-8")).get("towns", []))}
+    assert left <= told and "data/guide/JP.json" in told and "data/places.json" in everywhere(arch, "Kyoto")
     assert not [k for k in sights.towns(conn) if k[2] == "Osaka"], "and no picture is asked for or shown for it"
     assert not frames.spots(conn).get(13)
     shut = {t["name"]: t.get("shut") for t in desk.where.stay(yid(11))["towns"]}
@@ -241,7 +245,7 @@ def test_towns_are_ticked_added_and_taken_along_by_one_press(page, open_desk):  
     page.reload()
     head(page, "Was this Japan?")
     page.click("#press-change")
-    assert "a blocked word" in chips.first.get_attribute("title")
+    assert "a blocked word" in page.locator("#change .towns li").first.inner_text(), "why it is on no page stands there as text"
     page.get_by_label("Another town in Japan").fill("nowhere at all")
     page.click("#change-save")
     refused(page, "towns", "no such town in the list of Japan")

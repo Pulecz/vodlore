@@ -373,7 +373,9 @@ function way(t) {
   svg.setAttribute("preserveAspectRatio", "xMidYMid slice");
   const days = Object.keys(t.days).map(Number).sort((a, b) => a - b), named = Math.min(DAYS_NAMED, days.length), size = Math.max(13, Math.min(w, h) * .026);
   let last = null;
-  for (let i = 0; i < named; i++) {
+  const taken = [];
+  for (const [name, lon, lat] of t.places || []) nameBeside(svg, name, ...project([lon, lat]), taken, w * at.w);
+  for (let i = 0; i < (t.places ? 0 : named); i++) {
     const day = days[named === 1 ? 0 : Math.round(i * (days.length - 1) / (named - 1))], line = t.days[day].flat();
     if (!line.length) continue;
     const [x, y] = project(line[Math.floor(line.length / 2)]);

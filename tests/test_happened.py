@@ -258,7 +258,7 @@ def test_a_line_becomes_a_moment_and_a_challenge(page, open_desk):  # noqa: F811
     page.get_by_role("button", name="Make a challenge: Ride the horse").click()
     page.wait_for_function("() => document.getElementById('checks').textContent.includes('done Ride the horse')")
     assert 'status = "done"' in (root / "data/diary/trips.toml").read_text()
-    page.get_by_role("button", name="Undo").click()
+    page.locator("#said").get_by_role("button", name="Undo").click()
     page.wait_for_function("() => document.querySelectorAll('#events > li').length === 2")
     page.get_by_role("button", name="No: It rains").click()
     page.wait_for_function("() => document.querySelectorAll('#events > li').length === 1")

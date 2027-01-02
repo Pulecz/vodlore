@@ -30,7 +30,7 @@
 <a class="to-content" href="#map-page">Skip to the content</a>
 <header>
   <h1><a id="site-title" href="index.html">&hellip;</a></h1>
-  <nav aria-label="pages"><a href="index.html" data-icon="film">Streams</a> <a href="words.html" data-icon="speech">Words</a> <a data-icon="globe" id="nav-map" href="map.html" aria-current="page">Map</a> <a data-icon="chart" id="nav-stats" href="stats.html" hidden>Stats</a> <a data-icon="calendar" id="nav-years" href="year.html" hidden>Years</a> <a data-icon="route" id="nav-trips" href="trip.html" hidden>Trips</a> <a data-icon="star" id="nav-moments" href="moments.html" hidden>Moments</a></nav>
+  <nav aria-label="pages"><a href="index.html" data-icon="film">Streams</a> <a href="words.html" data-icon="speech">Words</a> <a data-icon="globe" id="nav-map" href="map.html" aria-current="page">Map</a> <a data-icon="chart" id="nav-stats" href="stats.html" hidden>Stats</a> <a data-icon="calendar" id="nav-years" href="year.html" hidden>Years</a> <a data-icon="route" id="nav-trips" href="trip.html" hidden>Trips</a> <a data-icon="star" id="nav-moments" href="moments.html" hidden>Moments</a> <a data-icon="bulb" id="nav-ideas" href="ideas.html" hidden>Ideas</a></nav>
   <button id="theme-toggle" type="button" aria-label="theme">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
   </button>
@@ -58,7 +58,7 @@
         <div class="setting" hidden><span>Background</span>
           <div id="background" class="switch" role="group" aria-label="background"><button type="button" data-to="satellite">Satellite</button><button type="button" data-to="map">Drawn</button></div></div>
         <div class="setting"><span>Colours</span>
-          <div id="colours" class="switch" role="group" aria-label="colours"><button type="button" data-to="visited">Visited</button><button id="most" type="button" data-to="streams">Most visited</button></div></div>
+          <div id="colours" class="switch" role="group" aria-label="colours"><button type="button" data-to="visited">Visited</button><button id="most" type="button" data-to="streams">Most visited</button><button id="really" type="button" data-to="marker">Really seen</button></div></div>
         <div class="setting"><span>A year plays</span>
           <div id="stops" class="switch" role="group" aria-label="a year plays"><button type="button" data-to="towns">Town by town</button><button type="button" data-to="countries">Countries only</button></div></div>
         <div class="setting"><span>The globe turns</span>
@@ -80,6 +80,7 @@
         <div id="days"></div>
         <div id="country-legend" hidden>
           <div id="heat"></div>
+          <span id="town-key" hidden><b class="key-town">&nbsp;</b>town, the larger the more streams</span>
           <span id="visited-key"><b class="key-visited">&nbsp;</b>visited</span>
           <span id="fresh-key" hidden><b class="key-fresh">&nbsp;</b>for the first time</span>
           <span id="passed-key"><b class="key-passed">&nbsp;</b>only passed through</span>
@@ -89,7 +90,7 @@
       </aside>
       <div id="legend">
         <span id="route-key"><b class="key-route">&nbsp;</b>route</span>
-        <span id="guess-key" hidden><b class="key-guess">&nbsp;</b>joins the marked places</span>
+        <span id="stop-key" hidden><b class="key-stop">&nbsp;</b>town, with its days</span>
         <span id="said-key" hidden><b class="key-said">&nbsp;</b><span>said here</span></span>
         <span id="moment-key"><b class="key-moment">&nbsp;</b>moment with a video</span>
         <span id="place-key"><b class="key-place">&nbsp;</b>place, no video yet</span>

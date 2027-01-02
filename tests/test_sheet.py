@@ -27,7 +27,7 @@ def test_the_sheet_holds_what_needs_no_closer_look(desk, arch):  # noqa: F811
     assert (first["name"], first["n"], first["state"], first["videos"], first["says"]) == ("Japan", 4, "clear", JP, 2)
     assert [s["title"] for s in first["streams"]][1:3] == ["Food", "Rain"] and first["pic"] is None
     assert [(t["name"], t["videos"], t["sure"]) for t in first["towns"]] == [("Osaka", [yid(13)], True)]
-    assert first["towns"] == desk.where.stay(yid(11))["towns"], "the same as on the page of the stay"
+    assert first["towns"] == [{k: t[k] for k in t if k not in ("why", "far", "same")} for t in desk.where.stay(yid(11))["towns"]], "the same as on the page of the stay, which says more about each"
     assert second["name"] == "Taiwan"
     desk.questions.later({"kind": "stay", "key": yid(15)})
     assert [r["name"] for r in desk.where.sheet("2024")["rows"]] == ["Japan"], "left for later is not asked here"

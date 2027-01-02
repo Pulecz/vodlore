@@ -22,7 +22,7 @@ import re
 from collections import Counter, defaultdict, namedtuple
 from pathlib import Path
 
-from . import diary, geo, places, ui
+from . import diary, geo, places, tokens, ui
 from .diary import Broken
 from .report import EFF_DATE, EFF_TITLE
 from .tokenizer import tokenize
@@ -37,10 +37,16 @@ TITLE, CHAPTER, CHAPTERS = 45.0, 20.0, 60.0      # what a title and each chapter
 SURE = 35.0                     # from here on 88 of 100 were right (spike S11), below it 46: only the first are ticked beforehand
 TALK = 10.0                     # what is added when it is said as well, more often than usual
 HELP, HELP_MOST = 15.0, 30.0    # what near towns must add to a small one, and add at most
+SIZE, OWN = 8.0, 10.0           # of several places: what ten times as many people count, and that it is the name itself and not a second one
 REACH, AROUND = 25.0, 1         # km and days within which two towns speak for each other
 GOAL_DAYS, GOAL = 4, 4          # "[ride to X]" in the titles of so many days, among so many before and after
 COMMON, MORE, RARE = 4e-6, 3.0, 20.0     # of all words elsewhere; so many times as often at home: a name, and nothing but a name
 MOST = 4                        # towns of one stream
+DAYS = 3                        # before and after a stream: a town confirmed there says where the streamer was
+DOUBT, LARGER, OTHERS = 60.0, 3, 3       # km; times the people; places of the same name that are shown beside a town
+JUMP = 600.0                   # km: that far away between two days that are near each other is nearly always a wrong place
+STREETS = {"avenue", "lane", "park", "rd", "road", "square", "street"}       # what follows the name of a street, and not of a town
+OTHER_DAY = {"tmr", "tomorrow", "before", "after"}       # what stands before the name of a town that comes later or is over
 Town = namedtuple("Town", "name lat lon people")
 
 
@@ -89,6 +95,71 @@ def in_text(code, text):
     return out
 
 
+# --- where the streamer was for certain ------------------------------------------------------
+
+class Known:
+    """The places of a trip's map, and the towns that somebody noted. They tell places of one name apart: the
+    program once took a village for a city of eight million, and the desk showed only the name (D-280)."""
+
+    def __init__(self, conn):
+        self.pins, self.towns, self.day = defaultdict(list), defaultdict(list), {}
+        for v, lat, lon in conn.execute("SELECT video_id, lat, lng FROM geo_anchors"):
+            self.pins[v].append((lat, lon))
+        for v, day in conn.execute(f"SELECT id, {EFF_DATE} FROM videos"):
+            if day:
+                self.day[v] = datetime.date.fromisoformat(day)
+        for v, lat, lon in conn.execute("SELECT video_id, lat, lon FROM towns"):
+            if v in self.day:
+                self.towns[self.day[v]].append((v, lat, lon))
+
+    def _on(self, vid, days):
+        when = self.day[vid] + datetime.timedelta(days=days)
+        return [(lat, lon) for v, lat, lon in self.towns.get(when, ()) if v != vid]
+
+    def around(self, vid):
+        """([(lat, lon)], what they are): the map's places of this stream ("map"), else the towns of the nearest day,
+        as a number of days from this one; the days before come first."""
+        if some := self.pins.get(vid):
+            return some, "map"
+        if vid in self.day:
+            for days in (0, *range(-1, -DAYS - 1, -1), *range(1, DAYS + 1)):
+                if some := self._on(vid, days):
+                    return some, days
+        return [], None
+
+    def all(self, vid):
+        """Every place near this stream in time, for the help that a name gets."""
+        return self.pins.get(vid) or ([at for days in range(-DAYS, DAYS + 1) for at in self._on(vid, days)] if vid in self.day else [])
+
+    def far(self, vid, at):
+        """{"km": from the nearest of them, "of": what it is}, None when nothing is known."""
+        some, what = self.around(vid)
+        return {"km": round(min(_away(at, o) for o in some)), "of": what} if some else None
+
+    def jump(self, vid, at):
+        """How many km it would be to a town and back again between the days around it, None for a usual day: a part
+        of Los Angeles stood in Florida, one day between two in California (D-280)."""
+        if vid not in self.day:
+            return None
+        sides = [next((some for d in days if (some := self._on(vid, d))), []) for days in (range(-1, -DAYS - 1, -1), range(1, DAYS + 1))]
+        if not all(sides) or min(_away(a, b) for a in sides[0] for b in sides[1]) > JUMP / 2:
+            return None
+        km = min(_away(at, o) for some in sides for o in some)
+        return round(km) if km >= JUMP else None
+
+    def same(self, vid, code, name, lat, lon):
+        """The other places of that name, where one of them is far larger or far nearer: [{name, at, people, km}]."""
+        every = named(code, name)
+        mine = next((t.people for t in every if (t.lat, t.lon) == (lat, lon)), 0)
+        here, out = self.far(vid, (lat, lon)), []
+        for t in every:
+            if t.name == name and (t.lat, t.lon) != (lat, lon):
+                far = self.far(vid, (t.lat, t.lon))
+                if t.people > max(LARGER * mine, SMALL) or here and here["km"] > DOUBT and far["km"] < here["km"] / LARGER:
+                    out.append({"name": t.name, "at": [t.lat, t.lon], "people": t.people} | ({"km": far["km"]} if far else {}))
+        return sorted(out, key=lambda x: (x.get("km", 0) > DOUBT, -x["people"]))[:OTHERS]
+
+
 # --- what is proposed ------------------------------------------------------------------------
 
 class Finder:
@@ -107,7 +178,7 @@ class Finder:
             for c in cs:
                 self.inside[c] += self.size.get(v, 0)
         self.total = sum(self.size.values())
-        self.seen, self.words, self.rates = {}, {}, {}
+        self.seen, self.words, self.rates, self.known = {}, {}, {}, Known(conn)
 
     def _counts(self, word):
         """{video id: how often it is said there}"""
@@ -147,14 +218,15 @@ class Finder:
         for code in self.codes.get(vid, ()):
             weight, source, country = Counter(), defaultdict(dict), tuple(tokenize(places.world()[code][0]))
             for key in dict.fromkeys(in_text(code, self.about[vid][1])):
-                if not self._goal(vid, code, key):
+                if not self._goal(vid, code, key) and not _other_day(key, self.about[vid][1]):
                     weight[key] += TITLE
                     source[key]["title"] = self.about[vid][1]
             by_chapter = Counter()
             for t, title in chapters:
                 for key in in_text(code, title):
-                    by_chapter[key] += 1
-                    source[key].setdefault("chapter", (int(t), title))
+                    if not _street(key, title) and not _other_day(key, title):
+                        by_chapter[key] += 1
+                        source[key].setdefault("chapter", (int(t), title))
             for key, n in by_chapter.items():
                 weight[key] += min(CHAPTERS, CHAPTER * n)
             for key, w in weight.items():
@@ -178,11 +250,13 @@ class Finder:
         for code, key, w, source, only in self._named(vid):
             some, each = of_country(code)[0][key], []
             for town in some:
-                near = sum(w2 * max(math.exp(-_km(town, o) / REACH) for o in others) for w2, others, v in around if not (others is some and v == vid))
+                # the same name on another day speaks for every place that is called so, and for none of them
+                near = sum(w2 * max((math.exp(-_km(town, o) / REACH) for o in others if o.people >= SMALL), default=0) for w2, others, v in around if others is not some)
+                near += TITLE * max((math.exp(-_away((town.lat, town.lon), at) / REACH) for at in self.known.all(vid)), default=0)
                 if town.people >= SMALL or near >= HELP or only:
-                    each.append((near, town.people, town))
-            if each:
-                near, _, town = max(each)
+                    each.append((near + SIZE * math.log10(town.people + 1) + (OWN if tuple(tokenize(town.name)) == key else 0), near, town))
+            if each:                                               # a village has to lie near to be meant instead of a city
+                _, near, town = max(each)
                 rated.append((near, w + min(HELP_MOST, near), code, town, source))
         held, out = any(near >= HELP for near, *_ in rated), {}
         for near, points, code, town, source in rated:
@@ -192,9 +266,53 @@ class Finder:
                 out[town] = (round(points, 1), code, town, source)
         return sorted(out.values(), key=lambda x: (-x[0], x[2].name))[:MOST]
 
+    def says(self, vid, code, name):
+        """What speaks for a town in a stream, for a person to read: [{"by": "title", "text"}, {"by": "chapter", "t", "text"},
+        {"by": "said", "n", "t"}], each only when there is one."""
+        key, out = tuple(tokenize(name)), []
+        if vid not in self.about or not key:
+            return out
+        if key in in_text(code, self.about[vid][1]):
+            out.append({"by": "title", "text": self.about[vid][1]})
+        for t, title in self.conn.execute("SELECT t, title FROM chapters WHERE video_id=? ORDER BY seq", (vid,)):
+            if key in in_text(code, title):
+                out.append({"by": "chapter", "t": int(t), "text": title})
+                break
+        if all(self._counts(x).get(vid) for x in key):
+            words, last, n, first = tokens.decode(self.conn.execute("SELECT blob FROM tokens WHERE video_id=?", (vid,)).fetchone()[0]), (), 0, None
+            for t, w in ((t, w) for t, piece in words for w in tokenize(piece)):
+                last = (*last, w)[-len(key):]
+                if last == key:
+                    n, first = n + 1, t if first is None else first
+                    if len(key) == 1:                              # how often is counted already
+                        n = self._counts(key[0])[vid]
+                        break
+            if n:
+                out.append({"by": "said", "n": n, "t": int(first)})
+        return out
+
+
+def _other_day(key, title):
+    """Whether a title only says where the streamer goes next, or was before: "Last day in Osaka, tmr Tokyo", "See you in Bonn"."""
+    words, n = list(tokenize(title)), len(key)
+    front = [words[max(0, i - 3):i] for i in range(len(words) - n + 1) if tuple(words[i:i + n]) == key]
+    return bool(front) and all(w[-1:] and w[-1] in OTHER_DAY or w == ["see", "you", "in"] for w in front)
+
+
+def _street(key, title):
+    """Whether a chapter speaks of "Furong Street" or "Nanhu Park", which lie in any town; "Osaka street food" is Osaka."""
+    words, n = list(tokenize(title)), len(key)
+    after = [words[i + n:i + n + 2] for i in range(len(words) - n + 1) if tuple(words[i:i + n]) == key]
+    return bool(after) and all(w[:1] and w[0] in STREETS and w[1:] not in (["food"], ["market"]) for w in after)
+
 
 def _km(a, b):
     return geo._haversine_km((a.lon, a.lat), (b.lon, b.lat))
+
+
+def _away(a, b):
+    """km between two (lat, lon)."""
+    return geo._haversine_km((a[1], a[0]), (b[1], b[0]))
 
 
 # --- the file ----------------------------------------------------------------------------------

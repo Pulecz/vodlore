@@ -18,23 +18,24 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       (n) => loadData(`${n}.json`)));
   const chaptersOf = new Map(titlesArr.map(([id, chs]) => [String(id), chs]));
   mountPage(meta, "", collections);
-  // --- facet state (URL params are the permalink API: y (a year, a month as 2024-03 or a day),
-  // c, p, l, w (a week of the calendar, 2024-9), o (the order); the title stays local)
+  // --- what is asked for: find.js has the names and their words in the address; o is the order, and the text stays local
   const params = new URLSearchParams(location.search);
-  const state = { y: params.get("y") || "", c: params.get("c") || "", l: params.get("l") || "",
-    p: params.get("p") || "", title: "",
-    week: /^\d{4}-\d{1,2}$/.test(params.get("w") || "") ? params.get("w") : null, shown: 0, o: "" };
+  const state = { title: "", shown: 0, o: "" }, ft = document.getElementById("f-title");
   const home = document.getElementById("home");
-  const filtered = () => Boolean(state.y || state.c || state.p || state.l || state.title || state.week);
+  const filtered = () => Boolean(find.any() || state.title);
   // Something is asked for: the list comes up, and what greets a visitor goes.
   function setMode() {
     home.classList.toggle("asked", filtered());
     home.classList.toggle("typing", Boolean(state.title));
   }
   document.getElementById("feed").hidden = !meta.feed;
-  const [stats, top, moments, yearsTold, noted, world] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
+  const [stats, top, moments, yearsTold, noted, world, people] = await Promise.all([loadData("stats.json", null), loadData("words/top.json", null),
     meta.moments ? loadData("moments.json") : [], meta.years ? loadData("years.json") : {},
-    meta.countries ? loadData("places.json") : null, meta.countries ? loadData("world.json", null) : null]);
+    meta.countries ? loadData("places.json") : null, meta.countries ? loadData("world.json", null) : null, meta.people ? loadData("people.json", []) : []]);
+  const find = mountFind({ form: document.getElementById("find"), field: ft, row: document.getElementById("fits"), door: document.getElementById("f-show"), params, videos, collections, places: noted, people,
+    onPick() { state.title = find.text(); sync(); } });
+  ft.value = params.get("q") || "";                                // "In titles and chapters" on Words leads here
+  state.title = find.text();
   setMode();
   if (noted) theWay(document.getElementById("the-way"));
   if (noted && features.send === true) for (const id of ["give", "to-idea"]) document.getElementById(id).hidden = false;
@@ -49,70 +50,29 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
   const firstRows = () => (!oneColumn.matches ? ROWS : filtered() ? PHONE_STEP : ON_PHONE);
 
   const years = yearsDesc(videos);
-  const fy = document.getElementById("f-year");
-  for (const y of years) fy.appendChild(new Option(yearName(y), y));
-  if (/^\d{4}-\d\d(-\d\d)?$/.test(state.y)) {       // a month from the stats page, a day of a trip
-    const whole = state.y.length > 7, name = dayWords(whole ? state.y : `${state.y}-01`,
-      { day: whole ? "numeric" : undefined, month: "long", year: "numeric" });
-    fy.appendChild(new Option(name, state.y));
-  }
-  fy.value = state.y;
-
-  const fc = document.getElementById("f-col");
-  const bySlug = {};
-  for (const [cid, c] of Object.entries(collections)) {
-    bySlug[c.slug] = Number(cid);
-    fc.appendChild(new Option(c.title, c.slug));
-  }
-  fc.value = state.c;
-  if (!trips.length) fc.options[0].textContent = fc.previousElementSibling.textContent = say("Series");
-
-  const fp = document.getElementById("f-place");
   const inPlace = new Map();       // country code -> ids of its streams, layovers included
   const countryName = countryNamer();
   openDoors();
   for (const [code, name, , , on, way] of places) {
     if (on.length + way.length) inPlace.set(code, { name: countryName(code, name), ids: new Set([...on, ...way]) });
   }
-  document.getElementById("f-place-box").hidden = !inPlace.size;
-  for (const [code, { name }] of [...inPlace].sort((a, b) => a[1].name.localeCompare(b[1].name))) {
-    fp.appendChild(new Option(name, code));
-  }
-  fp.value = state.p;
-
-  const fl = document.getElementById("f-lang");
-  const langName = langNamer();
-  for (const l of [...new Set(Object.values(videos).map((v) => v.lang).filter(Boolean))].sort()) {
-    fl.appendChild(new Option(`${langName(l)} (${l})`, l));
-  }
-  fl.value = state.l;
   state.o = orderButtons(document.getElementById("order"), ORDERS.filter(([o]) => o !== "east" || inPlace.size), params.get("o") || "", (o) => { state.o = o; sync(); });
-  hideIdle(fc, 1);
-  hideIdle(fl, 2);
 
-  const ft = document.getElementById("f-title");
-  fy.addEventListener("change", () => { state.y = fy.value; state.week = null; sync(); });
-  fc.addEventListener("change", () => { state.c = fc.value; sync(); });
-  fp.addEventListener("change", () => { state.p = fp.value; sync(); });
-  fl.addEventListener("change", () => { state.l = fl.value; sync(); });
-  ft.addEventListener("input", () => { state.title = ft.value; sync(); });
+  ft.addEventListener("input", () => { state.title = find.text(); sync(); });
   document.getElementById("find").addEventListener("submit", (e) => {      // Enter asks for what was said
     e.preventDefault();
-    if (top && top.words && ft.value.trim()) location.href = saidAt(ft.value.trim());
+    if (top && top.words && state.title) location.href = saidAt(state.title);
   });
   document.getElementById("f-clear").addEventListener("click", () => {
-    Object.assign(state, { y: "", c: "", p: "", l: "", title: "", week: null });
-    fy.value = fc.value = fp.value = fl.value = ft.value = "";
+    state.title = ft.value = "";
+    find.clear();
     sync();
   });
 
   function sync() {
     const p = new URLSearchParams();
-    if (state.y) p.set("y", state.y);
-    if (state.c) p.set("c", state.c);
-    if (state.p) p.set("p", state.p);
-    if (state.l) p.set("l", state.l);
-    if (state.week) p.set("w", state.week);
+    if (state.title) p.set("q", state.title);
+    find.write(p);
     if (state.o) p.set("o", state.o);
     history.replaceState(null, "", p.size ? `?${p}` : location.pathname + (document.documentElement.dataset.first ? "#home" : ""));
     state.shown = firstRows();
@@ -126,21 +86,19 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     if (phone.matches) facets.scrollIntoView();
   }
 
-  const facets = document.getElementById("facets"), showFacets = document.getElementById("f-show");
-  function openFacets(open) {
-    facets.classList.toggle("open", open);
-    showFacets.setAttribute("aria-expanded", String(open));
-  }
-  showFacets.addEventListener("click", () => openFacets(!facets.classList.contains("open")));
-  openFacets(Boolean(state.y || state.c || state.p || state.l));
+  const facets = document.getElementById("facets");
+  document.getElementById("f-show").addEventListener("click", (e) => {        // on a phone: the order comes with the names, and they stand at the top
+    if (!facets.classList.toggle("open", e.target.getAttribute("aria-expanded") === "true")) return;
+    scrollTo(0, 0);
+  });
   for (const size of [phone, oneColumn]) size.addEventListener("change", () => { state.shown = firstRows(); render(); });
 
   // --- trips: a small map and one button per trip; a press filters the list by it ---
-  const chosenTrip = () => trips.find((t) => t.slug === state.c) || null;
+  const chosenTrip = () => trips.find((t) => t.slug === find.one("c")) || null;
   let drawn;            // the trip the panel shows; redrawn only when that changes
 
   function pickTrip(trip) {
-    fc.value = state.c = state.c === trip.slug ? "" : trip.slug;
+    find.set("c", find.one("c") === trip.slug ? "" : trip.slug);
     sync();
     toList();
   }
@@ -217,8 +175,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       label.type = "button";
       label.title = say("only {year}", { year: yearName(year) });
       label.addEventListener("click", () => {
-        fy.value = state.y = state.y === year && !state.week ? "" : year;
-        state.week = null;
+        find.set("y", find.one("y") === year ? "" : year);
         sync();
         toList();
       });
@@ -241,9 +198,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
           cell.setAttribute("aria-label", cell.title);
           cell.tabIndex = -1;                      // one Tab stop; arrows move inside
           cell.addEventListener("click", () => {
-            const same = state.week === cell.dataset.week;
-            state.week = same ? null : cell.dataset.week;
-            fy.value = state.y = year;
+            find.set("w", find.one("w") === cell.dataset.week ? "" : cell.dataset.week);
             ft.value = state.title = "";
             sync();
             toList();
@@ -302,44 +257,39 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     setMode();
     thisDay.hidden = !onThisDay || filtered();
     countSaid();
-    const cid = state.c ? bySlug[state.c] : null;
     const pat = fold(state.title);
     const entries = Object.entries(videos)
-      .filter(([, v]) => videoMatches(v, state.y || null, cid, state.l || null))
-      .filter(([id]) => !state.p || (inPlace.has(state.p) && inPlace.get(state.p).ids.has(Number(id))))
-      .filter(([, v]) => !state.week ||
-        (v.date && `${yearOf(v)}-${weekOf(v.date)}` === state.week))
+      .filter(([id]) => find.passes(id))
       .filter(([id, v]) => !pat || titleHit(v, pat) ||
         chapterHits(id, pat).length)
       .sort(inOrder());
 
-    for (const f of [fy, fc, fp, fl, ft]) f.classList.toggle("on", f.value !== "");
     for (const b of document.querySelectorAll(".hm-cell[data-week]")) {
-      b.setAttribute("aria-pressed", String(b.dataset.week === state.week));
+      b.setAttribute("aria-pressed", String(b.dataset.week === find.one("w")));
     }
     for (const b of document.querySelectorAll(".hm-year")) {
-      b.setAttribute("aria-pressed", String(b.textContent === state.y));
+      b.setAttribute("aria-pressed", String(b.textContent === find.one("y")));
     }
     const all = Object.keys(videos).length, absent = Object.values(videos).filter((v) => !v.yt).length;
     facets.classList.toggle("filtered", filtered());
     document.getElementById("f-clear").hidden = !filtered();
     document.getElementById("f-count").textContent =
-      [pat && !entries.length ? say("No title and no chapter has it.") : pat ? plural(entries.length, "video has it in the title or a chapter", "videos have it in the title or a chapter")
-        : filtered() ? say("{n} of {all}", { n: entries.length, all: plural(all, absent ? "stream" : "video") })
+      pat && !entries.length ? say("No title and no chapter has it.") : pat ? plural(entries.length, "video has it in the title or a chapter", "videos have it in the title or a chapter")
+        : filtered() ? say("{n} of {all}", { n: entries.length, all: plural(all, !absent ? "video" : inParts(all) ? "part" : "stream") })
+          : absent && inParts(all) ? say("{parts}, {n} of them without a video", { parts: plural(all, "part"), n: fmtN(absent) })
           : absent ? say("{videos} and {streams} without one", { videos: plural(all - absent, "video"), streams: plural(absent, "stream") })
-            : plural(all, "video"),
-        state.week ? say("week from {day}", { day: longDay(weekStart(...state.week.split("-").map(Number))) }) : ""].filter(Boolean).join(", ");
-    const land = document.getElementById("to-country");
-    land.hidden = !state.p;
-    if (state.p) {
-      land.href = `country.html?c=${encodeURIComponent(state.p)}`;
-      land.textContent = say("All about {name}", { name: fp.selectedOptions[0].textContent });
+            : plural(all, "video");
+    const land = document.getElementById("to-country"), code = find.one("p");
+    land.hidden = !inPlace.has(code);
+    if (!land.hidden) {
+      land.href = `country.html?c=${encodeURIComponent(code)}`;
+      land.textContent = say("All about {name}", { name: find.nameOf("p") });
     }
-    const whole = document.getElementById("to-year");     // the chosen year on a page of its own
-    whole.hidden = !/^\d{4}$/.test(state.y);
+    const whole = document.getElementById("to-year"), year = find.one("y");     // the chosen year on a page of its own
+    whole.hidden = !/^\d{4}$/.test(year);
     if (!whole.hidden) {
-      whole.href = `year.html?y=${state.y}`;
-      whole.textContent = say("{year} on one page", { year: yearName(state.y) });
+      whole.href = `year.html?y=${year}`;
+      whole.textContent = say("{year} on one page", { year: yearName(year) });
     }
 
     renderTrips();
@@ -372,7 +322,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     if (!been.size) return;
     if (world) box.append(smallWorld(been));
     const line = elem("span", "way-line");
-    line.append(elem("b", "", fmtN(n)), elem("span", "", goal ? say("of {n} countries visited", { n: fmtN(goal) }) : say(n === 1 ? "country visited" : "countries visited")));
+    line.append(elem("b", "", fmtN(n)), elem("span", "", goal ? say("of {n} countries, the goal", { n: fmtN(goal) }) : say(n === 1 ? "country visited" : "countries visited")));
     if (goal) line.append(goalBar(n, goal));
     line.append(iconed(elem("span", "go", say("Open the map")), "globe"));
     box.append(line);
@@ -392,8 +342,17 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
 
   // --- above the list: what this is and one field (D-153); beside it the doors and three moments (D-211) ---
 
+  // A long stream is two or three videos: then the number of streams is another one than that of the list (D-276).
+  function inParts(all) {
+    return Boolean(stats && stats.streams) && stats.streams < all;
+  }
+
   function hello() {
     const byId = (id) => document.getElementById(id), said = top && top.words, field = byId("f-title");
+    // who reads this page aloud says its largest line: that is the site's name, and below it where it is (D-277)
+    const called = byId("called");
+    called.replaceChildren(elem("strong", "", meta.site.title), " ", elem("span", "", (location.host + location.pathname.replace(/[^/]*$/, "")).replace(/\/$/, "")));
+    called.hidden = !meta.site.title;
     // the site's own name is the name of the page and of nobody (D-202)
     const { streamer, streamer_page: own } = meta.site, who = elem(own ? "a" : "span", "", streamer);
     if (own) Object.assign(who, { href: own, target: "_blank", rel: "noopener noreferrer" });
@@ -402,13 +361,17 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     byId("what").hidden = false;
     if (stats && stats.streams) {
       const undated = (stats.years.find(([y]) => y === "undated") || [])[2] || 0, n = plural(stats.streams, "stream");
-      byId("how-much").textContent = [stats.first && undated * 10 <= stats.videos ? say("{streams} since {year}.", { streams: n, year: yearName(stats.first.slice(0, 4)) }) : `${n}.`,
+      const all = Object.keys(videos).length, absent = Object.values(videos).some((v) => !v.yt), since = stats.first && undated * 10 <= stats.videos;
+      const more = inParts(all) && plural(all, absent ? "part" : "video"), year = since && yearName(stats.first.slice(0, 4));
+      const told = since ? (more ? say("{streams} since {year}, in {parts}.", { streams: n, year, parts: more }) : say("{streams} since {year}.", { streams: n, year }))
+        : more ? say("{streams}, in {parts}.", { streams: n, parts: more }) : `${n}.`;
+      byId("how-much").textContent = [told,
         said ? say("Type a word and see every place where it was said.") : ""].filter(Boolean).join(" ");
       byId("how-much").hidden = false;
     }
     byId("look").hidden = !said;
     if (said) {
-      field.placeholder = say("a title, or anything that was ever said");
+      field.placeholder = say("a streamer, a country, a title, or any word said");
       field.setAttribute("aria-label", field.placeholder);
       const some = (top.try || []).map((e) => e.q);
       byId("try").append(...some.map((text) => {
@@ -526,9 +489,7 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
 
   // Where the Words page lists every place of a text, with the filters that are on.
   function saidAt(text) {
-    const p = new URLSearchParams({ q: text });
-    for (const [k, v] of [["y", state.y], ["c", state.c], ["l", state.l]]) if (v) p.set(k, v);
-    return `words.html?${p}`;
+    return `words.html?${find.write(new URLSearchParams({ q: text }))}`;
   }
 
   // How often the typed word was said. A sentence has no count here; the Words page looks for it.
@@ -556,10 +517,6 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
     }, TYPING_MS);
   }
 
-  // As YouTube has the title, and as the row shows it.
-  const titleHit = (v, pat) =>
-    [v.title || "", streamName(v).name, v.date || ""].some((said) => fold(said).includes(pat));
-
   // The chapters of one stream whose name holds the folded text.
   function chapterHits(id, pat) {
     return (chaptersOf.get(id) || []).filter(([, name]) => fold(name).includes(pat));
@@ -569,8 +526,11 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
   function videoRow(id, v, pat, town = "") {
     const li = elem("li", "stream");
     const text = elem("div", "stream-text"), line = elem("div", "stream-line");
-    if (meta.pictures) li.append(streamPicture(id, v));
-    const { name: title, part } = streamName(v);
+    const { name: title, part } = streamName(v), play = playButton(v, 0, title || v.date || say("(no title)")), pic = elem("div", "pic-here");
+    if (meta.pictures) {
+      pic.append(streamPicture(id, v), play);
+      li.append(pic);
+    } else line.append(play);
     text.append(videoLink(v, 0, "name", title || say("(no title)")), line);
     li.append(text);
     line.append(elem("span", "when", v.date || say("undated")));
@@ -595,7 +555,6 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
       line.append(b);
     }
     line.append(...onTrip(id, chosenTrip()));
-    if (id === newest && !filtered()) line.append(playButton(v, 0, title || v.date, true));
     li.append(below);
     return li;
   }
@@ -623,4 +582,5 @@ const THIS_DAY = 4;     // streams of today's day in other years, one of a year
   renderCalendar();
   state.shown = firstRows();
   render();
+  if (location.hash === "#heatmap") document.getElementById("heatmap").scrollIntoView({ block: "center" });      // the list came after the browser had looked for it
 })();

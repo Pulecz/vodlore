@@ -23,10 +23,10 @@ import errno, gzip, hashlib, json, os, re, shutil, time, zlib
 from collections import defaultdict
 from pathlib import Path
 
-from . import archive, db, geo as geo_mod, theme, tiles as tiles_mod, tokens as tokens_mod
-from . import achievements as achievements_mod, borders, clips as clips_mod, counters as counters_mod, landing, listen
-from . import country as country_mod, elsewhere, feed, fixes, frames, goal as goal_mod, guess, moments as moments_mod, nights, pictures, places as places_mod, preview, recap as recap_mod
-from . import news, overrides, shots, sights, stats as stats_mod, takeout, team, ui
+from . import __version__, archive, db, geo as geo_mod, theme, tiles as tiles_mod, tokens as tokens_mod
+from . import achievements as achievements_mod, borders, travel, clips as clips_mod, counters as counters_mod, landing, listen, marker
+from . import country as country_mod, elsewhere, feed, fixes, frames, goal as goal_mod, guess, moments as moments_mod, nights, photos, pictures, places as places_mod, preview, recap as recap_mod
+from . import ideas, news, overrides, people, shots, sights, spellings, stats as stats_mod, takeout, team, ui
 from . import translated, trips as trips_mod, world, year as year_mod
 from .door import Refused
 from .search import Around, read_stopwords, slugify
@@ -37,6 +37,7 @@ from .ui import console, progress, warn
 COLD_MAX = 2000          # occurrences; above = hot (v.json + year pages)
 PAGE_OCC = 10_000        # max occurrences per hot year page
 SHARD_SPLIT = 1 << 20    # gz bytes; larger 1-char shards split into 2-char
+MADE_BY = "archive.db.made-by"      # the version that wrote the pages: scripts/daily/daily.sh lets no older one write them again (D-271)
 STATE_BATCH = 500        # export_state rows per commit (a commit is an fsync)
 EFF_DATE = "COALESCE(date_override, stream_date)"
 EFF_TITLE = "COALESCE(title_override, title)"
@@ -238,10 +239,34 @@ def _placed(path, st):
     return (p.st_dev, p.st_ino) == (st.st_dev, st.st_ino) or p.st_size == st.st_size
 
 
+def _age(version):
+    """0.6.0.dev21 comes before 0.6.0, and that before 0.6.1. None for what is no version."""
+    m = re.fullmatch(r"(\d+(?:\.\d+){0,3})(?:\.?dev(\d+))?", version.strip())
+    return m and ([int(n) for n in m[1].split(".")], int(m[2]) if m[2] else float("inf"))
+
+
+def not_older(root):
+    """Stop when a newer version wrote the pages: this one would write its older pages over them (D-281). On 2027-01-01 the
+    desk of an older package did that, and the mark went with it, so the run of the morning would have put them online."""
+    try:
+        made = (Path(root) / MADE_BY).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return
+    by, own = _age(made), _age(__version__)
+    if by and own and own < by:
+        raise SystemExit(f"export: a newer version, {made}, wrote this site, and this is {__version__}. Nothing was written. Install the newer one. "
+                         f"To go back to this one on purpose, delete {MADE_BY}.")
+
+
 def export(conn, cfg, root, full=False, gz=None, dry=False, today=None):
     """Write the site; -> the paths that went. It alone is for others to read."""
+    if not dry:
+        not_older(root)
     with archive.public():
-        return _written(conn, cfg, root, full, gz, dry, today)
+        stale = _written(conn, cfg, root, full, gz, dry, today)
+    if not dry:
+        (Path(root) / MADE_BY).write_text(__version__ + "\n", encoding="utf-8")
+    return stale
 
 
 def _written(conn, cfg, root, full, gz, dry, today):
@@ -282,6 +307,7 @@ def stopwords(cfg, root):
 
 
 def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
+    console.print("export: looking at what the pages show", soft_wrap=True)
     trips = geo_mod.build(conn, limit, nights.on(cfg))  # rebuilt every run: a few sha-gated files per trip
     tiles = tiles_mod.coverage(root, trips, conn, nights.on(cfg))  # fails before anything is written
     maps = tiles_mod.names(tiles, root, w.state, w.site)
@@ -302,7 +328,7 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     stopset = stopwords(cfg, root)
     shown, large = pictures.ready(conn, root), pictures.ready(conn, root, pictures.LARGE)
     never, unasked = takeout.never_random(cfg), takeout.not_said_most(cfg)
-    chapters = _emit_singles(conn, w, trips, tiles, maps, root / tiles_mod.TILES, never, {v: 2 if v in large else 1 for v in shown}, hold, cfg.site)
+    chapters, legs, listed = _emit_singles(conn, w, trips, tiles, maps, root / tiles_mod.TILES, never, {v: 2 if v in large else 1 for v in shown}, hold, cfg.site)
     for vid, path in shown.items():
         w.link(f"data/pictures/{vid}.jpg", path)
     for vid, path in large.items():
@@ -318,17 +344,25 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     for m in diary.get("data/moments.json", ()):      # files before the list that names them
         for end in (".jpg", ".mp4") if "clip" in m else ():
             w.link(f"data/clips/{m['clip']}{end}", root / clips_mod.DIR / f"{m['clip']}{end}")
-    for cid in diary.get("data/recap.json", ()):      # what a day of a trip shows (T-059)
+    for cid in diary.get("data/recap.json", {}).keys() - {recap_mod.NO_TRIP}:      # what a day of a trip shows (T-059)
         w.emit(f"data/chapters/{cid}.json", dumps(_chapters_of(conn, cid, chapters)))
     for name, obj in diary.items():
         w.emit(name, dumps(obj))
-    _emit_streams(conn, w, chapters, own | through, diary.get("data/moments.json", ()), _corrected(conn, root, takeout.hotel_words(cfg)))
+    abouts, rides = {}, None
     if "data/places.json" in diary:
         w.emit("data/countries.geojson", dumps(places_mod.outlines({r[0] for r in diary["data/places.json"]["countries"]})))
         w.emit(world.NAME, dumps(world.small()))
-        for code, page in country_mod.build(conn, root, diary["data/places.json"], trips, never, geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), own).items():
-            w.emit(f"{country_mod.FOLDER}/{code}.json", dumps(page))
+        seen = marker.build(diary["data/places.json"], legs)
+        w.emit(marker.NAME, dumps(seen))
+        if rides := travel.site(diary["data/places.json"], chapters, listed, root):
+            w.emit(travel.NAME, dumps(rides))
+        pages = country_mod.build(conn, root, diary["data/places.json"], trips, never, geo_mod.fresh(conn, limit), takeout.hotel_words(cfg), own)
+        if cfg is None or cfg.features.get("guide") is not False:
+            abouts = _emit_guide(conn, w, root, diary["data/places.json"], pages)
+        for code, page in pages.items():
+            w.emit(f"{country_mod.FOLDER}/{code}.json", dumps(page | ({"seen": seen["seen"][code]} if code in seen["seen"] else {})))
 
+    _emit_streams(conn, w, chapters, own | through, diary.get("data/moments.json", ()), _corrected(conn, root, takeout.hotel_words(cfg)), abouts)
     game = guess.build(conn, diary["data/places.json"]["countries"], set(shown), set(large), today, dry, guess.shots(own, guess.taken_out(root), places_mod.parts(conn)), borders.waiting(conn),
                        guess.spots(conn, diary["data/places.json"], trips, own, guess.taken_out(root))) if "data/places.json" in diary and cfg.features.get("guess") is not False else None
     if game:
@@ -392,11 +426,21 @@ def _export(conn, cfg, root, w, full, dry, limit, hold, today=None):
     if "data/moments.json" in diary:
         meta["moments"] = len(diary["data/moments.json"])
     if "data/recap.json" in diary:
-        meta["recap"] = len(diary["data/recap.json"])  # collections with a page of their own
+        meta["recap"] = len(diary["data/recap.json"].keys() - {recap_mod.NO_TRIP})  # collections with a page of their own
     if year_mod.NAME in diary:
         meta["years"] = len(diary[year_mod.NAME])     # each has a page (D-144)
     if "data/counters.json" in diary:             # the ones a helper may count for, by name
         meta["counters"] = [[c["id"], c["name"], c.get("trip")] for c in diary["data/counters.json"] if "every" not in c]
+    if people.NAME in diary:
+        meta["people"] = len(diary[people.NAME])
+        # to say that somebody else is there, too: a file can say it, and the server's program from before can not read that (D-267)
+        meta["with"] = cfg.features.get("send") is not True or "with" in team.state(root)["kinds"]
+    if conn.execute("SELECT 1 FROM collections WHERE found>0").fetchone():         # "Is that right?" on such a trip, as with `with`
+        meta["ask_trips"] = cfg.features.get("send") is not True or "trip" in team.state(root)["kinds"]
+    if rides:
+        meta["travel"] = {kind: len(rides[kind]) for kind in travel.KINDS if rides[kind]}
+    if spellings.NAME in diary:
+        meta["spellings"] = len(diary[spellings.NAME])
     if "data/achievements.json" in diary:
         meta["achievements"] = len(diary["data/achievements.json"])
     w.emit("data/meta.json", dumps(meta))
@@ -442,7 +486,25 @@ def _corrected(conn, root, quiet):
     return out
 
 
-def _emit_streams(conn, w, titles, own, chosen, corrected):
+def _emit_guide(conn, w, root, visited, pages):
+    """What the travel guide says, a file for each country, and its photos (D-259). -> {video id: [which rows of `towns` in
+    places.json have something to tell]}, so that the page of a stream offers no fold with nothing in it."""
+    shots, blocked, out, told = photos.known(root), takeout.blocked_of(conn), defaultdict(list), set()
+    been = {c[0] for c in visited["countries"] if c[4]}
+    for code, page in pages.items():
+        if found := country_mod.about(code, page, blocked, shots if code in been else None):
+            w.emit(f"{country_mod.GUIDE}/{code}.json", dumps(found))
+            for x in (found.get("land", {}), *found.get("towns", ())):
+                if shot := x.get("photo"):
+                    w.link(f"{country_mod.GUIDE}/{shot['file']}", root / photos.DIR / shot["file"])
+        told |= {(code, t["name"], *t["at"]) for t in page.get("towns", ()) if t.get("about")}
+    for i, (code, name, lat, lon, vids) in enumerate(visited.get("towns", ())):
+        for vid in vids if (code, name, lat, lon) in told else ():
+            out[vid].append(i)
+    return out
+
+
+def _emit_streams(conn, w, titles, own, chosen, corrected, abouts):
     """data/streams/<id>.json for the page of each stream (D-241): what the site shows of it anyway, in one small file. Its
     words are in data/tokens/, and `said` says whether there are any, so that the page asks for no file that is not there."""
     chapters, shots, best = {vid: [c[:2] for c in found] for vid, found in titles}, defaultdict(list), defaultdict(list)
@@ -451,7 +513,7 @@ def _emit_streams(conn, w, titles, own, chosen, corrected):
     for m in chosen:
         best[m["v"]].append([m["t"], m["title"]])
     for vid, said in conn.execute("SELECT id, EXISTS (SELECT 1 FROM tokens t WHERE t.video_id=v.id) FROM videos v WHERE off_site=0 ORDER BY id").fetchall():
-        found = {"chapters": chapters.get(vid), "shots": sorted(shots[vid]), "moments": sorted(best[vid]), "said": said, "fixed": corrected.get(vid)}
+        found = {"chapters": chapters.get(vid), "shots": sorted(shots[vid]), "moments": sorted(best[vid]), "said": said, "fixed": corrected.get(vid), "about": abouts.get(vid)}
         w.emit(f"data/streams/{vid}.json", dumps({k: x for k, x in found.items() if x}))
 
 
@@ -485,9 +547,10 @@ def _copy_shell(w, conn, site, seen):
     # one in ten without a day: the archive is young, and the oldest day known is not its first
     n, since = conn.execute(f"SELECT COUNT(*), CASE WHEN COUNT({EFF_DATE}) * 10 >= COUNT(*) * 9 THEN "
                             f"substr(MIN({EFF_DATE}), 1, 4) END FROM videos WHERE off_site=0").fetchone()
+    said = conn.execute("SELECT 1 FROM words WHERE total>0 LIMIT 1").fetchone() is not None
     for f in sorted(shell.iterdir()):
         if f.suffix == ".html":
-            page = preview.head(f.name, f.read_text(encoding="utf-8"), site, n, since)
+            page = preview.head(f.name, f.read_text(encoding="utf-8"), site, n, since, said)
             w.emit(f.name, preview.first(f.name, preview.menu(f.name, page, preview.links(site)), site, seen))
         elif f.suffix in (".js", ".css", ".jpg"):
             w.emit(f.name, f.read_bytes())
@@ -532,6 +595,12 @@ def _diary(conn, limit, cfg, root, own=None):
                         (year_mod.NAME, year_mod.build(conn, waiting, quiet))):
         if found:
             out[name] = found
+    if cfg and cfg.features.get("ideas") is True:
+        out[ideas.NAME] = ideas.cards(conn, root)          # also without a card: the page has a form for one
+    if guests := people.build(conn, root):
+        out[people.NAME] = guests
+    if ways := spellings.build(conn, root):
+        out[spellings.NAME] = ways
     return out
 
 
@@ -611,18 +680,23 @@ def _emit_singles(conn, w, trips, tiles, maps, tdir, quiet, shown, hold, site):
         w.emit(base + "markers.json", dumps(trip["markers"]))
         w.emit(base + "track.json", dumps(trip["track"]))
     small = trips_mod.build(conn, trips)  # the home and Words pages' own trip file (D-087)
+    legs = marker.ways(small, {int(vid): v["date"] for vid, v in videos.items() if v.get("date")})
+    for cid, trip in (small or {}).pop("apart", {}).items():
+        w.emit(f"{trips_mod.FOLDER}/{cid}.json", dumps(trip))
     if small:
         w.emit("data/trips.json", dumps(small))
     for name, public in maps.items():  # also before it
         w.link(f"data/tiles/{public}", tdir / name)
     collections = {}
-    for cid, slug, title, kind, color, sort in conn.execute(
-            "SELECT id, slug, title, kind, color, sort FROM collections ORDER BY id"):
+    for cid, slug, title, kind, color, sort, by_program, ko, auto in conn.execute(
+            "SELECT id, slug, title, kind, color, sort, found, ko, auto FROM collections ORDER BY id"):
         (n,) = conn.execute(
             "SELECT count(*) FROM video_collections vc JOIN videos v ON v.id=vc.video_id"
             " WHERE vc.collection_id=? AND v.off_site=0", (cid,)).fetchone()
         entry = {"slug": slug, "title": title, "kind": kind, "color": color, "sort": sort,
                  "n": n}
+        if by_program:                 # 1 = found, 2 = and somebody said that it is right (D-283)
+            entry |= {"found": by_program} | ({"ko": ko} if ko else {}) | ({"auto": auto} if auto else {})
         if cid in trips:  # only trips with geo: other archives' bytes stay the same
             entry["has_geo"] = 1
             entry["bbox"] = trips[cid]["bbox"]
@@ -632,7 +706,7 @@ def _emit_singles(conn, w, trips, tiles, maps, tdir, quiet, shown, hold, site):
                 entry["tiles"] = maps[tiles["corridors"][cid]]  # below data/tiles/ (D-068, D-219)
         collections[str(cid)] = entry
     w.emit("data/collections.json", dumps(collections))
-    return titles
+    return titles, legs, videos
 
 
 def _scope(conn, full, totals, flipped=()):
@@ -820,7 +894,7 @@ def _scope_matcher(conn, dirty_words, dirty_vids):
             return True                      # site shell files: always regenerated
         base = path[:-3] if path.endswith(".gz") else path
         if base in tok or base.startswith(("data/geo/", "data/tiles/", "data/clips/", "data/pictures/", "data/tr/",
-                                                 "data/chapters/", "data/streams/", f"{country_mod.FOLDER}/")):  # every run
+                                                 "data/chapters/", "data/streams/", f"{trips_mod.FOLDER}/", f"{country_mod.FOLDER}/", f"{country_mod.GUIDE}/")):  # every run
             return True
         if base.startswith(prefix):
             if base.startswith("data/words/index-") or base == "data/words/top.json":
@@ -830,7 +904,7 @@ def _scope_matcher(conn, dirty_words, dirty_vids):
             return slug in dirty_slugs or slug not in all_slugs
         return base in ("data/meta.json", "data/videos.json", "data/timeline.json",
                         "data/titles.json", "data/collections.json", "data/trips.json",
-                        "data/places.json", "data/countries.geojson", world.NAME, "data/stats.json",
-                        "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME, guess.NAME, news.NAME,
+                        "data/places.json", "data/countries.geojson", world.NAME, marker.NAME, travel.NAME, "data/stats.json",
+                        "data/moments.json", "data/achievements.json", "data/recap.json", "data/counters.json", year_mod.NAME, guess.NAME, news.NAME, ideas.NAME, people.NAME, spellings.NAME,
                         "data/ngrams.json")  # no longer written (D-085): goes away
     return in_scope

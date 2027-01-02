@@ -10,7 +10,7 @@ from tests.helpers import A, B, C, seed_archive
 from tests.test_geo import write
 from vodlore import cli, collections, db, export, geo, places
 
-KR, JP, GI, UM = ("\U0001F1F0\U0001F1F7", "\U0001F1EF\U0001F1F5", "\U0001F1EC\U0001F1EE",
+KR, JP, TK, UM = ("\U0001F1F0\U0001F1F7", "\U0001F1EF\U0001F1F5", "\U0001F1F9\U0001F1F0",
                   "\U0001F1FA\U0001F1F2")
 
 
@@ -46,15 +46,15 @@ def on_site(root):
 
 # --- the list --------------------------------------------------------------------------
 
-def test_the_list_has_237_countries_and_every_un_member():
-    assert len(places.world()) == 237 and len(places.UN) == 193
+def test_the_list_has_238_countries_and_every_un_member():
+    assert len(places.world()) == 238 and len(places.UN) == 193
     assert places.UN <= set(places.world())
     assert places.world()["AU"] == ("Australia", "Oceania") and "TW" in places.world()
     assert places.world()["MV"] == ("Maldives", "Asia")
     assert {c for _, c in places.world().values()} == {
         "Asia", "Europe", "Africa", "North America", "South America", "Oceania", "Antarctica"}
     shapes = places.outlines()["features"]
-    assert len(shapes) == 242 and {f["properties"]["c"] for f in shapes} == {"", *places.world()}
+    assert len(shapes) == 243 and {f["properties"]["c"] for f in shapes} == {"", *places.world()}
 
 
 def test_a_country_inside_another_is_a_hole_in_it():
@@ -113,9 +113,9 @@ def test_a_flag_alone_in_time_is_named(arch, capsys):
 
 def test_a_flag_that_is_not_in_the_list_is_reported(arch, capsys):
     root, cfg, conn = arch
-    titles(conn, f"The rock {GI}", "x", "y")
+    titles(conn, f"The rock {TK}", "x", "y")
     assert places.confirm_flags(conn, root) == 0
-    assert "the flag GI is not in the list of countries" in capsys.readouterr().out
+    assert "the flag TK is not in the list of countries" in capsys.readouterr().out
     places.suggest(conn, root)
     assert "NOT IN THE LIST" in capsys.readouterr().out
 
@@ -217,3 +217,14 @@ def test_the_command_line(arch, capsys):
     assert visits(conn) == [(1, "KR", "stream"), (2, "JP", "transit")]
     with pytest.raises(SystemExit, match="name one of"):
         cli.main(["-C", str(root), "places", "confirm"])
+
+
+@pytest.mark.parametrize("title, meant", [("Last day in Osaka, tmr Tokyo", False), ("See you in Tokyo", False), ("Chilling before Tokyo", False), ("Tokyo, tomorrow Osaka", True), ("After the rain Tokyo", True), ("Short stream in Tokyo", True)])
+def test_a_town_that_comes_tomorrow_is_not_where_the_streamer_is(title, meant):
+    from vodlore import towns
+    assert towns._other_day(("tokyo",), title) is not meant
+
+
+def test_a_road_with_the_name_of_a_town_lies_in_another_one():
+    from vodlore import towns
+    assert towns._street(("lisbon",), "Exploring Lisbon Rd") and not towns._street(("taipei",), "Taipei Zoo")

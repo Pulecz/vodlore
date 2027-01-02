@@ -118,7 +118,7 @@ def spots(conn, visited, trips, own, out=()):
         found[vid] = code[vid], seen.get(vid, []), where, name
     for trip in trips.values():
         for mark in trip["markers"]:
-            for vid, t in mark["m"] if not DAY_RE.search(mark["name"]) else ():
+            for vid, t in mark["m"] if not (DAY_RE.search(mark["name"]) or "town" in mark) else ():          # a town is no exact place
                 if vid in code and size[vid]:
                     at[vid].append((t, [mark["lng"], mark["lat"]], mark["name"]))
     for vid, marks in at.items():

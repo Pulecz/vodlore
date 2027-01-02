@@ -179,7 +179,8 @@ def test_one_year_alone_from_town_to_town(page, world_site):  # noqa: F811
     find.fill("korea")
     assert ["South Korea", "not this year"] in found()
     far = page.evaluate("document.getElementById('map').map.getZoom()")
-    page.evaluate("() => { window.near = 0; window.dots = 0; const m = document.getElementById('map').map; m.on('move', () => { window.near = Math.max(window.near, m.getZoom()); if (m.getLayer('passed-towns')) window.dots++; }); }")
+    page.evaluate("() => { window.near = 0; window.dots = 0; const m = document.getElementById('map').map; m.on('move', () => { window.near = Math.max(window.near, m.getZoom()); });"
+                  " const add = m.addLayer.bind(m); m.addLayer = (l, ...more) => { if (l.id === 'passed-towns') window.dots++; return add(l, ...more); }; }")
     page.get_by_role("button", name="Play the journey").click()
     page.locator("#arrival button").wait_for()
     assert page.evaluate("cards") == ["Japan | Tokyo, Osaka | 1 Mar | 1/1 countries", "1 country | 2 towns, 1 arrival"], "two near towns are one stop"

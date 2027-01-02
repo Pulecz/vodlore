@@ -21,7 +21,7 @@ def addresses(page, where):  # noqa: F811
 
 def opened(page, site):  # noqa: F811
     goto(page, site, "help.html")
-    page.locator(".help-part").last.wait_for()
+    page.locator(".manual-part").last.wait_for()
 
 
 @pytest.mark.parametrize("kind", ["year_site", "trip_site", "moment_site"])
@@ -29,7 +29,7 @@ def test_every_example_and_every_page_of_the_map_opens_something(page, request, 
     site = request.getfixturevalue(kind)
     opened(page, site)
     assert_clean(page)
-    all_of = sorted({*addresses(page, "#help a"), *addresses(page, ".site-map a")})
+    all_of = sorted({*addresses(page, ".to-press a"), *addresses(page, ".site-map a")})
     assert len(all_of) >= 8 and all(a.split("?")[0].split("#")[0].endswith(".html") or a == "feed.xml" for a in all_of), all_of
     for at in all_of:
         if at == "feed.xml":
@@ -37,7 +37,7 @@ def test_every_example_and_every_page_of_the_map_opens_something(page, request, 
             continue
         page.goto("about:blank")
         goto(page, site, at)
-        page.wait_for_function("() => !document.getElementById('site-title').textContent.includes('\\u2026')")
+        page.wait_for_function("() => document.documentElement.dataset.ready !== undefined")
         page.wait_for_load_state("networkidle")
         said = page.evaluate("document.body.innerText")
         assert not [x for x in NOTHING if x in said], (at, said[:400])
@@ -53,19 +53,21 @@ def test_a_word_on_the_map_is_one_of_a_trip_with_a_route(page, trip_site):  # no
     altered(page, trip_site, "meta", lambda m: m | {"recap": 2})
     page.route("**/data/recap.json", lambda r: r.fulfill(json={on: {"said": [["rare", 2, 90.0], ["hello world", 7, 3.0]]}, off: {"said": [["louder", 99, 9.0]]}}))
     opened(page, trip_site)
-    link = page.locator(".help-idea a")
+    link = page.locator("#how-wordmap .to-press a")
     asked = parse_qs(urlsplit(link.get_attribute("href")).query)
-    assert asked == {"c": [own[on]["slug"]], "q": ["hello world"]} and link.inner_text() == "\"hello world\" on the map"
+    assert asked == {"c": [own[on]["slug"]], "q": ["hello world"]} and link.inner_text() == "hello world"
 
 
 @pytest.mark.parametrize("kind", ["bare_site", "mute_site"])
 def test_an_archive_with_little_promises_little(page, request, kind):  # noqa: F811
     opened(page, request.getfixturevalue(kind))
     links = {*addresses(page, "#help a"), *addresses(page, ".site-map a")}
+    links = {x for x in links if not x.startswith("#")}                 # the contents of the page itself
     assert links == {"index.html", "words.html", "help.html", *(["year.html", "year.html#years-numbers"] if any("year" in x for x in links) else ["stats.html"])}
-    assert page.locator(".help-idea li").count() == 5, "the idea is the same for every streamer"
-    titles = page.locator(".help-part h3").all_inner_texts()
-    assert titles[0] == "Find a stream" and titles[-1] == "Something is wrong or missing?" and not {"The countries", "Trips", "Moments", "To play", "Find what was said"} & set(titles)
+    titles = page.locator(".manual-part h4").all_inner_texts()
+    assert titles[0] == "Find a stream" and titles[-1] == "Language and light"
+    assert not {"The map of the countries", "Trips, day by day", "Chosen moments", "Which country is this?", "Find what was said", "Who else is in a stream", "Feedback"} & set(titles)
+    assert page.locator("#readers button").all_inner_texts() == ["For viewers", "For the streamer", "For whoever cuts videos", "For whoever runs the site"], "nobody sends anything here"
     assert_clean(page)
 
 
@@ -100,25 +102,25 @@ def test_the_streams_have_the_address_of_their_tab(page, year_site):  # noqa: F8
 
 def test_the_own_list_is_offered_when_there_is_one(page, moment_site):  # noqa: F811
     opened(page, moment_site)
-    part = page.locator(".help-part", has=page.get_by_role("heading", name="A list of your own"))
-    assert part.locator("li").inner_text().split("\n")[0].startswith("All moments")
+    part = page.locator("#how-list")
+    assert part.locator(".to-press a").all_inner_texts() == ["Open Moments"]
     goto(page, moment_site, "moments.html")
     page.get_by_role("button", name="Keep").first.click()
     opened(page, moment_site)
-    assert part.locator("a").inner_text() == "My list"
-    part.locator("a").click()
+    assert part.locator(".to-press a").inner_text() == "My list"
+    part.locator(".to-press a").click()
     page.locator("#my-list li").first.wait_for()
     altered(page, moment_site, "meta", lambda m: m | {"features": m["features"] | {"my_list": False}})
     opened(page, moment_site)
     assert part.count() == 0
 
 
-@pytest.mark.parametrize("width, least", [(1600, 3), (1366, 3), (820, 2), (390, 1)])
+@pytest.mark.parametrize("width, least", [(1600, 3), (1366, 2), (820, 1), (390, 1)])
 def test_the_manual_has_no_hole(page, year_site, width, least):  # noqa: F811
     page.set_viewport_size({"width": width, "height": 900})
     opened(page, year_site)
-    lines = page.evaluate("""() => { const by = {}; for (const p of document.querySelectorAll('.help-part')) { const r = p.getBoundingClientRect(); (by[Math.round(r.top + scrollY)] ??= []).push(r); }
-      const whole = document.getElementById('parts').getBoundingClientRect();
+    lines = page.evaluate("""() => { const by = {}; for (const p of document.querySelectorAll('.manual-part')) { const r = p.getBoundingClientRect(); (by[Math.round(r.top + scrollY)] ??= []).push(r); }
+      const whole = document.querySelector('.manual-parts').getBoundingClientRect();
       return Object.values(by).map((l) => [l.length, Math.round(l[0].left - whole.left), Math.round(whole.right - l.at(-1).right)]); }""")
-    assert lines[0][0] >= least and all(left == right == 0 for _, left, right in lines), lines
+    assert max(n for n, _, _ in lines) >= least and all(left == right == 0 for _, left, right in lines), lines
     assert page.evaluate("document.documentElement.scrollWidth") <= width

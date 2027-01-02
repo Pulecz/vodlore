@@ -75,7 +75,7 @@ def yes(front, says=True):
     return ana
 
 
-NONE = {"ideas": 0, "changes": 0, "gone": 0, "waiting": 0, "asks": 0, "left": 0}
+NONE = {"ideas": 0, "changes": 0, "picks": 0, "gone": 0, "waiting": 0, "asks": 0, "left": 0}
 
 
 def test_an_idea_from_a_person_to_the_archive_and_back(front, arch):
@@ -92,7 +92,7 @@ def test_an_idea_from_a_person_to_the_archive_and_back(front, arch):
     assert ideas.shown(conn, root)["GE"][0]["want"] == 1 and ideas.shown(conn, root)["GE"][0]["id"] == idea["id"]
     edits.Edits(root).undo([edits.Edits(root).log()[-1]["id"]])
     assert names(root) == [] and sending.sync(conn, root)["ideas"] == 0 and names(root) == [], "Undo on the desk stays"
-    assert Visitor(front, "Bob").get("/ideas")[1] == {"ideas": {}, "wants": {}, "gone": []}
+    assert Visitor(front, "Bob").get("/ideas")[1] == {"ideas": {}, "wants": {}, "gone": [], "picks": {}}
 
 
 def test_an_undo_before_the_server_heard_of_it(front, arch):
@@ -323,6 +323,8 @@ def test_an_idea_keeps_its_presses_under_another_name(tmp_path):
             import contextlib
             from vodlore import db
             return contextlib.closing(db.connect(root / "archive.db"))
+        def cfg(self):
+            return archive.Config()
     Desk.root = root
     page = idealist.IdeaList(Desk())
     page.idea({"ref": page.list()["ideas"][0]["ref"], "country": "IS", "name": "Warm river"})

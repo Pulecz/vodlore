@@ -2,6 +2,9 @@
 # path	sha256	name and version	where it comes from, and the file inside; %40 is an @, so that nobody takes
 # a picture for a mail address
 site/vendor/basemaps.js	551864f01da1bfe3005e99987197f22f56d0c35f9a10fa1727a889e2434af16d	Protomaps basemaps 5.7.2	https://registry.npmjs.org/@protomaps/basemaps/-/basemaps-5.7.2.tgz package/dist/basemaps.js
+site/vendor/clipparts.css	0d7050dd05245820f4da48f6a11fc8979708282afaa28b37bf7304480d091583	Clip parts of 2026-12-31	by the author of this program, out of another one of theirs: clipparts.css
+site/vendor/clipparts.js	66eb8df1094ab2b88f3dda663fef0007684aeaeb06c5a32d988cc0a1e56f8fd3	Clip parts of 2026-12-31	by the author of this program, out of another one of theirs: clipparts.js
+site/vendor/flags.woff2	9f04f14429bb6a9f415c7a4dd902a918d7e81a4f7526c415496fdb063954e3b8	Twemoji Mozilla 0.6.0	https://registry.npmjs.org/country-flag-emoji-polyfill/-/country-flag-emoji-polyfill-0.1.10.tgz package/dist/TwemojiCountryFlags.woff2
 site/vendor/fonts/Noto Sans Devanagari Regular v1/62720-62975.pbf	a0a09f66e93e2bb5a0d215513c1a88968fd2aad43f71a8346156df481f8961ff	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Devanagari Regular v1/62720-62975.pbf
 site/vendor/fonts/Noto Sans Devanagari Regular v1/62976-63231.pbf	be7f98b6c4901402e099c162f04ca7a09deb59c0b540c765726b6c25402747d9	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Devanagari Regular v1/62976-63231.pbf
 site/vendor/fonts/Noto Sans Devanagari Regular v1/63232-63487.pbf	6b378bfde50aa44c346e772fa2b4dd5a5dce69b7ef743d037abc18dd6587da76	basemaps-assets 028c18f713ba	https://github.com/protomaps/basemaps-assets fonts/Noto Sans Devanagari Regular v1/63232-63487.pbf

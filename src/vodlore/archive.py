@@ -177,9 +177,10 @@ title = ""
 
 [features]              # page gates -> meta.json (default-on; set false to hide)
 # count_failed = false  # a trip's page then shows no number of failed challenges
-# guide = false         # the page of a country shows no sights out of the travel guide
+# guide = false         # no "About" for towns and countries out of the travel guide, and no photo of them is fetched
 # send = true           # visitors send ideas and changes; first see "The team and what people send" in the manual
 # feedback = true       # a button "Feedback" on every page, for everybody; first see "Feedback" in the manual
+# ideas = true          # the page "Ideas": what the site can do, what could be next, and what the streamer picks of it
 
 [ytdlp]
 extra_args = []         # PO-token / rate workarounds, passed through verbatim
@@ -209,7 +210,7 @@ error_attempts = 5      # consecutive failures before 'unavailable'
 # [site]: what the pages read, and what only the programs do. A key that is on neither list is not published: it
 # may be one of the second list, written wrong.
 SITE_SHOWN = {"title", "footer", "made_by", "made_with", "streamer", "streamer_page"}
-SITE_PRIVATE = {"address", "colors", "first_page", "hide_nights", "hold_days", "hold_minutes", "hold_returns", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview", "try"}
+SITE_PRIVATE = {"address", "colors", "first_page", "found_trips", "hide_nights", "hold_days", "hold_minutes", "hold_returns", "hold_words", "keep_removed", "links", "never_random", "not_said_most", "place_delay_days", "preview", "try"}
 CHANNEL = re.compile(r"[a-z0-9_-][a-z0-9._-]{0,39}")
 KNOWN_KEYS = {
     "site": SITE_SHOWN | SITE_PRIVATE,

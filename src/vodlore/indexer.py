@@ -6,11 +6,11 @@ Contracts from DESIGN.md "Data store":
   export and index from overlapping).
 - fts (when present) stores the NORMALIZED token stream, never raw text - the
   prefilter can only diverge from our tokenizer if we feed it different bytes.
-- words.total is recomputed FROM postings after every batch, never patched;
+- words.total is recomputed FROM postings after every batch that changed any, never patched;
   zero-total words keep their row (slug stability).
 """
 
-import datetime, hashlib, json, time
+import datetime, hashlib, json, os, time
 from collections import Counter
 from pathlib import Path
 
@@ -19,6 +19,10 @@ from .search import slugify
 from .subs import BadSubs, info_language, parse_sub, pick_sub
 from .tokenizer import REV, tokenize
 from .ui import console, escape, progress, trunc, warn
+
+
+SEEN = "archive.db.captions"       # what each caption file was when it was last read; without it all of them are read again (D-274)
+FRESH_NS = 2 * 10 ** 9             # a file so young may change once more within the same tick of its disk's clock
 
 
 def parse_fp(cfg):
@@ -124,9 +128,11 @@ def index(conn, cfg, root, limit=None, now=None):
                      takeout.record(cuts, blocked, found, counts), held, by_hand, vid))
             prog.advance(task)
 
-    with conn:
-        conn.execute("UPDATE words SET total = COALESCE((SELECT SUM(n) FROM postings p "
-                     "WHERE p.word_id = words.id), 0)")
+    if rows or conn.execute("SELECT EXISTS (SELECT 1 FROM dirty_words)").fetchone()[0]:       # a stream that went, or a run that broke off, left these
+        console.print("index: counting the words again", soft_wrap=True)
+        with conn:
+            conn.execute("UPDATE words SET total = COALESCE((SELECT SUM(n) FROM postings p "
+                         "WHERE p.word_id = words.id), 0)")
     (vocab,) = conn.execute("SELECT count(*) FROM words WHERE total > 0").fetchone()
     console.print(f"index: {len(rows)} video(s) done, vocabulary {vocab} words, "
                   f"{n_tokens_total} tokens this run", soft_wrap=True)
@@ -188,26 +194,62 @@ def _repick_pass(conn, root):
 
 
 def _rehash_pass(conn, root, fp):
-    """Re-sha1 every fetched sub file; mismatch vs stored subs_sha1 OR a stale
+    """Sha1 of every fetched sub file; mismatch vs stored subs_sha1 OR a stale
     parse_fp re-dirties the row (the whole 'drop a polished SRT in and it just
-    reprocesses' mechanism). Returns {video_id: sha1} to skip double hashing."""
-    cache = {}
-    with conn:
-        for vid, subs_path, sha, row_fp in conn.execute(
-                "SELECT v.id, v.subs_path, v.subs_sha1, t.parse_fp FROM videos v "
-                "LEFT JOIN tokens t ON t.video_id = v.id "
-                "WHERE v.subs_status='fetched' AND v.subs_path IS NOT NULL").fetchall():
+    reprocesses' mechanism). A file is read only when its size or one of its times
+    is another one than last time (D-274). Returns {video_id: sha1} to skip double hashing."""
+    rows = conn.execute(
+        "SELECT v.id, v.subs_path, v.subs_sha1, t.parse_fp FROM videos v "
+        "LEFT JOIN tokens t ON t.video_id = v.id "
+        "WHERE v.subs_status='fetched' AND v.subs_path IS NOT NULL").fetchall()
+    seen, kept, cache, to_read = _seen(root), {}, {}, []
+    for vid, subs_path, _, _ in rows:
+        try:
+            path = archive.own_file(root, subs_path)
+            if not path.is_file():
+                continue  # reported per-video in the main loop if it was dirty
+            if (old := seen.get(subs_path)) and old[:3] == _stamp(path):
+                kept[subs_path], cache[vid] = old, old[3]
+            else:
+                to_read.append((vid, subs_path, path))
+        except OSError:
+            cache[vid] = None  # the main loop says it
+    if to_read:
+        console.print(f"index: reading {len(to_read)} of {len(rows)} caption file(s), new or changed since the last time", soft_wrap=True)
+    with progress() as prog:
+        task = prog.add_task("caption files", total=len(to_read), visible=bool(to_read))
+        for vid, subs_path, path in to_read:
             try:
-                path = archive.own_file(root, subs_path)
-                if not path.is_file():
-                    continue  # reported per-video in the main loop if it was dirty
-                cur = _sha1(path)
+                before = _stamp(path)
+                cache[vid] = _sha1(path)
+                if before == _stamp(path) and time.time_ns() - max(before[1:]) > FRESH_NS:
+                    kept[subs_path] = [*before, cache[vid]]
             except OSError:
-                cur = None  # the main loop says it
-            cache[vid] = cur
-            if cur != sha or row_fp != fp:
-                conn.execute("UPDATE videos SET index_dirty=1 WHERE id=?", (vid,))
+                cache[vid] = None
+            prog.advance(task)
+    with conn:
+        conn.executemany("UPDATE videos SET index_dirty=1 WHERE id=?",
+                         ((vid,) for vid, _, sha, row_fp in rows if vid in cache and (cache[vid] != sha or row_fp != fp)))
+    if kept != seen:
+        new = root / f"{SEEN}.new"
+        new.write_text(json.dumps(kept), encoding="utf-8")
+        os.replace(new, root / SEEN)
     return cache
+
+
+def _stamp(path):
+    """Size and times of a file. The second time changes also when somebody sets the first one back (`cp -p`)."""
+    st = path.stat()
+    return [st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+
+
+def _seen(root):
+    """{caption file: [size, two times, sha1]}; a file with anything else in it counts as none."""
+    try:
+        seen = json.loads((root / SEEN).read_text(encoding="utf-8"))
+        return {k: v for k, v in seen.items() if isinstance(v, list) and len(v) == 4 and isinstance(v[3], str)}
+    except (OSError, ValueError, AttributeError):
+        return {}
 
 
 def _word_ids(conn, counts):

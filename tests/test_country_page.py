@@ -43,7 +43,7 @@ def test_the_page_tells_what_was_seen(page, lands):  # noqa: F811
     go(page, lands, "country.html?c=NO")
     assert page.title().startswith("Norway") and page.locator("nav [aria-current]").inner_text() == "Map"
     sums = page.locator(".country-sums > div").all_inner_texts()
-    assert [re.sub(r"\s+", " ", s) for s in sums] == ["2 streams", "11 hours", "2 towns", "17 places", "2nd country"], "Sweden was the year before"
+    assert [re.sub(r"\s+", " ", s) for s in sums] == ["4.5 % really seen", "2 streams", "11 hours", "2 towns", "17 places", "2nd country"], "Sweden was the year before"
     assert "first on 1 March 2024, last on 5 March 2024" in page.locator(".country-top").inner_text()
     assert page.locator(".town h3").all_inner_texts() == ["Oslo", "Bergen"]
     oslo, bergen = page.locator("#town-0"), page.locator("#town-1")

@@ -9,7 +9,7 @@ import pytest
 
 from tests.helpers import (A, B, C, SEED_NOW as NOW, colliding_pair, old_slug,
                            seed_archive, write_srt)
-from vodlore import db, export, indexer
+from vodlore import cli, db, export, indexer
 
 
 @pytest.fixture
@@ -172,6 +172,10 @@ def test_slug_migration_leaves_no_file_under_an_old_name(arch):
                      (f"data/words/{old}.json", f"data/words/{slug}.json"))
         conn.execute("UPDATE words SET slug=? WHERE id=?", (old, wid))
     conn.execute("DROP INDEX words_slug")
+    for column in ("found", "ko", "auto"):             # and v29's (D-283)
+        conn.execute(f"ALTER TABLE collections DROP COLUMN {column}")
+    conn.execute("DROP TABLE geo_ways")                # and v28's (D-278)
+    conn.execute("ALTER TABLE geo_routes DROP COLUMN hand")
     conn.execute("DROP TABLE borders")                 # and v27's (D-232)
     conn.execute("DROP TABLE translations")            # and v5's additions (D-093)
     conn.execute("DROP TABLE tr_tokens")               # and v9's (T-033)
@@ -609,3 +613,25 @@ def test_only_keys_the_pages_read_are_published(arch):
     cfg.site = {"title": "Mine", "footer": "Hi", "made_by": "Sam", "hold_word": ["the cabin at the lake"], "hide_nights": True}
     export.export(conn, cfg, root)
     assert json.loads((root / "site/data/meta.json").read_text())["site"] == {"title": "Mine", "footer": "Hi", "made_by": "Sam"}
+
+
+@pytest.mark.parametrize("made, stops", [("0.6.0.dev25", False), ("0.6.0.dev26", True), ("0.6.0", True), ("0.5.9", False), ("0.10.0.dev1", True), ("no version", False), ("", False)])
+def test_an_older_version_never_writes_over_newer_pages(tmp_path, monkeypatch, made, stops):
+    root, cfg, conn = seed_archive(tmp_path / "arch")
+    monkeypatch.setattr(export, "__version__", "0.6.0.dev25")
+    export.export(conn, cfg, root)
+    page = root / "site/index.html"
+    page.write_text("of the newer one")
+    (root / export.MADE_BY).write_text(made + "\n")
+    if not stops:
+        export.export(conn, cfg, root)
+        return
+    with pytest.raises(SystemExit, match=f"a newer version, {made}, wrote this site, and this is 0.6.0.dev25. Nothing was written"):
+        export.export(conn, cfg, root, full=True)
+    assert page.read_text() == "of the newer one" and (root / export.MADE_BY).read_text() == made + "\n"
+    export.export(conn, cfg, root, dry=True)
+    asked = []
+    monkeypatch.setattr(cli.fetch_mod, "discover", lambda *a, **k: asked.append(a))
+    with pytest.raises(SystemExit, match="a newer version"):
+        cli.main(["-C", str(root), "update"])
+    assert asked == []

@@ -329,7 +329,7 @@
   // "12 October 2025 - Lisbon - Coast ride", the trip as a link.
   function whenWhere(question) {
     const v = videos[question.id], line = elem("span", "quiet"), towns = exact ? [] : townsOf(question).map(([town]) => town);      // it was said above
-    const trip = (v.cols || []).map((cid) => collections[cid]).find((c) => c?.kind === "trip");
+    const trip = (v.cols || []).map((cid) => collections[cid]).filter((c) => c?.kind === "trip").sort((a, b) => (a.found || 0) - (b.found || 0))[0];
     line.append([v.date ? longDay(v.date) : "", towns.slice(0, TOWNS).join(", ") + (towns.length > TOWNS ? "\u2026" : "")].filter(Boolean).join(" - "));
     if (trip) {
       const link = meta.recap ? pageLink(`trip.html?${new URLSearchParams({ c: trip.slug, ...(v.date && { d: v.date }) })}`, trip.title) : elem("span", "", trip.title);

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Ideas</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="theme.css">
+<script src="common.js"></script>
+<script src="icons.js"></script>
+<script src="say.js"></script>
+<script src="wordlib.js" defer></script>
+<script src="trips.js" defer></script>
+<script src="features.js" defer></script>
+<script src="ideas.js" defer></script>
+</head>
+<body>
+<a class="to-content" href="#ideas-page">Skip to the content</a>
+<header>
+  <h1><a id="site-title" href="index.html">&hellip;</a></h1>
+  <nav aria-label="pages"><a href="index.html" data-icon="film">Streams</a> <a href="words.html" data-icon="speech">Words</a> <a data-icon="globe" id="nav-map" href="map.html" hidden>Map</a> <a data-icon="chart" id="nav-stats" href="stats.html" hidden>Stats</a> <a data-icon="calendar" id="nav-years" href="year.html" hidden>Years</a> <a data-icon="route" id="nav-trips" href="trip.html" hidden>Trips</a> <a data-icon="star" id="nav-moments" href="moments.html" hidden>Moments</a> <a data-icon="bulb" id="nav-ideas" href="ideas.html" aria-current="page" hidden>Ideas</a></nav>
+  <button id="theme-toggle" type="button" aria-label="theme">
+    <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
+  </button>
+</header>
+<noscript><p class="panel">This page needs JavaScript. All of it comes from this site itself.</p></noscript>
+<main id="ideas-page">
+  <h2>Ideas</h2>
+  <p class="side-meta">What this site can do, what it could do next, and what you would like.</p>
+  <p id="jump-to"><a class="pill" data-icon="check" href="#can">What it can do today</a> <a class="pill" data-icon="bulb" href="#next">What could be next</a> <a class="pill" data-icon="speech" id="to-own" href="#own">Your own idea</a></p>
+  <section id="can"><div class="side-head"><h3>What it can do today</h3><span id="today-count" class="side-meta"></span><a href="help.html">The manual</a></div><div id="today"></div></section>
+  <section id="next"><div class="side-head"><h3>What could be next</h3><span id="next-count" class="side-meta"></span></div>
+    <p class="side-meta">Ideas, not promises. Tell us which one you want.</p>
+    <p id="may-pick" class="panel" hidden>You may pick: your yes, later or no counts at once, and you can press it again to take it back. Only you see the ones with a no.</p>
+    <div><ul id="near" class="next-cards"></ul></div>
+    <div><h4>Large ones: many people or other streamers have to help</h4>
+    <ul id="far" class="next-cards"></ul></div></section>
+  <section id="own" class="panel"><h3>Your own idea</h3><p class="side-meta">Something for this site. For something to see or do in a country: <a href="country.html?idea">an idea for a country</a>.</p></section>
+</main>
+<footer id="site-footer" hidden></footer>
+</body>
+</html>

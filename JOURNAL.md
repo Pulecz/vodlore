@@ -7,6 +7,7 @@ and stays there. This one starts with the public copy.
 ## Index (newest first)
 | # | Date | Title | Commits | Decisions |
 |---|---|---|---|---|
+| 0023 | 2027-01-02 | What was really seen, and trips that nobody marked | this commit | D-259 to D-288 |
 | 0022 | 2026-12-31 | A pencil, and a server that is away for a minute | this commit | D-258 |
 | 0021 | 2026-12-31 | A trip that plays, and lists that turn around | this commit | D-244 to D-257 |
 | 0020 | 2026-12-31 | A page for each stream, and a team that can be taken back | this commit | D-238 to D-243 |

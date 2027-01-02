@@ -11,8 +11,10 @@ import math
 from bisect import bisect_right
 from pathlib import Path
 
-from .geo import Spine, guess_line, nearest, thin
+from . import ways
+from .geo import Spine, nearest, thin
 
+FOLDER = "data/trip"  # one file for each trip that was found
 PIXELS = 800          # the small maps are drawn about this wide, retina included
 MARGIN = 0.35         # land shown around a route, as a share of its longer side
 SPECK = 2             # islands under this many screen pixels are left out
@@ -58,10 +60,10 @@ def _tolerance(bbox):
     return max((bbox[2] - bbox[0]) * kx, bbox[3] - bbox[1], 0.01) * (1 + 2 * MARGIN) / PIXELS
 
 
-def land(bbox):
+def land(bbox, coarse=2):
     """The country outlines around bbox, cut and thinned: [[[lon, lat], ...], ...]."""
-    tol = 2 * _tolerance(bbox)  # a backdrop: one pixel of a plain screen is enough
-    pad = tol * PIXELS / 2  # generous: the page's map is wider or taller than the route
+    tol = coarse * _tolerance(bbox)  # a backdrop: one pixel of a plain screen is enough
+    pad = _tolerance(bbox) * PIXELS  # generous: the page's map is wider or taller than the route
     kx = math.cos(math.radians((bbox[1] + bbox[3]) / 2))
     box = (bbox[0] - pad / kx, bbox[1] - pad, bbox[2] + pad / kx, bbox[3] + pad)
     out = []
@@ -155,10 +157,55 @@ def _day_lines(lines, spine, tol):
     return out
 
 
+def _between(stops, videos, entries, tol):
+    """(one line for each way from a stop to the next, [which of them somebody drew], their km). Writes where the day's
+    videos were into `entries`: at a stop until the next one, for nobody knows when they left; on a drawn way in between."""
+    out, drawn, at, walked, marks = [], [], 0.0, 0.0, {}
+
+    def mark(s, km, moving=False):
+        if s["t"] is not None or s["v"] not in marks:
+            marks.setdefault(s["v"], []).append((s["t"] or 0.0, km, moving))
+    day = stops[-1]["day"]
+    if stops[0]["day"] == day:
+        mark(stops[0], 0.0)
+    for a, b in zip(stops, stops[1:]):
+        parts = b["came"].get("line")
+        for line in parts or [[a["at"], b["at"]]]:
+            spine = Spine(line)
+            if parts:
+                drawn.append(len(out))
+                walked += spine.cum[-1]
+            out.append([[round(line[i][0], 4), round(line[i][1], 4), round(at + spine.cum[i], 2)] for i in thin(line, tol)])
+            at += spine.cum[-1]
+        mark(b, at, bool(parts))
+    if not out:
+        out = [[[round(stops[0]["at"][0], 4), round(stops[0]["at"][1], 4), 0.0]] * 2]
+    here = 0.0
+    for vid, dur in videos:
+        pairs = [[0, round(here, 2)]]
+        for t, km, moving in sorted(marks.get(vid, ())):
+            if round(km, 2) == pairs[-1][1]:
+                continue
+            if not moving and t - 1 > pairs[-1][0]:
+                pairs.append([round(t - 1), pairs[-1][1]])
+            if round(t) > pairs[-1][0]:
+                pairs.append([round(t), round(km, 2)])
+            else:
+                pairs[-1][1] = round(km, 2)
+        here = pairs[-1][1]
+        if dur > pairs[-1][0]:
+            pairs.append([round(dur), here])
+        entries[str(vid)] |= {"by": "places" if vid in marks else "time", "a": pairs}
+    return out, drawn, walked
+
+
 def build(conn, geo_trips):
-    """The object behind data/trips.json, None when the archive has no trip collection."""
-    trips = {}
-    for (cid,) in conn.execute("SELECT id FROM collections WHERE kind='trip' ORDER BY id"):
+    """The object behind data/trips.json, None when the archive has no trip collection. Under "apart" stand the trips that
+    were found (D-283), each for a file of its own: there are hundreds, and every page reads trips.json."""
+    trips, found = {}, set()
+    for cid, by_program in conn.execute("SELECT id, found FROM collections WHERE kind='trip' ORDER BY id").fetchall():
+        if by_program:
+            found.add(str(cid))
         members = conn.execute(
             "SELECT v.id, vc.day, vc.part, coalesce(v.duration, 0) FROM video_collections vc "
             "JOIN videos v ON v.id=vc.video_id WHERE vc.collection_id=? AND v.off_site=0 "
@@ -171,14 +218,14 @@ def build(conn, geo_trips):
             continue
         if geo["fan"]:
             entry["fan"] = 1 if geo["fan"] is True else geo["fan"]
-        if not geo["spines"] and not geo["guess"]:
+        if not geo["spines"] and not geo["stops"]:
             continue
         places = {}
         for mk in geo["markers"]:
             for vid, t in mk["m"]:
                 places.setdefault(vid, []).append((t, mk["lng"], mk["lat"]))
         tol = _tolerance(geo["bbox"])
-        entry["days"], entry["land"], km = {}, land(geo["bbox"]), 0.0
+        entry["days"], entry["land"], km = {}, land(geo["bbox"], 2 if geo["spines"] else 5), 0.0       # dots need no fine coast
         for day, lines in geo["lines"].items():
             spine = geo["spines"][day]
             entry["days"][str(day)] = _day_lines(lines, spine, tol)
@@ -189,30 +236,30 @@ def build(conn, geo_trips):
                 marks[vid], entry["videos"][str(vid)]["by"] = _marks(vid, day, geo, places)
             for vid, pairs in place_day(videos, marks, spine.cum[-1]).items():
                 entry["videos"][str(vid)]["a"] = pairs
-        for day, way in geo["guess"].items():             # a fan's pins: their seconds say where, not the nearest
-            line, corner = guess_line(way)                # spot of the line, which may pass one place twice
-            spine = Spine(line)
-            entry["days"][str(day)] = [[[round(x, 4), round(y, 4), round(at, 2)] for (x, y), at in zip(spine.coords, spine.cum)]]
-            marks = {}
-            for (vid, t, _, _), i in zip(way, corner):
-                marks.setdefault(vid, []).append((t, spine.cum[i]))
-            videos = [(vid, dur) for vid, d, _, dur in members if d == day]
-            for vid, pairs in place_day(videos, marks, spine.cum[-1]).items():
-                entry["videos"][str(vid)] |= {"by": "places" if vid in marks else "time", "a": pairs}
-        if geo["guess"]:
-            entry["guess"] = list(geo["guess"])
-        if not geo["spines"]:                              # nobody knows how far a straight line is on the road
+        drawn = {}
+        for day, stops in ways.by_day(geo["stops"]).items():
+            lines, drawn[day], walked = _between(stops, [(vid, dur) for vid, d, _, dur in members if d == day], entry["videos"], tol)
+            entry["days"][str(day)] = lines
+            km += walked
+        if geo["stops"]:                                   # D-278: no line, only places and how it went on from each
+            entry["guess"] = [*drawn]
+            entry["places"], entry["ways"] = ways.places(conn, geo["stops"])
+        if some := {str(d): n for d, n in drawn.items() if n}:
+            entry["drawn"] = some
+        if not geo["spines"] and not some:                 # nobody knows how far it is from place to place
             continue
         # with hidden nights a day's km are those drawn; the true sum of a few days would say
         # how far the hidden part is, so it is rounded, and told from FEW_DAYS on (D-123)
-        entry["km"] = round(geo["km"], -1) if geo["km"] and len(geo["lines"]) >= FEW_DAYS else round(km)
+        entry["km"] = round(geo["km"], -1) if geo["km"] and len(geo["lines"]) >= FEW_DAYS and not some else round(km)
         entry["km"] = int(entry["km"])
         if geo["cut"]:
             entry["cut"] = 1
     if not trips:
         return None
-    boxes = [geo_trips[int(cid)]["bbox"] for cid, e in trips.items() if "days" in e]
-    out = {"trips": trips}
+    boxes = [geo_trips[int(cid)]["bbox"] for cid, e in trips.items() if "days" in e and cid not in found]
+    out = {"trips": {cid: e for cid, e in trips.items() if cid not in found}}
+    if found:
+        out["apart"] = {cid: trips[cid] for cid in sorted(found, key=int)}
     if boxes:
         out["land"] = land([min(b[0] for b in boxes), min(b[1] for b in boxes),
                             max(b[2] for b in boxes), max(b[3] for b in boxes)])

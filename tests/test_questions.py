@@ -20,7 +20,7 @@ def test_the_kinds_come_in_one_order_and_each_question_once(merged):  # noqa: F8
     write((root, None, conn), (root / "data/diary/places.toml").read_text() + '[[visit]]\ncountry = "KR"\nvideos = ["day00000012"]\n')
     desk.questions.last = None, {}
     said = desk.questions.list()
-    assert [k["kind"] for k in said["kinds"]] == ["border", "land", "stay", "differ", "town", "bare"]
+    assert [k["kind"] for k in said["kinds"]] == ["border", "doubt", "land", "stay", "differ", "town", "way", "bare"]
     assert [k for k, _ in said["items"]] == sorted((k for k, _ in said["items"]), key=[k["kind"] for k in said["kinds"]].index)
     assert said["items"][0] == ("border", yid(12)) and len(set(said["items"])) == len(said["items"])
     for kind, key in said["items"]:
@@ -51,7 +51,7 @@ def test_what_is_answered_is_asked_no_more(desk, arch):  # noqa: F811
     assert kinds(desk)["stay"] == (2, 0)
     was_in(desk, {"videos": days(11, 14), "codes": [["JP", False]], "towns": [], "who": "Ana"})
     assert desk.questions.question("stay", yid(11))["gone"], "the page has it still, and the next press must not ask it"
-    assert kinds(desk) == {"border": (0, 0), "land": (0, 0), "stay": (1, 0), "differ": (0, 0), "town": (0, 0), "bare": (1, 0)}
+    assert kinds(desk) == {"border": (0, 0), "doubt": (0, 0), "land": (0, 0), "stay": (1, 0), "differ": (0, 0), "town": (0, 0), "way": (0, 0), "bare": (1, 0)}
     q = desk.questions.question("stay", yid(11))
     assert q["checked"] and q["streams"][0]["tick"]["by"] == "Ana", "an address of its own opens it all the same"
 

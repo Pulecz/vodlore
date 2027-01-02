@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from vodlore import ways
 from tests.test_browser import assert_clean, browser, goto, map_ready, page, world_trip_site  # noqa: F401  (fixtures)
 
 SITE = Path("site")
@@ -14,13 +15,13 @@ PAGES = {p.name: p.read_text(encoding="utf-8") for p in SITE.glob("*.html")}
 
 def test_every_drawing_is_used_and_every_name_has_one():
     drawn = set(re.findall(r"^  (\w+): '<", CODE["icons.js"].split("\n};")[0], re.M))
-    asked = {n for t in PAGES.values() for n in re.findall(r'data-icon="(\w+)"', t)}
+    asked = {n for t in PAGES.values() for n in re.findall(r'data-icon="(\w+)"', t)} | set(re.findall(r', icon: "(\w+)"', CODE["features.js"])) | set(re.findall(r'\["\w+", word\("\w+"\), "(\w+)"\]', CODE["find.js"]))
     for file, text in CODE.items():
         if file != "icons.js":
             for line in text.splitlines():
-                if "iconed(" in line and not re.search(r"iconed\(\w+, [\w.]+\)", line):          # a name out of the page itself
+                if "iconed(" in line and not re.search(r"iconed\(\w+, [\w.]+\)|, f\.icon\)|, icon\);|, iconOf\(e\.kind\)\);|, kind\)[;.]", line):          # a name out of the page itself
                     asked |= {n for n in re.findall(r'"(\w+)"\)', line) if n in drawn} or {f"no drawing: {file}: {line.strip()}"}
-    assert drawn == asked
+    assert drawn == asked | set(ways.KINDS)                     # how somebody travels, out of trips.json
 
 
 def test_a_link_to_the_map_says_map():

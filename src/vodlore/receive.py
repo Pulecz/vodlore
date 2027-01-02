@@ -13,6 +13,7 @@ Who only logs in leaves nothing here: who they are stands in a signed cookie of 
     POST /report       tell the team          POST /out      log out
     GET  /waiting      the team's list        POST /answer   yes, or no
     POST /ignore       a person               POST /sync     the owner's computer
+    POST /pick         the streamer's yes, later or no to an idea for the site
 and what feedback.py has: /proof, /feedback, /read.
 
 The unit gives it 128 MB (sending.SERVICE). So what lies here has a limit in bytes, a list stops at LIST bytes and says
@@ -49,7 +50,8 @@ HOUR, DAY = 3600, 86400
 SESSION, LOGIN = HOUR, 600                 # seconds that a cookie counts
 NEW_HERE, NEW_ACCOUNT = 7 * DAY, 30 * DAY
 A_DAY = {"send": {"team": 200, "member": 20, "new": 3}, "want": {"team": 200, "member": 100, "new": 30},
-         "report": {"team": 50, "member": 10, "new": 3}, "feedback": {"team": 50, "member": 10, "new": 3}}
+         "report": {"team": 50, "member": 10, "new": 3}, "feedback": {"team": 50, "member": 10, "new": 3},
+         "pick": {"team": 300, "member": 300, "new": 300}}
 WAITS, WAITS_NEW = 2000, 300               # things that wait, all together; and those of new people
 SHOWN, WHYS = 100, 20                      # of them on one page of the team; reasons of one report
 MB = 1024 * 1024
@@ -74,6 +76,8 @@ CREATE TABLE IF NOT EXISTS team (number TEXT PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS ignored (person TEXT PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS gone (idea TEXT PRIMARY KEY, at REAL);
 CREATE TABLE IF NOT EXISTS countries (code TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS pickers (number TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS picks (idea TEXT PRIMARY KEY, pick TEXT, name TEXT, taken INTEGER);
 """
 
 
@@ -282,6 +286,24 @@ class Receiver(ThreadingHTTPServer):
         """How many want it, for one who looks: who is ignored counts for nobody else, and sees no difference."""
         return self.read("SELECT COUNT(*) FROM wants WHERE idea=? AND (person=? OR person NOT IN (SELECT person FROM ignored))", idea, person)[0][0]
 
+    def picks(self, who):
+        return bool(self.read("SELECT 1 FROM pickers WHERE number=?", who["number"]))
+
+    def pick(self, who, asked):
+        """What the streamer says to an idea for the site: yes, later, no, or "" for nothing said. It is on the page at once and
+        goes into the archive with the next sync (`taken`)."""
+        if not self.picks(who):
+            raise No(403, "Only the streamer picks.")
+        if asked.get("pick") not in (*suggestions.PICKS, ""):
+            raise No(422, "Yes, later or no?")
+        with self.write() as db:
+            i = self._there(db, asked)
+            if not db.execute("SELECT 1 FROM known WHERE id=? AND country=? UNION SELECT 1 FROM sent WHERE id=? AND json_extract(body, '$.country')=?", (i, suggestions.SITE, i, suggestions.SITE)).fetchone():
+                raise No(404, "This idea is not there any more.")
+            self.count(db, who, "pick")
+            db.execute("INSERT OR REPLACE INTO picks VALUES (?, ?, ?, 0)", (i, asked["pick"], who["name"]))
+        return {}
+
     def report(self, who, asked):
         try:
             why = suggestions._line(asked.get("why", ""), 200, "it", empty=True)
@@ -294,7 +316,7 @@ class Receiver(ThreadingHTTPServer):
         return {}
 
     def ideas(self):
-        """{"ideas": {country: [{id, name, what, links, by}]}, "wants": {id: how many}}"""
+        """{"ideas": {country: [{id, name, what, links, by}]}, "wants": {id: how many}, "picks": {id: what the streamer said, "" for nothing}}"""
         with self.lock:
             if self.public is None:
                 found = {}
@@ -302,7 +324,7 @@ class Receiver(ThreadingHTTPServer):
                     body = json.loads(body)
                     found.setdefault(body.pop("country"), []).append({"id": i} | {k: v for k, v in body.items() if v} | ({"by": name} if name else {}))
                 gone = [i for (i,) in self.db.execute("SELECT idea FROM gone")]
-                self.public = json.dumps({"ideas": found, "wants": self._wants(), "gone": gone}, ensure_ascii=False).encode()
+                self.public = json.dumps({"ideas": found, "wants": self._wants(), "gone": gone, "picks": dict(self.db.execute("SELECT idea, pick FROM picks ORDER BY idea"))}, ensure_ascii=False).encode()
             return self.public
 
     def _wants(self):
@@ -311,7 +333,7 @@ class Receiver(ThreadingHTTPServer):
     def me(self, who):
         person = self.person(who["number"])
         waits = "FROM sent WHERE person=? AND state IN ('waiting', 'ignored') AND kind="
-        return {"name": who["name"], "is": "team" if self.is_team(who) else who["is"], "number": who["number"],
+        return {"name": who["name"], "is": "team" if self.is_team(who) else who["is"], "number": who["number"], "picks": self.picks(who),
                 "waiting": [json.loads(body) for (body,) in self.read(f"SELECT body {waits}'idea' ORDER BY at DESC LIMIT 50", person)],
                 "changes": self.read(f"SELECT COALESCE(SUM(n), 0) {waits}'changes'", person)[0][0],
                 "wants": {i: self._wants_of(person, i) for (i,) in self.read("SELECT idea FROM wants WHERE person=?", person)}}
@@ -423,19 +445,23 @@ class Receiver(ThreadingHTTPServer):
     def sync(self, asked):
         """{"team": [[number, name]], "ideas": [[id, country, name]] of the archive, "countries": [codes that take
         ideas], "feedback": whether the site has the button, "got": [ids that the archive has taken or does not show], "back": [ids that were taken away and stay after all],
-        "refused": [ids of what it can not read: the team sees them, and they are not sent again]}
+        "refused": [ids of what it can not read: the team sees them, and they are not sent again], "pickers": [numbers of who may pick],
+        "picked": [[id, what the archive says to an idea for the site]], "took": [[id, pick] that it has taken]}
         -> {"ideas": [...], "changes": [...], "wants": {}, "gone": [ids], "waiting": n, "more": whether something with a
-        yes did not fit; it comes when `got` has named what did}. As bytes."""
+        yes did not fit; it comes when `got` has named what did, "picks": [[id, pick, name]] that are new, "kinds": [the kinds of changes
+        that this program can read]}. As bytes."""
         try:
             team = [(n, one_line(name)) for n, name in asked["team"] if NUMBER.fullmatch(n)]
             known = [(i, c, one_line(name, 80)) for i, c, name in asked["ideas"] if ID.fullmatch(i) and COUNTRY.fullmatch(c)]
             countries, got = [(c,) for c in asked["countries"] if COUNTRY.fullmatch(c)], [(i,) for i in asked["got"] if ID.fullmatch(i)]
             back, refused = ([(i,) for i in asked[k] if ID.fullmatch(i)] for k in ("back", "refused"))
+            pickers = [(n,) for n in asked.get("pickers", ()) if NUMBER.fullmatch(n)]          # a computer from before says nothing of them
+            picked, took = ([(i, p) for i, p in asked.get(k, ()) if ID.fullmatch(i) and p in (*suggestions.PICKS, "")] for k in ("picked", "took"))
         except (KeyError, ValueError, TypeError):
             raise No(422, "This is no sync of this version.")
         now = self.now()
         with self.write() as db:
-            for table, rows, values in (("team", team, "?, ?"), ("known", known, "?, ?, ?"), ("countries", countries, "?")):
+            for table, rows, values in (("team", team, "?, ?"), ("known", known, "?, ?, ?"), ("countries", countries, "?"), ("pickers", pickers, "?")):
                 db.execute(f"DELETE FROM {table}")
                 db.executemany(f"INSERT OR REPLACE INTO {table} VALUES ({values})", rows)
             self.feedback.switch(db, asked.get("feedback") is True)
@@ -447,7 +473,11 @@ class Receiver(ThreadingHTTPServer):
             db.execute("DELETE FROM sent WHERE state='yes' AND by='' AND id NOT IN (SELECT id FROM known)")
             db.execute("UPDATE sent SET state='yes', by='' WHERE state IN ('yes', 'waiting') AND id IN (SELECT id FROM known)")
             self._tidy(db)
-            for table in ("wants", "reports"):
+            # What was taken is the archive's from then on: an answer that the desk took back does not come again.
+            db.executemany("UPDATE picks SET taken=1 WHERE idea=? AND pick=?", took)
+            db.execute("DELETE FROM picks WHERE taken=1")
+            db.executemany("INSERT OR IGNORE INTO picks VALUES (?, ?, '', 1)", picked)
+            for table in ("wants", "reports", "picks"):
                 db.execute(f"DELETE FROM {table} WHERE idea NOT IN (SELECT id FROM known) AND idea NOT IN (SELECT id FROM sent WHERE state='yes')")
             db.execute("UPDATE sent SET person=NULL, since=NULL, voice=NULL WHERE state IN ('yes', 'refused') AND answered<?", (now - NAMES,))
             db.execute("DELETE FROM sent WHERE state IN ('waiting', 'ignored', 'refused') AND at<?", (now - FORGOTTEN,))
@@ -459,7 +489,8 @@ class Receiver(ThreadingHTTPServer):
                 found[kind].append(_with({"id": i, "by": name if named else ""}, "idea", body) if kind == "idea"
                                    else _with({"id": i, "from": name, "day": datetime.fromtimestamp(at, timezone.utc).date().isoformat(), "team": voices.get(voice, "")}, "changes", body))
             rest = {"wants": self._wants(), "feedback": self.feedback.waits(db), "gone": [i for (i,) in db.execute("SELECT idea FROM gone")],
-                    "waiting": db.execute("SELECT COUNT(*) FROM sent WHERE state='waiting'").fetchone()[0], "more": db.execute(f"SELECT COUNT(*) {said}").fetchone()[0] > len(rows)}
+                    "waiting": db.execute("SELECT COUNT(*) FROM sent WHERE state='waiting'").fetchone()[0], "more": db.execute(f"SELECT COUNT(*) {said}").fetchone()[0] > len(rows),
+                    "picks": db.execute("SELECT idea, pick, name FROM picks WHERE taken=0 ORDER BY rowid").fetchall(), "kinds": sorted(suggestions.KIND)}
             return _with(rest, "ideas", _list(found["idea"]), "changes", _list(found["changes"]))
 
 
@@ -654,7 +685,7 @@ class Answer(BaseHTTPRequestHandler):
             who, asked = s.signed("person", self.cookie("__Host-me")), self.body(BODY)
             with self.turn():
                 return self.say(200, s.feedback.send(who, asked, self.headers.get("X-Proof", "")))
-        do = {"/send": (s.send, False), "/want": (s.want, False), "/report": (s.report, False), "/answer": (s.answer, True), "/ignore": (lambda _, x: s.ignore(x), True), "/read": (s.feedback.put_away, True),
+        do = {"/send": (s.send, False), "/want": (s.want, False), "/pick": (s.pick, False), "/report": (s.report, False), "/answer": (s.answer, True), "/ignore": (lambda _, x: s.ignore(x), True), "/read": (s.feedback.put_away, True),
               "/out": (None, False)}.get(self.path)
         if not do:
             raise No(404, "There is nothing here.")

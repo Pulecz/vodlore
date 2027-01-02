@@ -1,12 +1,14 @@
 // "Suggest a change" (T-074, D-124): a helper corrects a subtitle, a moment or a place, counts
 // something once more, writes down a challenge (D-143) or says where a stream was (D-235), and saves
 // the changes as one small file for the streamer's team, who see each of them on the admin's desk.
-// This page sends nothing: until it is saved, everything stays in this browser. Loaded by the
-// first press, on a site with `[features] suggest_changes = true`.
+// On a site with `[features] send = true` one press sends it, after a login with Discord (D-269); many can be
+// collected first, and without that switch they are saved as a file. Loaded by the first press, on a site with
+// `[features] suggest_changes = true`.
 "use strict";
 
 const MOST = 200;              // changes in one file; suggestions.py refuses more
 const TEXT = 400, NOTE = 300;  // letters, as there
+const MANY = ["subtitle", "moment", "place", "count"];      // a helper corrects many of these, and a day has room for 20 presses (receive.py)
 const LANDS = 6, TOWNS = 12;   // countries and towns of one stream, as there
 const SPOT = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/;
 
@@ -15,28 +17,85 @@ const suggestions = () => {
   return { from: String(have.from || ""), list: Array.isArray(have.list) ? have.list : [] };
 };
 const dayMade = () => { const day = new Date(); return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((n) => String(n).padStart(2, "0")).join("-"); };
-const thing = (c) => [c.kind, c.video || c.trip, c.t, c.kind === "challenge" ? c.title : c.was || c.of || c.counter, c.at].join(" ");
+const thing = (c) => [c.kind, c.video || c.trip, c.t, c.kind === "challenge" ? c.title : c.kind === "with" ? c.name : c.was || c.of || c.counter, c.at].join(" ");
 const same = (a, b) => thing(a) === thing(b);
+const fileOf = (from, list) => ({ file: "suggestions", version: 1, from, made: dayMade(), changes: list.map((c) => { const { about: _, words: __, ...rest } = c; return rest; }) });
+const nameOfChange = (c) => c.words ?? c.now ?? c.title ?? c.name ?? (c.counter && say("Once more: {name}", { name: counterName(c.counter) }));
+
+// Into the list of this browser; false when it is full.
+function put(entry) {
+  const now = suggestions(), at = now.list.findIndex((c) => same(c, entry));
+  if (at < 0 && now.list.length >= MOST) return false;
+  if (at < 0) now.list.push(entry);
+  else now.list[at] = entry;
+  keep("changes", now);
+  return true;
+}
+
+function drop(entry) {
+  const now = suggestions(), left = now.list.filter((c) => !same(c, entry));
+  if (left.length < now.list.length) keep("changes", { ...now, list: left });
+}
+
+// One of them to the team, and out of the list if it was there. Throws NotNow (send.js).
+async function sendOne(entry) {
+  await askTeam("send", { file: JSON.stringify(fileOf("", [entry])) });
+  drop(entry);
+}
+
+// What somebody reads after the press: what it was, and who sees it now.
+function sentLine(who, entry) {
+  const line = elem("p", "change-sent"), name = nameOfChange(entry), counts = ["where", "subtitle", "trip"].includes(entry.kind);
+  line.setAttribute("role", "status");
+  line.append(...(name ? [elem("b", "", name), " "] : []), who && who.is === "team" ? `${say("Sent.")} ${counts ? say("It counts when the site is written the next time. Whoever runs the site looks at it first when you are new on the team, or when something in the archive says something else.")
+    : say("It waits for whoever runs the site.")}` : say("Sent, thank you! A moderator reads it first."));
+  return line;
+}
+
+const listLink = () => { const n = suggestions().list.length; return pageLink("words.html#suggestions", plural(n, "suggestion, look at them", "suggestions, look at them")); };
+const notSent = (why) => [`${why} ${say("It is not sent, and it is in your list:")} `, listLink()];
+
+// Back from the login that a press on "send it" asked for: it is sent now, once. `which` is thing() of it.
+async function sendAfterLogin(which) {
+  const entry = suggestions().list.find((c) => thing(c) === which);
+  if (!entry) return;
+  try {
+    const who = await askWho();
+    await sendOne(entry);
+    const line = sentLine(who, entry);
+    line.classList.add("panel");
+    underHeader(line);
+  } catch (e) {
+    if (!(e instanceof NotNow)) throw e;
+    const line = elem("p", "panel login-failed");
+    line.setAttribute("role", "alert");
+    line.append(...notSent(e.message));
+    underHeader(line);
+  }
+}
 
 // `what` as changeButton got it -> the part of the change that the helper does not type.
 function fixedPart(what) {
   if (what.kind === "place") return { kind: "place", trip: what.trip, of: what.of, at: what.at };
   if (what.kind === "challenge") return { kind: "challenge", trip: what.trip, video: what.v ? what.v.yt : null, t: what.v ? Math.floor(what.t) : null };
   if (what.kind === "where") return { kind: "where", video: what.v.yt, was: [...new Set(what.now.parts.map(([, code]) => code))].sort() };
+  if (what.kind === "with") return { kind: "with", video: what.v.yt };
+  if (what.kind === "trip") return { kind: "trip", trip: what.trip };
   if (what.kind === "count") return { kind: "count", video: what.v.yt, t: Math.floor(what.t), counter: what.counter };
   const t = Math.round(what.t * 10) / 10;
   return what.kind === "subtitle" ? { kind: "subtitle", video: what.v.yt, t, was: oneLine(what.was, TEXT) } : { kind: "moment", video: what.v.yt, t: Math.floor(what.t) };
 }
 
 // What a new moment can be besides a moment: once more for a counter of this site, or a
-// challenge of the trip it belongs to. `value` is only for the list.
+// challenge, of the trip it belongs to or of none. `value` is only for the list.
 function choices(what) {
   if (what.kind !== "moment" || what.title) return [what];
   const { meta, collections } = known, { v, t } = what;
   return [what,
     ...(meta.counters || []).filter(([, , trip]) => trip == null || v.cols.includes(trip)).map(([counter, name]) => ({ kind: "count", v, t, counter, about: what.about, label: say("Once more: {name}", { name }) })),
     ...(meta.recap ? v.cols : []).map((id) => collections[id]).filter((c) => c && c.kind === "trip")
-      .map((c) => ({ kind: "challenge", trip: c.slug, v, t, about: c.title, label: say("A challenge of {trip}", { trip: c.title }) }))];
+      .map((c) => ({ kind: "challenge", trip: c.slug, v, t, about: c.title, label: say("A challenge of {trip}", { trip: c.title }) })),
+    { kind: "challenge", trip: "0", v, t, about: say("for everything"), label: say("A challenge of no trip") }];
 }
 
 // What the site says today about where a stream was: `parts` [[second or null, code], ...], `towns` {code: [names]}, `names`
@@ -69,6 +128,8 @@ function secondOf(text) {
 const counterName = (id) => ((known.meta.counters || []).find(([x]) => x === id) || [id, id])[1];
 const amount = (text) => (text.trim() ? Number(text.trim().replace(",", ".")) : null);
 
+let guests = [];               // the names of the people that the site knows, for "with"
+
 const FIELDS = {
   where: (what, had) => {
     const { names } = what.now, parts = had ? had.parts : what.now.parts, towns = {};
@@ -78,16 +139,24 @@ const FIELDS = {
       const [t, code] = parts[i] || [null, ""];
       return [...(i ? [{ name: `from${i}`, label: say("From when on, for example 2:09:18"), value: t === null ? "" : fmtTs(t), most: 8 }] : []),
         { name: `land${i}`, label: i ? say("The other country (may stay empty)") : say("Country"), value: code ? names.get(code) : "", most: 60, needed: !i, list: [...names.values()] },
-        { name: `towns${i}`, label: say("Towns there, with commas between them (may stay empty)"), value: code ? lies(code) : "", most: 200 }].map((f) => (i ? { ...f, later: true } : f));
+        { name: `towns${i}`, label: say("Towns there, with commas between them (may stay empty)"), value: code ? lies(code) : "", most: 200 }].map((f) => (i ? { ...f, fold: say("It was in another country later") } : f));
     }).flat();
   },
   count: () => [],
+  trip: (what, had) => [
+    { name: "is", label: say("What is it?"), value: had && !had.is ? "no" : "yes", options: [["yes", say("A trip, as it stands here")], ["no", say("No trip")]] },
+    { name: "title", label: say("Its name"), value: (had && had.title) || what.title, most: 120 },
+    { name: "first", label: say("The first day"), value: had ? had.first : what.first, type: "date" },
+    { name: "last", label: say("The last day"), value: had ? had.last : what.last, type: "date" },
+  ],
+  with: () => [{ name: "name", label: say("Who is here?"), value: "", most: 60, needed: true, list: guests },
+    { name: "link", label: say("Their channel, when the name is not in the list"), value: "", most: 200 }],
   challenge: () => [
     { name: "title", label: say("The challenge"), value: "", most: 120, needed: true },
     { name: "status", label: say("How it went"), value: "done", options: [["done", say("done")], ["failed", say("failed")], ["open", say("not finished")]] },
-    { name: "have", label: say("How far, as a number (may stay empty)"), value: "", most: 12, digits: true },
-    { name: "of", label: say("Out of how many"), value: "", most: 12, digits: true },
-    { name: "unit", label: say("Of what, for example km"), value: "", most: 40 },
+    ...[{ name: "have", label: say("How far, as a number (may stay empty)"), value: "", most: 12, digits: true },
+      { name: "of", label: say("Out of how many"), value: "", most: 12, digits: true },
+      { name: "unit", label: say("Of what, for example km (may stay empty)"), value: "", most: 40 }].map((f) => ({ ...f, fold: say("It can be counted, for example 3 of 5 km") })),
   ],
   subtitle: (what, had) => [{ name: "now", label: say("What was said"), value: had ? had.now : what.now ?? what.was, most: TEXT }],
   moment: (what, had) => [
@@ -121,11 +190,23 @@ function changeOf(what, typed) {
     const old = Object.entries(lay).flatMap(([code, some]) => some.map((name) => `${code} ${name}`)).sort().join(), now = towns.map((x) => x.join(" ")).sort().join();
     if (JSON.stringify(parts) === JSON.stringify(was) && now === old) return { wrong: say("Nothing is changed yet."), field: "land0" };
     Object.assign(c, { parts, towns: now === old ? null : towns });
-  } else   if (what.kind === "challenge") {
+  } else if (what.kind === "trip") {             // sent as it stands it says that it is right
+    Object.assign(c, { is: typed.is === "yes", title: said("title", 120), first: typed.first, last: typed.last });
+    if (c.title === what.title) c.title = "";
+    for (const k of ["first", "last"]) if (!/^\d{4}-\d\d-\d\d$/.test(c[k])) return { wrong: say("Which day?"), field: k };
+    if (c.last < c.first) return { wrong: say("It ends before it begins."), field: "last" };
+  } else if (what.kind === "with") {
+    c.name = said("name", 60);
+    if (!c.name) return { wrong: say("Write who it is."), field: "name" };
+    if (!guests.some((x) => x.toLowerCase() === c.name.toLowerCase()) && !/^https:\/\/\S+\.\S+$/.test(said("link", 200))) return { wrong: say("Only people with a public channel can be on the list. Paste the address of it."), field: "link" };
+    c.link = said("link", 200);
+  } else if (what.kind === "challenge") {
     Object.assign(c, { title: said("title", 120), status: typed.status, have: amount(typed.have), of: amount(typed.of), unit: said("unit", 40) });
     if (!c.title) return { wrong: say("A challenge needs a name."), field: "title" };
     for (const k of ["have", "of"]) if (c[k] !== null && !(c[k] >= 0 && c[k] < 1e11)) return { wrong: say("That is no number."), field: k };
-    if ((c.have === null) !== (c.of === null) || c.of === 0) return { wrong: say("Give both numbers, or none."), field: c.have === null ? "have" : "of" };
+    if (c.of === 0) return { wrong: say("\"Out of how many\" is more than 0."), field: "of" };
+    if (c.of === null && (c.have !== null || c.unit)) return { wrong: say("Out of how many? Or leave all three empty."), field: "of" };
+    if (c.of !== null && c.have === null) c.have = c.status === "done" ? c.of : 0;           // whoever says only how many is not asked for the rest
   } else if (what.kind === "subtitle") {
     c.now = said("now", TEXT);
     if (c.now === c.was) return { wrong: say("Nothing is changed yet."), field: "now" };
@@ -150,10 +231,12 @@ function changeOf(what, typed) {
   return note ? { change: { ...c, note } } : { change: c };
 }
 
-function openChange(asked, opener, host) {
+async function openChange(asked, opener, host) {
+  if (asked.kind === "with") guests = (await loadData("people.json", [])).map((p) => p.name);
   const open = host.querySelector(":scope > .change-form");
   if (open) open.leave();
   if (open && open.opener === opener) return;
+  for (const line of host.querySelectorAll(":scope > .change-sent")) line.remove();
   const form = elem("form", "change-form"), ways = choices(asked), fields = elem("div", "change-fields");
   let what = asked, inputs = {};
   if (ways.length > 1) {
@@ -166,13 +249,14 @@ function openChange(asked, opener, host) {
   form.append(fields);
   function draw() {
     const old = suggestions().list.find((c) => same(c, fixedPart(what)));
+    later.hidden = !sends || !MANY.includes(what.kind);
     inputs = {};
     fields.replaceChildren();
-    let later = null;                                     // seldom needed, so it is folded: the small player has little room
+    let folded = null;                                    // seldom needed: the small player has little room
     for (const f of [...FIELDS[what.kind](what, old), { name: "note", label: say("Something the team should know (may stay empty)"), value: old ? old.note || "" : "", most: NOTE }]) {
       const label = elem("label", "", f.label), input = elem(f.options ? "select" : "input");
-      if (f.options) input.append(...f.options.map(([value, text]) => new Option(text, value)));
-      else Object.assign(input, { type: "text", value: f.value, maxLength: f.most, autocomplete: "off" });
+      if (f.options) input.append(...f.options.map(([value, text]) => new Option(text, value, false, value === f.value)));
+      else Object.assign(input, { type: f.type || "text", value: f.value, maxLength: f.most, autocomplete: "off" });
       if (f.digits) input.inputMode = "decimal";
       if (f.list) {
         input.setAttribute("list", "change-names");
@@ -183,25 +267,35 @@ function openChange(asked, opener, host) {
           fields.append(list);
         }
       }
-      input.addEventListener("input", () => { input.removeAttribute("aria-invalid"); told.textContent = QUIET; });
+      input.addEventListener("input", () => { input.removeAttribute("aria-invalid"); hush(); });
       inputs[f.name] = input;
       label.append(input);
-      if (f.later && !later) {
-        later = elem("details");
-        later.append(elem("summary", "", say("It was in another country later")));
-        fields.append(later);
+      if (f.fold && !folded) {
+        folded = elem("details");
+        folded.append(elem("summary", "", f.fold));
+        fields.append(folded);
       }
-      if (f.later && f.value) later.open = true;
-      (f.later ? later : fields).append(label);
+      if (f.fold && f.value) folded.open = true;
+      (f.fold ? folded : fields).append(label);
     }
   }
-  const straight = asked.kind === "where" && features.send === true && kept("team", false);        // the team sends it with this press
-  const QUIET = straight ? say("Today it says: {where}.", { where: whereWords(asked.now.parts, asked.now.towns, asked.now.names) || say("nothing") }) : features.send === true ? say("Nothing is sent yet. It stays in this browser until you send it.") : say("Nothing is sent. It stays in this browser until you save it.");
-  const told = elem("span", "side-meta", QUIET), row = elem("div", "change-row");
+  // Who sends it: undefined until the program said so, null without a login. It is asked when the form opens.
+  const sends = features.send === true, one = ["subtitle", "place", "where", "trip"].includes(asked.kind) || Boolean(asked.title);
+  let who;
+  const quiet = () => [asked.kind === "trip" && say("If all of it is right, just send it."), asked.kind === "where" && say("Today it says: {where}.", { where: whereWords(asked.now.parts, asked.now.towns, asked.now.names) || say("nothing") }),
+    !sends ? say("Nothing is sent. It stays in this browser until you save it.")
+      : who === null ? say("You log in with Discord. This site learns your name and your number there and since when you are on the server, nothing else. The team reads what you send before anybody else does.")
+        : who && say("You are {name}.", { name: who.name })].filter(Boolean).join(" ");
+  const told = elem("span", "side-meta"), row = elem("div", "change-row"), hush = () => { told.textContent = quiet(); };
   told.setAttribute("role", "status");
-  const yes = iconed(elem("button", "go", straight ? say("Send it") : say("Keep this suggestion")), straight ? "send" : "mark"), no = elem("button", "", say("Leave it"));
+  const yes = iconed(elem("button", "go", sends ? say("Send it") : say("Put it in my list")), sends ? "send" : "mark"), no = elem("button", "", say("Leave it")), later = elem("button", "", say("Collect it, send later"));
+  const asks = !sends ? null : needSend().then(() => askWho()).then((w) => {
+    who = w;
+    yes.lastChild.textContent = who ? say("Send it") : say("Log in with Discord and send it");
+    if (!form.querySelector("[aria-invalid]")) hush();
+  }, () => {});                                          // no answer: the press says it
   no.type = "button";
-  row.append(yes, no, told);
+  row.append(yes, later, no, told);
   form.append(row);
   form.opener = opener;
   form.leave = () => {
@@ -222,61 +316,59 @@ function openChange(asked, opener, host) {
       if (inputs[field].closest("details")) inputs[field].closest("details").open = true;
       return inputs[field].focus();
     }
-    if (straight) {
-      yes.disabled = true;
+    const entry = { ...change, about: what.about || "", ...(change.kind === "trip" && { words: change.is ? change.title || what.title : say("No trip") }), ...(change.parts ? { words: whereWords(change.parts, Object.fromEntries(change.parts.map(([, code]) => [code, (change.towns || []).filter(([x]) => x === code).map(([, name]) => name)])), what.now.names) } : {}) };
+    const full = () => { told.textContent = say("One file holds {n} suggestions. Save it, empty the list, then go on.", { n: MOST }); };
+    if (sends && e.submitter !== later) {
+      yes.disabled = later.disabled = true;
       try {
-        await loadLater("send.js");
-        await askTeam("send", { file: JSON.stringify({ file: "suggestions", version: 1, from: "", made: dayMade(), changes: [change] }) });
-        form.leave();
-        opener.classList.add("done");
-        opener.lastChild.textContent = say("Sent");
-        opener.title = say("It counts when the site is written the next time. Whoever runs the site looks at it first when you are new on the team, or when something in the archive says something else.");
-        return;
+        await asks;
+        if (who === null) {                               // the list holds it over the way to Discord and back
+          if (!put(entry)) return full();
+          return toLogin({ send: thing(entry) });
+        }
+        await sendOne(entry);
+        return left(say("Sent"), sentLine(who, entry));
       } catch (err) {
-        if (!(err instanceof NotNow)) throw err;                // it is kept below, so nothing that was typed is lost
-        told.textContent = err.message;
+        if (!(err instanceof NotNow)) throw err;
+        if (err.status === 401) who = null;               // the login ended while the form was open
+        if (who === null) yes.lastChild.textContent = say("Log in with Discord and send it");
+        if (!put(entry)) return full();
+        return told.replaceChildren(...notSent(err.message));
       } finally {
-        yes.disabled = false;
+        yes.disabled = later.disabled = false;
       }
     }
-    const now = suggestions(), at = now.list.findIndex((c) => same(c, change));
-    if (at < 0 && now.list.length >= MOST) {
-      told.textContent = say("One file holds {n} suggestions. Save it, empty the list, then go on.", { n: MOST });
-      return;
-    }
-    const entry = { ...change, about: what.about || "", ...(change.parts ? { words: whereWords(change.parts, Object.fromEntries(change.parts.map(([, code]) => [code, (change.towns || []).filter(([x]) => x === code).map(([, name]) => name)])), what.now.names) } : {}) };
-    if (at < 0) now.list.push(entry);
-    else now.list[at] = entry;
-    keep("changes", now);
-    form.leave();
-    opener.classList.add("done");
-    opener.lastChild.textContent = say("Suggested");
-    if (!document.getElementById("suggestions")) offerBox(opener, host, now.list.length);
+    if (!put(entry)) return full();
+    const line = elem("p", "change-sent");
+    line.setAttribute("role", "status");
+    line.append(`${say("It is in your list, and not sent yet:")} `, listLink());
+    return left(say("Suggested"), document.getElementById("suggestions") ? null : line);
   });
+  // The form goes, and what became of it stands in its place. Only a button for one thing says so itself: beside "Suggest a
+  // challenge" the next one is typed.
+  function left(word_, line) {
+    form.leave();
+    if (one) {
+      opener.classList.add("done");
+      opener.lastChild.textContent = word_;
+    }
+    if (line) host.append(line);
+  }
   draw();
   opener.setAttribute("aria-expanded", "true");
   host.append(form);
   const first = Object.values(inputs)[0];
   first.focus();
-  first.setSelectionRange(first.value.length, first.value.length);
+  form.scrollIntoView({ block: "nearest" });
+  if (first.type === "text") first.setSelectionRange(first.value.length, first.value.length);
 }
 
-// On a page without the box: where the suggestions are.
-function offerBox(opener, host, n) {
-  const near = opener.isConnected ? opener.parentElement : host;
-  const a = near.querySelector(":scope > .change-list") || elem("a", "change-list");
-  a.href = "words.html#suggestions";
-  a.textContent = plural(n, "suggestion, look at them", "suggestions, look at them");
-  if (opener.isConnected) opener.after(a);
-  else host.append(a);
-}
-
-const KIND = { subtitle: word("Subtitle"), moment: word("Moment"), place: word("Place"), count: word("Counter"), challenge: word("Challenge"), where: word("Where it was") };
+const KIND = { subtitle: word("Subtitle"), moment: word("Moment"), place: word("Place"), count: word("Counter"), challenge: word("Challenge"), where: word("Where it was"), with: word("Who else is there"), trip: word("Trip") };
 
 // The box beside the lists of the Words page.
 function mountSuggestions(host) {
   let saved = "", quiet = false, team = null;             // team: the button that sends them (send.js)
-  const file = () => { const now = suggestions(); return { file: "suggestions", version: 1, from: now.from, made: dayMade(), changes: now.list.map((c) => { const { about: _, words: __, ...rest } = c; return rest; }) }; };
+  const file = () => { const now = suggestions(); return fileOf(now.from, now.list); };
   const draw = () => {
     const { from, list } = suggestions(), focus = document.activeElement && document.activeElement.id;
     const head = elem("div", "side-head");
@@ -291,7 +383,7 @@ function mountSuggestions(host) {
     const ul = elem("ul", "change-rows");
     for (const c of list) {
       const li = elem("li"), text = elem("div", "list-text"), b = elem("button", "sign", "\u00d7");
-      const what = c.words ?? c.now ?? c.title ?? c.name ?? (c.counter && say("Once more: {name}", { name: counterName(c.counter) })), name = what || say("nobody said \"{words}\"", { words: c.was });
+      const what = nameOfChange(c), name = what || say("nobody said \"{words}\"", { words: c.was });
       text.append(elem("b", "", name), elem("span", "side-meta", [say(KIND[c.kind]), c.about, c.t == null ? "" : fmtTs(c.t)].filter(Boolean).join(", ")));
       b.type = "button";
       b.setAttribute("aria-label", say("Take back: {name}", { name }));
@@ -336,6 +428,6 @@ function mountSuggestions(host) {
   document.addEventListener("kept-changes", () => { if (!quiet) draw(); });
   window.addEventListener("storage", draw);
   draw();
-  if (features.send === true) loadLater("send.js").then(() => { team = mountSendFile(file, () => keep("changes", { ...suggestions(), list: [] })); draw(); });
+  if (features.send === true) needSend().then(() => { team = mountSendFile(file, () => keep("changes", { ...suggestions(), list: [] })); draw(); });
   if (location.hash === "#suggestions") host.scrollIntoView({ block: "center" });
 }

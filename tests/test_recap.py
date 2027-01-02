@@ -93,6 +93,30 @@ def test_a_hotel_in_a_challenge_without_a_moment_waits_while_its_trip_is_new(arc
     assert of() == [["Ride"]] * 2, "one new stream is enough"
 
 
+def test_a_challenge_of_no_trip(arch, capsys):
+    """100 countries belong to no trip: it stands with the numbers of all years, with a moment also in the year of that (D-261)."""
+    root, _, conn = arch
+    write(root / recap.FILE, '[[challenge]]\ntitle = "100 countries"\nhave = 71\nof = 100\n' + block("Ride") + f'[[challenge]]\ntitle = "No phone"\nvideo = "{A}"\nt = "0:01:05"\n')
+    assert recap.apply(conn, root)
+    of = lambda found, key: [c["title"] for c in found.get(key, {}).get("challenges", [])]  # noqa: E731
+    out = recap.build(conn)
+    assert of(out, recap.NO_TRIP) == ["100 countries", "No phone"] and of(out, "1") == ["Ride"]
+    year_of = conn.execute("SELECT substr(stream_date, 1, 4) FROM videos WHERE youtube_id=?", (A,)).fetchone()[0]
+    assert "No phone" in of(year.build(conn), year_of) and not any("100 countries" in of(year.build(conn), y) for y in year.build(conn))
+    assert of(recap.build(conn, waiting={1}), recap.NO_TRIP) == ["100 countries"], "a moment that waits takes its challenge along"
+    write(root / recap.FILE, '[[challenge]]\ntitle = "Sleep in a hotel of ice"\n')
+    assert recap.apply(conn, root)
+    conn.execute("UPDATE videos SET held=NULL")
+    assert of(recap.build(conn, quiet=[("hotel",)]), recap.NO_TRIP)
+    conn.execute("UPDATE videos SET held=? WHERE id=2", (takeout.NOT_LOOKED,))
+    assert not of(recap.build(conn, quiet=[("hotel",)]), recap.NO_TRIP), "as long as any stream is new"
+    recap.add_challenge(conn, root, recap.NO_TRIP, "Every continent", have=6, of=7, link=f"https://youtu.be/{B}?t=3")
+    assert tomllib.loads((root / recap.FILE).read_text(encoding="utf-8"))["challenge"][1].keys() == {"title", "status", "have", "of", "video", "t"}
+    assert "Every continent (not finished)" in capsys.readouterr().out
+    write(root / recap.FILE, '[[challenge]]\ntrip = ""\ntitle = "x"\n')
+    assert not recap.apply(conn, root), "an empty name is a slip, not a choice"
+
+
 def test_the_unit_of_a_challenge_is_cleaned_too(arch):
     root, _, conn = arch
     conn.execute("INSERT INTO blocked_words (word) VALUES ('harald')")
@@ -115,7 +139,7 @@ def test_a_challenge_goes_with_its_moment(arch):
 
 
 @pytest.mark.parametrize("text,says", [
-    ('[[challange]]\ntrip = "x"', "unknown section"), ('[[challenge]]\ntitle = "x"', "trip is the short name"),
+    ('[[challange]]\ntrip = "x"', "unknown section"), ('[[challenge]]\ntrip = ""\ntitle = "x"', "trip is"),
     ('[[challenge]]\ntrip = "trip1"', "needs a title"), (block("x", 'status = "won"'), "status is one of"),
     (block("x", "have = 3"), "both `have` and `of`"), (block("x", "have = 3\nof = 0"), "more than 0"),
     (block("x", 'have = "3"\nof = 4'), "have is a number"), (block("x", f'video = "{A}"'), "go together"),

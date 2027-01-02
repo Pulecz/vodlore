@@ -1,5 +1,5 @@
 """The part of the desk's page "Ideas" that knows the server (T-118): who is on the team, how much waits for them, and
-"Ask the server", which is what `vodlore receive sync` does. Without `vodlore receive setup` it is not there. And the
+"Refresh", which begins with what `vodlore receive sync` does. Without `vodlore receive setup` it is not there. And the
 page "Feedback" (T-185), which asks the server each time and keeps nothing here."""
 
 import sqlite3
@@ -28,7 +28,7 @@ class TeamList:
                 count[number], gone[number] = count.get(number, 0) + 1, i.get("voice") or "somebody"
         listed = [p | {"changes": count.get(p["number"], 0)} for p in people]
         gone = [{"number": n, "name": name, "changes": count[n]} for n, name in gone.items() if all(p["number"] != n for p in people)]
-        return {"ready": True, "team": listed, "gone": gone, "told": said["team"] == team.mark(people), "waiting": said["waiting"], "at": said["at"], "site": sending.site(self.desk.root), "asks": self._asks(said)}
+        return {"ready": True, "team": listed, "gone": gone, "told": said["team"] == team.mark(people), "waiting": said["waiting"], "at": said["at"], "ideas": self.desk.cfg().features.get("ideas") is True, "site": sending.site(self.desk.root), "asks": self._asks(said)}
 
     def feedback(self, asked=None):
         """What people wrote, now. `asked`: one of the presses of the page."""
@@ -45,7 +45,7 @@ class TeamList:
             return []
         try:
             with self.desk.db() as conn:
-                return [{"id": i["id"], "name": i["name"], "land": places.world()[i["country"]][0]} for i in ideas.known(conn, self.desk.root) if i["id"] in said["asks"]]
+                return [{"id": i["id"], "name": i["name"], "land": "this site" if i["country"] == ideas.SITE else places.world()[i["country"]][0]} for i in ideas.known(conn, self.desk.root) if i["id"] in said["asks"]]
         except ideas.Broken as e:
             raise Refused(409, f"{ideas.FILE} can not be read: {e}. Correct it by hand first.")
 
@@ -77,14 +77,16 @@ class TeamList:
 
     def person(self, asked):
         """Put somebody on the list, take them off it (`away`: their number), or say whether they are trusted (`trust`:
-        their number, `yes`). Who is on the list counts with the next sync, and trust at once."""
+        their number, `yes`) and whether they pick (`picks`, `yes`). Who is on the list and who picks counts with the next sync, trust at once."""
         text, people = self._file()
-        if (one := asked.get("trust")) is not None:
+        for ask, key, yes, no in (("trust", "trusted", "Trusted", "Not trusted any more"), ("picks", "picks", "Picks ideas", "Does not pick ideas any more")):
+            if (one := asked.get(ask)) is None:
+                continue
             old = [p for p in edits.KINDS["person"].entries(text) if p.get("number") == one]
             if not old or not isinstance(asked.get("yes"), bool):
                 raise Refused(409, "The file changed meanwhile.", ask="reload")
-            new = {k: v for k, v in old[0].items() if k != "trusted"} | ({"trusted": True} if asked["yes"] else {})
-            return self._wrote(f"{'Trusted' if asked['yes'] else 'Not trusted any more'}: {old[0]['name']}", old, [new])
+            new = {k: v for k, v in old[0].items() if k != key} | ({key: True} if asked["yes"] else {})
+            return self._wrote(f"{yes if asked['yes'] else no}: {old[0]['name']}", old, [new])
         if (away := asked.get("away")) is not None:
             old = [p for p in edits.KINDS["person"].entries(text) if p.get("number") == away]
             if not old:
@@ -115,6 +117,5 @@ class TeamList:
             raise Refused(409, f"The server: {e}." if isinstance(e, sending.Silent) else f"{e}.")
         except sqlite3.Error as e:
             raise Refused(409, f"The archive's database can not be used now: {e}")
-        self.desk.inbox.take()
-        return self.list() | {"done": done}
+        return {"done": done | {"counted": self.desk.inbox.take()}} | self.list()
 

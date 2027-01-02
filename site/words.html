@@ -13,6 +13,7 @@
 <script src="say.js"></script>
 <script src="wordlib.js" defer></script>
 <script src="trips.js" defer></script>
+<script src="find.js" defer></script>
 <script src="charts.js" defer></script>
 <script src="said.js" defer></script>
 <script src="route.js" defer></script>
@@ -22,7 +23,7 @@
 <a class="to-content" href="#words">Skip to the content</a>
 <header>
   <h1><a id="site-title" href="index.html">…</a></h1>
-  <nav aria-label="pages"><a href="index.html" data-icon="film">Streams</a> <a href="words.html" data-icon="speech" aria-current="page">Words</a> <a data-icon="globe" id="nav-map" href="map.html" hidden>Map</a> <a data-icon="chart" id="nav-stats" href="stats.html" hidden>Stats</a> <a data-icon="calendar" id="nav-years" href="year.html" hidden>Years</a> <a data-icon="route" id="nav-trips" href="trip.html" hidden>Trips</a> <a data-icon="star" id="nav-moments" href="moments.html" hidden>Moments</a></nav>
+  <nav aria-label="pages"><a href="index.html" data-icon="film">Streams</a> <a href="words.html" data-icon="speech" aria-current="page">Words</a> <a data-icon="globe" id="nav-map" href="map.html" hidden>Map</a> <a data-icon="chart" id="nav-stats" href="stats.html" hidden>Stats</a> <a data-icon="calendar" id="nav-years" href="year.html" hidden>Years</a> <a data-icon="route" id="nav-trips" href="trip.html" hidden>Trips</a> <a data-icon="star" id="nav-moments" href="moments.html" hidden>Moments</a> <a data-icon="bulb" id="nav-ideas" href="ideas.html" hidden>Ideas</a></nav>
   <button id="theme-toggle" type="button" aria-label="theme">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
   </button>
@@ -36,17 +37,17 @@
       <input id="q" type="search" aria-label="search words" placeholder="search what was said" autofocus>
       <button id="look" type="submit">Search</button>
     </form>
+    <div id="fits" role="group" aria-label="names that fit" hidden></div>
     <span id="how-many" class="side-meta" hidden></span>
     <span id="summary" role="status"></span>
     <a id="to-translated" href="#translated" hidden></a>
     <div id="facets" class="filters" role="group" aria-label="filters">
       <div id="jump"><a class="pill" data-icon="chart" href="#per-year">Per year</a><a class="pill" data-icon="route" href="#route">On the route</a>
-        <button id="f-show" class="pill" data-icon="filter" type="button" aria-expanded="false" aria-controls="facets">Filters</button></div>
-      <label>Year <select id="f-year"><option value="">all years</option></select></label>
-      <label><span id="col-name">Trip</span> <select id="f-col"><option value="">all trips</option></select></label>
-      <label>Language <select id="f-lang"><option value="">all languages</option></select></label>
+        <button id="f-show" class="pill" data-icon="filter" type="button" aria-expanded="false" aria-controls="fits">Filters</button></div>
     </div>
     <p id="asked-in" class="side-meta" hidden></p>
+    <p id="spelled" class="side-meta" hidden></p>
+    <p id="in-titles" class="side-meta" hidden></p>
     <div id="play-row" class="panel" hidden>
       <button id="play-them" type="button"><span class="wide">Play them one after another</span><span class="narrow">Play them in a row</span></button>
       <span id="play-note" class="side-meta"></span>

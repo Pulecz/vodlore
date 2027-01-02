@@ -106,7 +106,7 @@ def test_an_entry_becomes_its_video_and_keeps_its_number_and_its_files(arch):
 
 def test_an_archive_from_before_gets_the_tables(tmp_path):
     root, _, conn = seed_archive(tmp_path)
-    for sql in ("DROP TABLE recordings", "DROP TABLE borders", "PRAGMA user_version=25"):
+    for sql in ("DROP TABLE recordings", "DROP TABLE borders", "DROP TABLE geo_ways", "ALTER TABLE geo_routes DROP COLUMN hand", *(f"ALTER TABLE collections DROP COLUMN {c}" for c in ("found", "ko", "auto")), "PRAGMA user_version=25"):
         conn.execute(sql)
     conn.commit()
     names = {r[1] for r in conn.execute("PRAGMA table_info(videos)")}

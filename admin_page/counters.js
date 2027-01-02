@@ -56,8 +56,8 @@ function drawCounters() {
       el("div", { id: "counter-form" }),
       tally.counters.length ? el("ul", { className: "list", id: "counters" }, ...tally.counters.map(counterRow)) : null),
     looked ? placesPanel() : "",
-    panel("Challenges", [button("New challenge", () => challengeForm(null), { id: "challenge-new", className: "go", disabled: !tally.trips.length })],
-      el("p", { className: "muted small" }, tally.trips.length ? "They stand on the page of their trip." : "A challenge belongs to a trip, and there is none yet. Make one on the page Streams."),
+    panel("Challenges", [button("New challenge", () => challengeForm(null), { id: "challenge-new", className: "go" })],
+      el("p", { className: "muted small" }, "They stand on the page of their trip. One of no trip, like 100 countries, stands on the page of all years."),
       el("div", { id: "challenge-form" }),
       tally.challenges.length ? el("ul", { className: "list", id: "challenges" }, ...tally.challenges.map(challengeRow)) : null));
 }
@@ -207,7 +207,7 @@ function challengeRow(c) {
 function challengeForm(c) {
   if (busyCounting()) return tell("The open form is not saved. Save it or leave it first.", true);
   const text = (id, value, props = {}) => el("input", { type: "text", id: `challenge-${id}`, value: value ?? "", autocomplete: "off", ...props });
-  const title = text("title", c?.title, { maxLength: 200, placeholder: "500 km by bicycle" }), trip = tripPick("challenge-trip", c?.trip);
+  const title = text("title", c?.title, { maxLength: 200, placeholder: "500 km by bicycle" }), trip = tripPick("challenge-trip", c ? c.trip : tally.trips[0]?.slug, "no trip, for everything");
   const status = el("select", { id: "challenge-status" }, ...Object.entries(HOW).map(([k, v]) => el("option", { value: k, selected: k === (c?.status || "open") }, v)));
   const have = text("have", c?.have, { inputMode: "decimal" }), of = text("of", c?.of, { inputMode: "decimal" }), unit = text("unit", c?.unit, { maxLength: 40, placeholder: "km" });
   const note = text("note", c?.note, { maxLength: 300 }), link = text("link", c?.video ? `https://youtu.be/${c.video}?t=${seconds(String(c.t)) ?? 0}` : "", { placeholder: "https://youtu.be/...?t=3600" });
@@ -216,7 +216,8 @@ function challengeForm(c) {
   const was = JSON.stringify(now());
   openForm("challenge-form", el("form", { className: "correct", onsubmit: (e) => e.preventDefault() },
     el("div", { className: "row end" }, field("The challenge", title), field("Of the trip", trip), field("How it went", status)),
-    el("div", { className: "row end" }, field("How far, as a number (may stay empty)", have), field("Out of how many", of), field("Of what", unit)),
+    el("details", { open: Boolean(c?.of) }, el("summary", {}, "It can be counted, for example 3 of 5 km"),
+      el("div", { className: "row end" }, field("How far, as a number (may stay empty)", have), field("Out of how many", of), field("Of what (may stay empty)", unit))),
     field("A line below it (may stay empty)", note), field("Its moment: a YouTube link with a time (may stay empty)", link),
     el("div", { className: "row" }, doing(c ? "Save" : "Write it down", () => counted("challenge", { ref: c?.ref || null, ...now() }, "The challenge is saved."), { className: "go", id: "save-challenge", type: "submit" }),
       button("Leave it", () => leaveForm("challenge-new")))), () => JSON.stringify(now()) !== was);

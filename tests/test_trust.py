@@ -201,7 +201,7 @@ def test_a_list_of_words_outside_is_named(copied, tmp_path):
 def test_every_setting_is_asked_about_or_harmless():
     """A new key is on neither list and stops this test: does it do something with a file, a program or an address?"""
     harmless = {
-        "site": {"title", "footer", "made_by", "made_with", "streamer", "colors", "first_page", "hide_nights", "hold_days", "hold_minutes", "hold_returns", "hold_words",
+        "site": {"title", "footer", "made_by", "made_with", "streamer", "colors", "first_page", "found_trips", "hide_nights", "hold_days", "hold_minutes", "hold_returns", "hold_words",
                  "keep_removed", "never_random", "not_said_most", "place_delay_days", "try",
                  "streamer_page", "address", "links", "preview"},          # addresses that are only written into the pages
         "channel": {"sub_lang", "title_date"}, "parse": {"collapse_gap", "censor_token"}, "export": {"gzip", "ctx_pad"}, "clips": {"max_height", "on_page"},

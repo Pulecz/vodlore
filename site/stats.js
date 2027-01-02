@@ -7,7 +7,7 @@ const AHEAD = 3;            // goals shown before "9 more"
 
 // `placed` is data/places.json or {}. Returns {stats, strip, boxes, note}.
 async function allNumbers(meta, videos, trips, counters, placed) {
-  const [stats, achieved] = await Promise.all([loadData("stats.json"), meta.achievements ? loadData("achievements.json") : []]);
+  const [stats, achieved, recap] = await Promise.all([loadData("stats.json"), meta.achievements ? loadData("achievements.json") : [], meta.recap === undefined ? {} : loadData("recap.json")]);
   const hours = (n) => say("{n} h", { n: Math.round(n) }), told = placed.told || [0, 0], boxes = [];
 
   const strip = elem("div", "panel strip");
@@ -34,8 +34,12 @@ async function allNumbers(meta, videos, trips, counters, placed) {
     charts.push(box);
   }
   const dated = stats.years.filter(([y]) => y !== "undated"), yearLink = (y) => `year.html?y=${y}`;
+  // Each bar has its number. Side by side there is no room for many, so then the years and the thousands are written short.
+  const yearBelow = (y) => (dated.length > 9 ? `\u2019${y.slice(2)}` : y), full = (n) => fmtN(Math.round(n));
+  const inEach = (rows) => ({ every: true, full, short: rows.length > 9 ? shortN : full });
   if (dated.length > 1) {
-    chart(say("Hours live per year"), "", dated.map(([y, h, n]) => [y, h, yearLink(y), plural(n, "video")]), word("{n} hours"), { every: dated.length <= 6 });
+    const rows = dated.map(([y, h, n]) => [y, h, yearLink(y), plural(n, "video"), yearBelow(y)]);
+    chart(say("Hours live per year"), "", rows, word("{n} hours"), inEach(rows));
   }
 
   if (stats.longest.length) {
@@ -83,14 +87,27 @@ async function allNumbers(meta, videos, trips, counters, placed) {
 
   // A year with a single hour of captions says nothing about how much was talked in it.
   if (stats.words && dated.length > 1) {
-    chart(say("Words per hour"), say("only the hours that have captions"), dated.map(([y, all, , words, heard]) =>
-      [y, heard >= 1 ? Math.round(words / heard) : 0, heard >= 1 ? yearLink(y) : null,
-        say("captions for {n} of {hours}", { n: Math.round(heard), hours: hours(all) })]), word("{n} words per hour"), { short: fmtN, none: say("no captions") });
+    const rows = dated.filter((r) => r[4] >= 1).map(([y, all, , words, heard]) => [y, words / heard, yearLink(y),
+      say("captions for {n} of {hours}", { n: Math.round(heard), hours: hours(all) }), yearBelow(y)]);
+    const without = dated.filter((r) => r[4] < 1).map(([y]) => y).join(", ");
+    if (rows.length) {
+      chart(say("Words per hour"), without ? say("only the hours that have captions, none for {years}", { years: without }) : say("only the hours that have captions"),
+        rows, word("{n} words per hour"), inEach(rows));
+    }
   }
   if (charts.length) {
     const both = elem("div", "two-charts");
     both.append(...charts);
     boxes.unshift(both);
+  }
+
+  const all = (recap[0] || {}).challenges || [], ask = suggestChallenge();
+  if (all.length || ask) {
+    const { box, plot } = statBox(say("Challenges"), say("of all years")), list = elem("ol", "challenges");
+    list.append(...all.map((c) => challengeRow(c, videos[c.v], videos[c.v]?.date ? longDay(videos[c.v].date) : "")));
+    if (all.length) plot.append(list);
+    if (ask) plot.append(ask);
+    boxes.unshift(box);
   }
 
   for (const c of counters.filter((x) => x.n && !x.trip)) {

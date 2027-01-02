@@ -500,3 +500,7 @@ test("roadUntil: a share of the day's road, over a gap, and the whole of it", ()
   assert.deepEqual(L.roadUntil(lines, 1), { lines, at: [6, 0] });
   assert.deepEqual(L.boxAround([[1, 5], [-2, 3], [0, 9]]), [-2, 3, 1, 9]);
 });
+
+test("the days of a place are read as people say them", () => {
+  assert.deepEqual([[1], [1, 2], [1, 2, 3, 6], [2, 4, 5, 7, 8, 9], []].map(L.dayRanges), ["1", "1, 2", "1-3, 6", "2, 4, 5, 7-9", ""]);
+});

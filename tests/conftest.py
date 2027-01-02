@@ -22,6 +22,13 @@ os.environ["XDG_STATE_HOME"] = tempfile.mkdtemp(prefix="vodlore-state-")      # 
 atexit.register(shutil.rmtree, os.environ["XDG_STATE_HOME"], ignore_errors=True)
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    """A test with a browser says so. Without the mark it also runs while the package is built, where no browser is."""
+    if bare := [i.nodeid for i in items if "browser" in getattr(i, "fixturenames", ()) and not i.get_closest_marker("browser")]:
+        raise pytest.UsageError(f"these tests open a browser and have no @pytest.mark.browser: {bare}")
+
+
 @pytest.fixture(autouse=True)
 def no_youtube(monkeypatch):
     """No test asks YouTube for a picture: port 9 of this computer refuses at once."""

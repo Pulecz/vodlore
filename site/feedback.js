@@ -4,6 +4,7 @@
 "use strict";
 
 const FEEDBACK_LONG = 1000, PAGE_LONG = 240;
+const SHOULD_GO = "Should go away: ";                       // how such a text begins for the team and on the desk, which offers no answer to it (D-276)
 
 // The first number, in hex, for which SHA-256 of what is asked and the number begins with so many zero bits.
 async function proofOf(body, { hour, bits }) {
@@ -25,33 +26,40 @@ function pageNow() {
 
 let feedbackBox = null;
 
-// `draft`: {text, page} of somebody who comes back from Discord.
-function openFeedback(button, draft) {
-  if (feedbackBox) return feedbackBox.hidden ? feedbackBox.show_() : feedbackBox.close_();
+// `draft`: {text, page, away} of somebody who comes back from Discord. `away`: it asks what should go from the site.
+function openFeedback(button, draft, away = false) {
+  if (feedbackBox) return feedbackBox.hidden || feedbackBox.away_ !== away ? feedbackBox.show_(button, away) : feedbackBox.close_();
   const box = feedbackBox = elem("section", "panel"), form = elem("form", "change-form"), told = toldLine(), who_ = elem("p", "side-meta");
-  const label = elem("label", "", say("What is wrong, what is missing, what do you like?")), text = elem("textarea"), row = elem("div", "change-row"), go = iconed(elem("button", "go", say("Send")), "send");
+  const label = elem("label"), asks = elem("span"), text = elem("textarea"), row = elem("div", "change-row"), go = iconed(elem("button", "go", say("Send")), "send");
   const trap = elem("input");
   let who = null, page = draft ? draft.page : pageNow();
   box.id = "feedback-box";
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-label", say("Feedback"));
-  Object.assign(text, { rows: 5, maxLength: FEEDBACK_LONG, value: draft ? draft.text : "" });
+  Object.assign(text, { rows: 5, maxLength: FEEDBACK_LONG - SHOULD_GO.length, value: draft ? draft.text : "" });
   Object.assign(trap, { type: "text", name: "website", autocomplete: "off", tabIndex: -1 });
   trap.className = "sr-only";
   trap.setAttribute("aria-hidden", "true");
-  label.append(text);
+  label.append(asks, text);
   row.append(go, press(say("Leave it"), () => box.close_()), told);
   form.append(label, trap, who_, row);
   box.append(elem("h2", "", say("Feedback")), form);
 
-  const showWho = () => who_.replaceChildren(say("The team reads it, with the address of this page. It can stand with an answer on the page \"What's new\", without your name."), " ", ...(who ? [say("You are {name}.", { name: who.name })] : features.send !== true ? [] : [say("With a login the team can also write to you."), " ", press(say("Log in with Discord"), () => {
-    try { sessionStorage.setItem(here("feedback"), JSON.stringify({ text: text.value, page })); } catch (_) { /* the text is written once more */ }
+  const showWho = () => who_.replaceChildren(box.away_ ? say("Only the team reads it, with the address of this page. It never stands on the site.")
+    : say("The team reads it, with the address of this page. It can stand with an answer on the page \"What's new\", without your name."), " ", ...(who ? [say("You are {name}.", { name: who.name })] : features.send !== true ? [] : [say("With a login the team can also write to you."), " ", press(say("Log in with Discord"), () => {
+    try { sessionStorage.setItem(here("feedback"), JSON.stringify({ text: text.value, page, away: box.away_ })); } catch (_) { /* the text is written once more */ }
     toLogin();
   }, "link")]));
   const ask = () => askWho().then((said) => { who = said; showWho(); }, () => {});          // no answer is said when it is sent
 
-  box.show_ = () => {
+  box.show_ = (from, gone) => {
     if (!text.value) page = pageNow();                 // a page changes its address while it is open
+    button.setAttribute("aria-expanded", "false");
+    button = from;
+    box.away_ = gone;
+    asks.textContent = gone ? say("What should go away? A minute, a day, a person, a place, or all of it. Nobody asks you for a reason.") : say("What is wrong, what is missing, what do you like?");
+    told.textContent = "";
+    showWho();
     box.hidden = false;
     button.setAttribute("aria-expanded", "true");
     text.focus();
@@ -72,7 +80,7 @@ function openFeedback(button, draft) {
       told.textContent = say("Write something first.");
       return text.focus();
     }
-    const body = JSON.stringify({ text: text.value, page, website: trap.value });
+    const body = JSON.stringify({ text: (box.away_ ? SHOULD_GO : "") + text.value, page, website: trap.value });
     go.disabled = true;
     told.textContent = say("One moment.");
     try {
@@ -84,7 +92,7 @@ function openFeedback(button, draft) {
         return send(await proofOf(body, await askTeam("proof")));
       });
       text.value = "";
-      told.replaceChildren(say("Sent. Thank you."), " ", pageLink("news.html", say("Answers stand on \"What's new\".")));
+      told.replaceChildren(say("Sent. Thank you."), ...(box.away_ ? [] : [" ", pageLink("news.html", say("Answers stand on \"What's new\"."))]));
     } catch (x) {
       if (!(x instanceof NotNow)) throw x;
       told.textContent = x.message;
@@ -93,7 +101,6 @@ function openFeedback(button, draft) {
     }
   });
   document.body.append(box);
-  showWho();
   if (features.send === true) ask();
-  box.show_();
+  box.show_(button, away);
 }

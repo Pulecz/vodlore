@@ -331,13 +331,9 @@ def test_a_border_day_is_asked_first_and_shows_both_sides(page, arch, open_desk)
     page.log["failed"].clear()
     page.goto(page.url.split("#")[0] + f"#streams/{yid(12)}")
     page.locator("#one-where", has_text="From when on it was the second one is not said").wait_for()
-    page.click("#one-change")
-    head(page, "From Japan into South Korea, but when?", "One stream")
-    page.click("#press-change")
     page.get_by_role("button", name="Only South Korea").click()
-    heard(page, "South Korea.")
-    page.locator("#one-where", has_text="Japan").wait_for(state="detached")
-    assert visits(root)[yid(12)] == "KR" and "South Korea" in page.inner_text("#one-where")
+    heard(page, "12 May: South Korea.")
+    assert visits(root)[yid(12)] == "KR"
     assert_clean(page)
 
 

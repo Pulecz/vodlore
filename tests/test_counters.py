@@ -315,6 +315,24 @@ def test_a_helper_counts_and_writes_a_challenge(desk, arch):  # noqa: F811
     assert "counted already" in why["Count"] and "of this name already" in why["Challenge"]
 
 
+def test_a_challenge_of_no_trip_from_the_desk_and_from_a_helper(desk, arch):  # noqa: F811
+    r = desk.counting.challenge(BIKE | {"trip": "", "title": "100 countries", "link": ""})
+    assert [(c["title"], c["trip"], c["in"]) for c in r["challenges"]] == [("100 countries", "", "no trip")]
+    r = desk.counting.challenge({**r["challenges"][0], "link": f"https://youtu.be/{B}?t=1"})          # a stream of no trip
+    assert "trip" not in r["challenges"][0]["ref"] and r["challenges"][0]["video"] == B
+    with pytest.raises(Refused, match="no such stream"):
+        desk.counting.challenge(BIKE | {"trip": "", "link": "https://youtu.be/zzzzzzzzzzz?t=1"})
+    send(desk, DARE | {"trip": "0", "video": None, "t": None})
+    (found,) = [c for f in desk.inbox.list()["files"] for c in f["changes"]]
+    assert found["where"] == "no trip, for everything"
+    desk.inbox.accept({"key": found["key"]})
+    pages = exported(arch)
+    assert [c["title"] for c in json.loads(pages["recap.json"])["0"]["challenges"]] == ["100 countries", "Eat a bug"]
+    assert json.loads(pages["meta.json"])["recap"] == 1 and not (arch / "site/data/chapters/0.json").exists(), "it is no trip with a page"
+    send(desk, DARE | {"trip": "0", "status": "failed", "video": None, "t": None}, name="b.json")
+    assert "of this name already" in desk.inbox.list()["files"][0]["changes"][0]["why"]
+
+
 def test_the_id_of_a_counter_does_not_tell_its_name(desk, arch):  # noqa: F811
     make(desk, name="Jane Doe laughs", every=False, words=[])
     send(desk, COUNT | {"counter": "jane-doe-laughs"})

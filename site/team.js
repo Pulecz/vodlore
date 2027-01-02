@@ -103,7 +103,7 @@
   }
 
   function landLink(code) {
-    return pageLink(`country.html?c=${encodeURIComponent(code)}`, nameOf(code, english.get(code) || code));
+    return code === FOR_THE_SITE ? pageLink("ideas.html", say("for this site")) : pageLink(`country.html?c=${encodeURIComponent(code)}`, nameOf(code, english.get(code) || code));
   }
 
   function row(r) {
@@ -145,6 +145,12 @@
     return c.was.length ? say("not {was}, but: {now}", { was: c.was.map(name).join(", "), now }) : now;
   }
 
+  // "Norway, August 2024: No trip", or how it is called and from when to when it was.
+  function tripSaid(c) {
+    const t = Object.values(collections).find((x) => x.slug === c.trip), name = t ? t.title : c.trip;
+    return `${name}: ${c.is ? [c.title, dateSpan(c.first, c.last)].filter(Boolean).join(", ") : say("No trip")}`;
+  }
+
   // Changes of the archive in words. A yes brings them to the desk of the site, where each of them is asked about.
   function changes(some) {
     const all = elem("details"), ul = elem("ul");
@@ -153,9 +159,10 @@
     ul.append(...some.map((c) => {
       const li = elem("li"), v = ofYt.get(c.video), t = Math.floor(c.t || 0);
       const what = c.kind === "subtitle" ? (c.now ? say("\"{was}\" is \"{now}\"", c) : say("nobody said \"{words}\"", { words: c.was }))
-        : c.kind === "where" ? whereSaid(c) : c.kind === "place" ? `${c.of}: ${c.name}, ${c.lat}, ${c.lng}` : c.kind === "count" ? say("Once more: {name}", { name: c.counter }) : c.title;
+        : c.kind === "where" ? whereSaid(c) : c.kind === "with" ? say("{name} is there, too", { name: c.name }) : c.kind === "trip" ? tripSaid(c) : c.kind === "place" ? `${c.of}: ${c.name}, ${c.lat}, ${c.lng}` : c.kind === "count" ? say("Once more: {name}", { name: c.counter }) : c.title;
       li.append(what, " ");
       if (c.note) li.append(elem("q", "", c.note), " ");
+      if (c.link) li.append(Object.assign(elem("a", "", c.link), { href: c.link, target: "_blank", rel: "noopener noreferrer nofollow" }), " ");
       if (v) li.append(videoLink(v, t, "", `${streamName(v).name}, ${fmtTs(t)}`));
       else if (c.video) {
         const a = elem("a", "", fmtTs(t));

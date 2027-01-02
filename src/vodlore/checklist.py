@@ -12,10 +12,12 @@ from .door import Refused
 from .report import EFF_DATE, EFF_TITLE
 
 GROUP = "checks"             # of the log, beside the 300 other changes
-# point -> (what it is called, the page of the desk on which it is looked at). The tick "border" is not here: only a
-# few streams ever ask for it (borders.py)
-POINTS = {"countries": ("Countries", "where"), "towns": ("Towns", "where"), "day": ("Date, day and trip", "streams"), "challenges": ("Challenges", "streams"),
+# point -> (what it is called, the page of the desk on which it is looked at). "where" is two ticks, countries and towns,
+# which one press writes and the page shows as one (D-280). The tick "border" is not here: only a few streams ever ask for
+# it (borders.py)
+POINTS = {"where": ("Country and towns", "where"), "day": ("Date, day and trip", "streams"), "challenges": ("Challenges", "streams"),
           "moments": ("Moments and chapters", "streams"), "subtitles": ("Subtitles", "subtitles"), "private": ("Private places", "streams")}
+BOTH = ("countries", "towns")
 HERE = [p for p, (_, page) in POINTS.items() if page != "where"]      # what is ticked on the page of a stream; the rest is said on "Where"
 
 
@@ -30,22 +32,33 @@ class Checklist:
     def of(self, conn, vid):
         """The points of one stream: [{point, name, page, now, state, day, by}]."""
         ticks = {point: (day, by, was) for point, day, by, was in conn.execute("SELECT point, day, by, was FROM checks WHERE video_id=?", (vid,))}
+
+        def state(point):
+            now, tick = checks.POINTS[point][1](conn).get(vid, ""), ticks.get(point)
+            return {"now": _countries(now) if point == "countries" else checks.told(point, now), "none": not now,
+                    "state": "none" if tick is None else "checked" if tick[2] == now else "changed"} | ({"day": tick[0], "by": tick[1]} if tick else {})
         out = []
         for point, (name, page) in POINTS.items():
-            now, tick = checks.POINTS[point][1](conn).get(vid, ""), ticks.get(point)
-            out.append({"point": point, "name": name, "page": page, "now": _countries(now) if point == "countries" else checks.told(point, now), "none": not now,
-                        "state": "none" if tick is None else "checked" if tick[2] == now else "changed"} | ({"day": tick[0], "by": tick[1]} if tick else {}))
+            both = [state(p) for p in BOTH] if point == "where" else [state(point)]
+            worst = min(both, key=lambda s: ("none", "changed", "checked").index(s["state"]))
+            out.append({"point": point, "name": name, "page": page} | worst | {"now": ": ".join(s["now"] for s in both if s["now"]), "none": both[0]["none"]})
         return out
+
+    @staticmethod
+    def _done(conn, point):
+        """The ids of the streams for which this point is checked."""
+        return set.intersection(*(set(checks.holding(conn, p)) for p in (BOTH if point == "where" else (point,))))
 
     def overview(self, query=None):
         """How far one point is, year by year, and which stream comes next: the oldest one on
         "Where", where the beginning proves the rest; for all others the newest one."""
-        point = (query or {}).get("point") or "countries"
+        point = (query or {}).get("point") or "where"
+        point = "where" if point in BOTH else point               # what a browser remembers from before
         if point not in POINTS:
             raise Refused(404, "no such point")
         with self.desk.db() as conn:
             rows = conn.execute(f"SELECT id, youtube_id, {EFF_DATE} d FROM videos WHERE off_site=0 ORDER BY d IS NULL, d, id").fetchall()
-            done = {p: checks.holding(conn, p).keys() for p in POINTS}
+            done = {p: self._done(conn, p) for p in POINTS}
         years = {}
         for vid, _, date in rows:
             y = years.setdefault((date or "undated")[:7 if not date else 4], [0, 0])
@@ -61,6 +74,16 @@ class Checklist:
         order = rows if POINTS[point][1] == "where" else rows[::-1]
         at = next((i for i, r in enumerate(order) if r[1] == after), -1)
         return next((r[1] for r in [*order[at + 1:], *order[:at + 1]] if r[0] not in done and r[1] != after), None)
+
+    def after(self, conn, yid):
+        """The next stream whose country and towns nobody checked: the nearest newer one, then the nearest older one,
+        and those that were put off ("Later") at the end."""
+        rows = [r for r in conn.execute(f"SELECT id, youtube_id, {EFF_DATE} d FROM videos WHERE off_site=0 ORDER BY d IS NULL, d, stream_ts, id")]
+        at, done, left = next((i for i, r in enumerate(rows) if r[1] == yid), None), self._done(conn, "where"), set(self.desk.edits.left())
+        if at is None:
+            return None
+        order = [r[1] for r in [*rows[at + 1:], *rows[:at][::-1]] if r[0] not in done]
+        return next((y for y in order if f"check:one:{y}" not in left), order[0] if order else None)
 
     def tick(self, asked):
         """Say that one point of a stream is checked, or (`off`) that it is not."""

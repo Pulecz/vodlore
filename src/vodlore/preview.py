@@ -24,12 +24,16 @@ ABOUT = {
     "stream.html": ("One stream", "The video of a stream, and beside it what was said in it, line by line."),
     "moments.html": ("Moments", "Chosen moments. Each opens the video at that second."),
     "team.html": ("The team", "Where the team says yes or no to what people send."),
+    "ideas.html": ("Ideas", "What this site can do, what it could do next, and what you would like."),
     "news.html": ("What's new", "What changed on this site, and what people asked for."),
     "help.html": ("How this site works", "A short part for each page, with examples to press."),
     "guess.html": ("Which country is this?", "Ten pictures a day, the same for everybody: tap on the globe where each one is."),
 }
 TITLE = "<title>{}</title>"
+NEEDS = "This page needs JavaScript. All of it comes from this site itself."
+NOSCRIPT = f'<noscript><p class="panel">{NEEDS}</p></noscript>'
 ICON = '<link rel="icon" href="data:,">'
+CALLED_RE = re.compile(r'(<a id="site-title" href="index\.html">)[^<]*(</a>)')
 INSIDE_RE = re.compile(r"[^\s\"'<>\\/:?#][^\s\"'<>\\:]*")
 NEW_TAB = ' target="_blank" rel="noopener noreferrer"'
 ACCENT = "#4ea1ff"                  # the shell's own, app.css
@@ -145,12 +149,37 @@ def first(page, text, site, seen):
     return text.replace('<html lang="en">', '<html lang="en" data-first="map.html?v=countries">') if page == "index.html" else text
 
 
-def head(page, text, site, n, since):
-    """The page's HTML with its name, sentence and icon in the head."""
+def whose(site, said):
+    """The first sentence of the site, as site/home.js has it."""
+    who = site.get("streamer")
+    return f"Every stream{f' of {who}' if who else ''}{', and what was said in them' if said else ''}"
+
+
+def without_script(page, text, site, about, said, since):
+    """Who reads a page without JavaScript is told whose streams these are and who made the site (D-276): a search engine,
+    a program that shows where a link leads, somebody who switched it off."""
+    if text.count(NOSCRIPT) != 1:
+        raise RuntimeError(f"{page}: it has no place for who has no JavaScript")
+    title, fan = site.get("title") or "Archive", site.get("made_by")
+    name = ABOUT[page][0] or whose(site, said)
+    lines = [about if ABOUT[page][0] else f"{title} is an archive with a search{f', from {since} until today' if since else ''}."]
+    if fan:
+        lines.append(f"Unofficial, made by a fan. Should something go away? Tell {fan}.")
+    told = "".join(f"<p>{html.escape(line)}</p>" for line in [*lines, NEEDS])
+    return text.replace(NOSCRIPT, f'<noscript><div class="panel"><h2>{html.escape(name)}</h2>{told}</div></noscript>')
+
+
+def head(page, text, site, n, since, said=False):
+    """The page's HTML with its name, sentence and icon in the head. `said`: there are words to search."""
     name, about = ABOUT[page]
     archive = site.get("title") or "Archive"
     title = html.escape(f"{name} \N{EM DASH} {archive}" if name else archive)
-    about = html.escape(about.format(n=f"{n:,}", since=f" since {since}" if since else ""))
+    about = about.format(n=f"{n:,}", since=f" since {since}" if since else "")
+    text = without_script(page, text, site, about, said, since)
+    if page == "index.html" and site.get("streamer"):           # a link to the site says whose it is
+        about = f"Every stream of {site['streamer']}{f' since {since}' if since else ''}{', and what was said in them' if said else ''}."
+        about += " Unofficial, made by a fan." if site.get("made_by") else ""
+    about = html.escape(about)
     tags = [TITLE.format(title), f'<meta name="description" content="{about}">',
             f'<meta property="og:title" content="{title}">', f'<meta property="og:description" content="{about}">',
             '<meta property="og:type" content="website">', f'<meta property="og:site_name" content="{html.escape(archive)}">']
@@ -162,6 +191,9 @@ def head(page, text, site, n, since):
     old = TITLE.format(name or "Archive")
     if text.count(old) != 1 or text.count(ICON) != 1:
         raise RuntimeError(f"{page}: its head has no {old} or no {ICON}")
+    text, n = CALLED_RE.subn(lambda m: f"{m[1]}{html.escape(archive)}{m[2]}", text)          # before any script, and without one (D-277)
+    if n != 1:
+        raise RuntimeError(f"{page}: no place for the site's name at its top")
     return text.replace(old, "\n".join(tags)).replace(ICON, '<link rel="icon" href="icon.svg">')
 
 

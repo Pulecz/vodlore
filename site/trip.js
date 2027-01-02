@@ -8,6 +8,8 @@ const MONTHS_FROM = 62;      // a trip of more days than this is drawn by month
 const LISTED = 5;            // challenges shown before "Show more"
 const CARDS_HERE = 6;        // moments shown; the Moments page has all
 const CHAPTERS = 8;          // of one part of a day before "Show more"; a day has about 20
+const FEW_TILES = 12;        // trips that somebody checked; more of them are picked by year
+const NAMED_BAR = 18;        // days; a shorter stay has no room for its name in the year
 const CHIP = { width: 96, height: 56 };      // the small route on the picture of a trip
 
 (async function () {
@@ -24,8 +26,9 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
   const { card, rest } = momentCards(videos, trips);
   const countryName = countryNamer();
   const firstDay = (r) => (r.days.length ? r.days[0][0] : ""), lastDay = (r) => (r.days.length ? r.days[r.days.length - 1][0] : "");
-  const all = Object.entries(recap).map(([cid, r]) => ({ ...r, cid: Number(cid), slug: collections[cid].slug,
-    title: collections[cid].title, isTrip: collections[cid].kind === "trip",
+  // under 0 stand the challenges that belong to no trip (D-261): "The numbers" shows those
+  const all = Object.entries(recap).filter(([cid]) => collections[cid]).map(([cid, r]) => ({ ...r, cid: Number(cid), slug: collections[cid].slug,
+    title: collections[cid].title, isTrip: collections[cid].kind === "trip", found: collections[cid].found || 0,
     way: trips.find((t) => t.cid === Number(cid)) || null }))
     .sort((a, b) => b.isTrip - a.isTrip || lastDay(b).localeCompare(lastDay(a)));
   const townsOf = new Map();                   // stream -> the towns it was in
@@ -38,6 +41,10 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
   function turn() {
     const asked = new URLSearchParams(location.search), t = all.find((x) => x.slug === asked.get("c"));
     current = null;
+    if (t && t.found && !t.loaded) {            // its days and places are in a file of its own
+      loadFound(collections, videos, t.slug).then((way) => { Object.assign(t, { way, loaded: true }); turn(); });
+      return;
+    }
     byId("trips-all").hidden = Boolean(t);
     byId("trip-one").hidden = !t;
     byId("trip-note").textContent = "";
@@ -59,14 +66,17 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
   // --- all of them -------------------------------------------------------------------
 
   function overview(asked) {
-    const real = all.filter((t) => t.isTrip), counted = real.length ? real : all, drawn = counted.filter((t) => t.way && t.way.days).length;
+    const real = all.filter((t) => t.isTrip), counted = real.length ? real : all, drawn = counted.filter((t) => !t.found && t.way && t.way.days).length;
     const yearsOf = (t) => new Set(t.days.map(([d]) => d.slice(0, 4))), years = [...new Set(all.flatMap((t) => [...yearsOf(t)]))].sort().reverse();
     const year = years.includes(asked) ? asked : "", name = say(real.length ? "Trips" : "Series"), sum = (of) => counted.reduce((n, t) => n + of(t), 0);
     document.title = `${name} \u2014 ${site}`;
     byId("trips-title").textContent = real.length ? plural(counted.length, "trip") : plural(counted.length, "series", "series");
-    byId("trips-sum").textContent = [`${plural(sum((t) => t.days.length), "day")}, ${plural(sum((t) => t.streams), "stream")}.`,
-      drawn ? say(drawn === 1 ? "One has its route drawn." : "{n} have their route drawn.", { n: drawn }) : ""].filter(Boolean).join(" ");
-    byId("trips-years").replaceChildren(...(years.length < 2 ? [] : ["", ...years]).map((y) => {
+    byId("trips-sum").textContent = [`${plural(new Set(counted.flatMap((t) => t.days.map(([d]) => d))).size, "day")}, ${plural(sum((t) => t.streams), "stream")}.`,
+      drawn ? say(drawn === 1 ? "One of them is on the map." : "{n} of them are on the map.", { n: drawn }) : ""].filter(Boolean).join(" ");
+    // What a program found stays folded below the trips that somebody knows (D-283). Few of those need no years to pick from.
+    const found = all.some((t) => t.found === 1), known = all.filter((t) => t.found !== 1), few = found && known.length <= FEW_TILES;
+    const pick = few ? [] : years.filter((y) => known.some((t) => yearsOf(t).has(y)));
+    byId("trips-years").replaceChildren(...(pick.length < 2 ? [] : ["", ...pick]).map((y) => {
       const b = elem("button", "pill", y ? yearName(y) : say("All"));
       b.type = "button";
       b.setAttribute("aria-pressed", String(y === year));
@@ -77,15 +87,83 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
       });
       return b;
     }));
-    const shown = all.filter((t) => !year || yearsOf(t).has(year)), grid = (some) => {
+    byId("trips-time").hidden = byId("trips-list").hidden = !found;
+    if (found) everyYear(real, years.filter((y) => real.some((t) => yearsOf(t).has(y))), year);
+    const shown = known.filter((t) => few || !year || yearsOf(t).has(year)), grid = (some) => {
       const box = elem("div", "trip-grid");
       box.append(...some.map(tripCard));
       return box;
     };
     const [first, others] = [shown.filter((t) => t.isTrip), shown.filter((t) => !t.isTrip)];
     byId("trips-cards").replaceChildren(...[first.length && grid(first), others.length && real.length && elem("h3", "", say("Series")), others.length && grid(others)].filter(Boolean));
-    byId("trips-hint").replaceChildren(...(drawn ? [say("Press a trip for its days. The trips with a route are on the map, too."), " ",
+    byId("trips-hint").replaceChildren(...(drawn ? [say("Press a trip for its days."), " ",
       iconed(pageLink("map.html?v=trips", say("Open the map")), "globe")] : []));
+  }
+
+  // Every year as a bar of its days, and below the chosen one trip by trip: the overview that a few cards are not.
+  function everyYear(real, years, chosen) {
+    const open = years.includes(chosen) ? chosen : years[0], of = (y) => real.filter((t) => lastDay(t) >= `${y}-01-01` && firstDay(t) <= `${y}-12-31`);
+    const rows = years.map((y) => {
+      const b = elem("button", "year-row"), bar = elem("span", "year-bar"), from = Date.parse(`${y}-01-01`), long = Date.parse(`${Number(y) + 1}-01-01`) - from;
+      const mine = of(y), share = (date, more) => Math.min(1, Math.max(0, (Date.parse(date) + more - from) / long)) * 100;
+      for (const t of mine) {
+        const a = share(firstDay(t), 0), z = share(lastDay(t), 864e5), one = elem("span", t.found === 1 ? "" : "marked", (z - a) * 3.65 >= NAMED_BAR ? t.title.replace(/, [^,]*$/, "") : "");
+        one.style.left = `${a.toFixed(2)}%`;
+        one.style.width = `${(z - a).toFixed(2)}%`;
+        one.title = `${t.title}, ${dateSpan(firstDay(t), lastDay(t), false)}`;
+        bar.append(one);
+      }
+      b.type = "button";
+      b.setAttribute("aria-pressed", String(y === open));
+      b.setAttribute("aria-label", `${yearName(y)}, ${plural(mine.length, "trip")}`);
+      b.append(elem("b", "", yearName(y)), bar, elem("span", "side-meta", fmtN(mine.length)));
+      b.addEventListener("click", () => {
+        history.replaceState(null, "", `?y=${y}`);
+        overview(y);
+        byId("trips-time").querySelector(`[aria-pressed="true"]`).focus({ preventScroll: true });
+      });
+      return b;
+    });
+    const months = elem("div", "year-row months"), names = elem("span", "year-bar");
+    names.append(...Array.from({ length: 12 }, (_, m) => elem("span", "", dayWords(`2026-${String(m + 1).padStart(2, "0")}-01`, { month: "short" }))));
+    months.setAttribute("aria-hidden", "true");
+    months.append(elem("b"), names, elem("span", "side-meta"));
+    const fold = (id, name, more, ...inside) => {
+      const box = byId(id), head = elem("summary");
+      head.append(elem("h3", "", name), " ", elem("span", "side-meta", more));
+      box.replaceChildren(head, ...inside);
+      if (chosen) box.open = true;                    // who asks for a year asks for what is in here
+    };
+    const by = real.filter((t) => t.found === 1).length;
+    fold("trips-time", say("Away from home, year by year"), say("{n} of {trips} found by the program", { n: fmtN(by), trips: plural(real.length, "trip") }), months, ...rows);
+    const list = of(open).sort((a, b) => firstDay(b).localeCompare(firstDay(a))), groups = [];
+    for (const t of list) {
+      const key = (t.away || [t.slug])[0];
+      if (groups.length && groups[groups.length - 1].key === key) groups[groups.length - 1].trips.push(t);
+      else groups.push({ key, away: t.away, trips: [t] });
+    }
+    fold("trips-list", say("The trips of {year}", { year: yearName(open) }), plural(list.length, "trip"), ...groups.map(({ away, trips: some }) => {
+      const box = elem("section", "journey"), ol = elem("ul");
+      if (away && some.length > 1) box.append(elem("h4", "", `${dateSpan(away[0], away[1])}: ${say("{days} away from home", { days: plural(away[2], "day") })}, ${plural(away[3], "country", "countries")}`));
+      ol.append(...some.map(tripLine));
+      box.append(ol);
+      return box;
+    }), robotNote(list));
+  }
+
+  function tripLine(t) {
+    const li = elem("li"), a = pageLink(`?c=${encodeURIComponent(t.slug)}`, t.title), lands = (t.countries || []).map(([code, name]) => countryName(code, name));
+    a.dataset.here = "";
+    li.append(elem("span", "side-meta when", t.days.length ? dateSpan(firstDay(t), lastDay(t), false) : ""), a,
+      elem("span", "side-meta lands", lands.length > 1 || lands.length && !t.title.startsWith(lands[0]) ? lands.join(", ") : ""),
+      elem("span", "side-meta", plural(t.days.length, "day")), ...(t.found === 1 ? [foundSign()] : []));
+    return li;
+  }
+
+  function robotNote(list) {
+    const p = elem("p", "hint");
+    if (list.some((t) => t.found === 1)) p.append(foundSign(), " ", say("The program found these trips in the titles, dates and countries of the streams. Nobody checked them yet: open one and say what is not right."));
+    return p;
   }
 
   function tripCard(t) {
@@ -117,7 +195,7 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
     byId("trip-when").textContent = [t.days.length ? dateSpan(firstDay(t), lastDay(t)) : "", t.countries ? countries(t.countries) : ""].filter(Boolean).join(", ");
     byId("trip-sums").replaceChildren(`${[say("{n} hours live", { n: Math.round(t.hours) }), plural(t.streams, "stream"), kilometres(t),
       t.words ? say("{n} words", { n: bigN(t.words) }) : ""].filter(Boolean).join(", ")}. `, hereLink(location.pathname, say(t.isTrip ? "All trips" : "All series"), "to-all"));
-    byId("trip-note").textContent = later(t);
+    byId("trip-note").replaceChildren(...[later(t), t.found === 1 && foundNote(t)].filter(Boolean));
     const like = all.filter((x) => x.isTrip === t.isTrip), at = like.indexOf(t);
     const many = like.length > 1;
     byId("trip-before").replaceChildren(...(many ? [neighbour(like[at + 1], false, t.isTrip)] : []));
@@ -135,6 +213,13 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
     day.id = "the-day";
     current = { t, box: day, row, drawDay: way && way.drawDay, chapters: {}, date: t.days.some(([d]) => d === date) ? date : t.days[0][0] };
     openTrip(current);
+  }
+
+  function foundNote(t) {
+    const p = elem("span", "found-note");
+    p.append(foundSign(), " ", say("The program found this trip in the titles and dates of the streams. Nobody checked it yet."), " ", meta.ask_trips === true
+      ? changeButton(say("Is that right?"), { kind: "trip", trip: t.slug, title: t.title, first: firstDay(t), last: lastDay(t), about: t.title }, () => byId("trip-note")) : "");
+    return p;
   }
 
   function hereLink(href, text, cls) {
@@ -259,7 +344,8 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
       });
       return b;
     };
-    head.append(elem("h2", "", name), elem("span", "side-meta", [number != null ? text : "", whereOf(ids), say("{n} h live", { n: t.days[n][1].toFixed(1) }),
+    const way = lines && t.way.ways && t.way.ways[number], went = way && (way.length > 1 || way[0].length > 2) ? wentLine(t.way, number) : null;      // a day in one town is said already
+    head.append(elem("h2", "", name), elem("span", "side-meta", [number != null ? text : "", went ? "" : whereOf(ids), say("{n} h live", { n: t.days[n][1].toFixed(1) }),
       lines && !guessed(t.way, number) ? kmDrawn(dayKm(lines), t.way.cut) : ""].filter(Boolean).join(", ")));
     if (row) {
       const steps = elem("span", "steps");
@@ -271,7 +357,7 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
     links.append(pageLink(`index.html?${new URLSearchParams({ c: t.slug, y: date })}`,
       say(ids.length === 1 ? "Its stream in the list" : "Its streams in the list")));
     box.setAttribute("aria-label", name);
-    box.replaceChildren(head, ...ids.map((id) => dayPart(id, ids.length > 1 ? say("Part {n}", { n: part(id) }) : "", chapters[id] || [])), links);
+    box.replaceChildren(head, ...(went ? [went] : []), ...ids.map((id) => dayPart(id, ids.length > 1 ? say("Part {n}", { n: part(id) }) : "", chapters[id] || [])), links);
     if (row) {
       box.setAttribute("role", "tabpanel");
       for (const b of row.querySelectorAll("[data-day]")) {
@@ -281,7 +367,7 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
         if (on) row.scrollLeft = b.offsetLeft - row.offsetLeft - (row.clientWidth - b.offsetWidth) / 2;
       }
     }
-    if (drawDay) drawDay(lines, guessed(t.way, number));
+    if (drawDay) drawDay(lines ? number : null);
   }
 
   // What happened in one part. Without chapters it says its title instead.
@@ -323,13 +409,13 @@ const CHIP = { width: 96, height: 56 };      // the small route on the picture o
     const { box, plot } = statBox(say("Route"), iconed(pageLink(`map.html?c=${encodeURIComponent(t.slug)}`, say("Open the map")), "globe"));
     box.classList.add("box-route");
     const { svg, path } = miniMap({ width: 560, height: 400, bbox: t.way.bbox, land: t.way.land, trips: [t.way],
-      label: say("the route of {trip}", { trip: t.title }) });
-    // the day that is open is drawn once more, bright, over the others
+      label: say("the route of {trip}", { trip: t.title }), named: true });
+    // the day that is open is drawn once more, bright, over the others; its places are larger
     const way = svg.querySelector(".way"), today = svg.appendChild(svgElem("path", { class: "today" }));
-    const drawDay = (lines, dashed) => {
-      way.classList.toggle("faint", Boolean(lines));
-      today.classList.toggle("guess", dashed);
-      today.setAttribute("d", lines ? path(lines, false) : "");
+    const drawDay = (number) => {
+      way.classList.toggle("faint", number !== null);
+      today.setAttribute("d", number === null ? "" : path(dayLines(t.way, number), false));
+      for (const dot of way.querySelectorAll(".stop")) dot.classList.toggle("on", dot.dataset.days.split(" ").includes(String(number)));
     };
     plot.appendChild(svg);
     if (t.way.cut) box.append(elem("p", "hint", say("The map leaves out the nights.")));

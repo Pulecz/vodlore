@@ -21,7 +21,7 @@
 <a class="to-content" href="#trip-page">Skip to the content</a>
 <header>
   <h1><a id="site-title" href="index.html">&hellip;</a></h1>
-  <nav aria-label="pages"><a href="index.html" data-icon="film">Streams</a> <a href="words.html" data-icon="speech">Words</a> <a data-icon="globe" id="nav-map" href="map.html" hidden>Map</a> <a data-icon="chart" id="nav-stats" href="stats.html" hidden>Stats</a> <a data-icon="calendar" id="nav-years" href="year.html" hidden>Years</a> <a data-icon="route" id="nav-trips" href="trip.html" aria-current="page">Trips</a> <a data-icon="star" id="nav-moments" href="moments.html" hidden>Moments</a></nav>
+  <nav aria-label="pages"><a href="index.html" data-icon="film">Streams</a> <a href="words.html" data-icon="speech">Words</a> <a data-icon="globe" id="nav-map" href="map.html" hidden>Map</a> <a data-icon="chart" id="nav-stats" href="stats.html" hidden>Stats</a> <a data-icon="calendar" id="nav-years" href="year.html" hidden>Years</a> <a data-icon="route" id="nav-trips" href="trip.html" aria-current="page">Trips</a> <a data-icon="star" id="nav-moments" href="moments.html" hidden>Moments</a> <a data-icon="bulb" id="nav-ideas" href="ideas.html" hidden>Ideas</a></nav>
   <button id="theme-toggle" type="button" aria-label="theme">
     <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"></path></svg>
   </button>
@@ -33,6 +33,8 @@
       <div id="trips-years" class="pills" role="group" aria-label="the years"></div></div>
     <div id="trips-cards"></div>
     <p id="trips-hint" class="hint"></p>
+    <details id="trips-time" class="panel" hidden></details>
+    <details id="trips-list" class="panel" hidden></details>
   </div>
   <div id="trip-one" hidden>
     <div class="trip-head"><div id="trip-before"></div>
@@ -46,7 +48,7 @@
     </section>
     <div id="trip-told"></div>
   </div>
-  <p id="trip-note" class="hint"></p>
+  <div id="trip-note" class="hint"></div>
 </main>
 <footer id="site-footer" hidden></footer>
 </body>

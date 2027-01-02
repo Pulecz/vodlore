@@ -10,15 +10,15 @@ place inside a hidden zone.
 import difflib, hashlib, json
 from pathlib import Path
 
-from . import checks, counters, edits, fixes, geo, moments, nights, places, recap, stays, suggestions, takeout, team, towns
+from . import checks, counters, edits, fixes, found as trips_found, geo, guestlist, moments, nights, people, places, recap, stays, suggestions, takeout, team, towns
 from .door import Refused
 from .report import EFF_DATE, EFF_TITLE
 
 HIDDEN_PLACE = "This place lies where something is hidden, so it can not go on the site. Better not tell {} why: the reason gives it away."
 HIDDEN_MINUTE = "This minute is kept off the site, so the change can not go on it. Better not tell {} why: the reason gives it away."
-TAGS = {"subtitle": "Subtitle", "moment": "Moment", "place": "Place", "count": "Count", "challenge": "Challenge", "where": "Where"}
+TAGS = {"subtitle": "Subtitle", "moment": "Moment", "place": "Place", "count": "Count", "challenge": "Challenge", "where": "Where", "with": "With", "trip": "Trip"}
 
-AT_ONCE = {"where": 20, "subtitle": 100}      # corrections that one look at the server takes without the owner
+AT_ONCE = {"where": 20, "subtitle": 100, "trip": 50}      # corrections that one look at the server takes without the owner
 NEAR = 60                    # seconds: two helpers who count the same thing do not press at the same one
 
 
@@ -116,7 +116,9 @@ class Inbox:
                         done[kind] += 1
                 except (No, Refused):                    # the desk shows it, with the reason
                     continue
-        if done["where"]:
+        if done["trip"]:
+            self.desk.reread()
+        elif done["where"]:
             self.desk.reread_ticks()
         return sum(done.values())
 
@@ -162,11 +164,13 @@ class Inbox:
         write(self._how(found, key))
         if c["kind"] == "where":
             self.desk.reread_ticks()
+        elif c["kind"] == "trip":
+            self.desk.reread()
         return self.list()
 
     def refuse(self, asked):
         c, found = self._change(asked)
-        what = _spot(c["parts"], c["towns"] or ()) if c["kind"] == "where" else c.get("now") or c.get("title") or c.get("name") or (self._name_of(c) if "counter" in c else f"nobody said \"{c['was']}\"")
+        what = _spot(c["parts"], c["towns"] or ()) if c["kind"] == "where" else c.get("now") or c.get("title") or c.get("name") or c.get("trip") or (self._name_of(c) if "counter" in c else f"nobody said \"{c['was']}\"")
         self.desk.edits.make(f"Refused: {TAGS[c['kind']].lower()} \"{_short(what)}\", from {found['from'] or 'somebody'}", [], answer=suggestions.key(c))
         return self.list()
 
@@ -275,6 +279,10 @@ class Inbox:
             return f"one more for \"{self._name_of(c)}\""
         if c["kind"] == "where":
             return f"where it was: {_spot(c['parts'], c['towns'] or ())}"
+        if c["kind"] == "with":
+            return f"{c['name']} is in a stream"
+        if c["kind"] == "trip":
+            return f"the trip {c['title'] or c['trip']}, {c['first']} to {c['last']}" if c["is"] else f"{c['trip']} is no trip"
         return f"the {c['kind']} \"{c['name' if c['kind'] == 'place' else 'title']}\""
 
     def _count(self, c):
@@ -305,7 +313,7 @@ class Inbox:
         after = [[c["title"], True], [f", {'not finished' if c['status'] == 'open' else c['status']}{bar}", False]]
         before = [["nothing here", False]]
         with self.desk.db() as conn:
-            row = conn.execute("SELECT COALESCE(title, slug) FROM collections WHERE slug=?", (c["trip"],)).fetchone()
+            row = ("no trip, for everything",) if c["trip"] == recap.NO_TRIP else conn.execute("SELECT COALESCE(title, slug) FROM collections WHERE slug=?", (c["trip"],)).fetchone()
         if not row:
             raise No("There is no such trip any more.", before, after, "")
         where = self._stream(c, before, after) if c["video"] else row[0]
@@ -315,7 +323,9 @@ class Inbox:
             raise No(f"{recap.FILE} can not be read: {e}. Correct it by hand first.", before, after, where)
         if any(h[0] == c["trip"] and h[1] == c["title"] for h in have):
             raise No("There is a challenge of this name already. Change it on the page Counters.", [[c["title"], False]], after, where)
-        asked = {k: c[k] for k in ("trip", "title", "status", "have", "of", "unit")}
+        asked = {k: c[k] for k in ("title", "status", "have", "of", "unit")} | {"trip": "" if c["trip"] == recap.NO_TRIP else c["trip"]}
+        if not c["of"]:
+            asked["unit"] = ""                    # a site from before let "km" stand without its numbers
         if c["video"]:
             asked["link"] = f"https://youtu.be/{c['video']}?t={c['t']}"
         try:
@@ -326,6 +336,66 @@ class Inbox:
         def write(how):
             self.desk.counting.challenge(asked, **how)
         return {"before": before, "after": after, "where": where, "write": write}
+
+    def _with(self, c):
+        """Somebody else is in a stream (D-267). A name that is not on the list yet comes with the address of their channel."""
+        before, after = [["nobody said so", False]], [[c["name"], True]]
+        where = self._stream({**c, "t": -1}, before, after)
+        try:
+            found = people.parse(text := edits._text(self.desk.root / people.FILE) or "")
+        except people.Broken as e:
+            raise No(f"{people.FILE} can not be read: {e}. Correct it by hand first.", before, after, where)
+        guest = next((g for g in found if c["name"].lower() in {n.lower() for n in (g["name"], *g["titles"])}), None)
+        with self.desk.db() as conn:
+            rows = [r for r in people.streams(conn) if r[1] == c["video"]]
+            blocked = takeout.clean(c["name"], takeout.blocked_of(conn)) != c["name"]
+        if blocked or not people.SHORT <= len(c["name"]):
+            raise No("This name can not go on the site.", before, after, where)
+        if guest and people.where(guest, rows):
+            raise No(f"The site says already that {guest['name']} is there.", before, after, where)
+        if not guest and not c["link"]:
+            raise No("Nobody of this name is on the list of guests, and {} gave no address of their channel.", before, after, where)
+        if guest:
+            old = next(b for b in edits.KINDS["guest"].entries(text) if b["name"].strip() == guest["name"])
+            new, after = guestlist.with_said(old, [c["video"]], True), [[guest["name"], True]]
+        else:
+            old, new = None, {"name": c["name"], "link": c["link"], "here": [c["video"]]}
+            after = [[c["name"], True], [f", new on the list of guests, with the channel {c['link']}", False]]
+
+        def write(how):
+            by = how.pop("by")
+            self.desk.edits.make(f"{new['name']}: in a stream{by}", [("guest", str(people.FILE), [old] if old else [], [new])], **how)
+        return {"before": before, "after": after, "where": where, "write": write}
+
+    def _trip(self, c):
+        """Whether a trip that the program found is one, and how it is called (D-283). `doubt`: somebody said it already, or the
+        new days belong to another one."""
+        def told(b):
+            return f"{trips_found.title_of(b)}, {b['from']} to {b['to']}"
+        try:
+            have = trips_found.read(self.desk.root)
+        except trips_found.Broken as e:
+            raise No(f"{trips_found.FILE} can not be read: {e}. Correct it by hand first.", [["", False]], [[c["title"] or c["trip"], True]], "")
+        old = next((b for b in have if b["slug"] == c["trip"]), None)
+        new = trips_found.judged(old, c) if old else None
+        after = [[(told(new) + (f", {new['ko']}" if new.get("ko") != old.get("ko") else "") if c["is"] else "no trip") if old else c["title"] or c["trip"], True]]
+        if not old or old.get("no"):
+            raise No("There is no such trip any more.", [[c["trip"], False]], after, "")
+        before, where = [[told(old), False]], trips_found.title_of(old)
+        with self.desk.db() as conn:
+            if takeout.clean(c["title"], takeout.blocked_of(conn)) != c["title"]:
+                raise No("This name can not go on the site.", before, after, where)
+            if c["is"] and not trips_found.members(conn, new):
+                raise No("There is no stream on these days.", before, after, where)
+        others = [trips_found.title_of(b) for b in have if b is not old and not b.get("no") and b["from"] <= new["to"] and new["from"] <= b["to"]] if c["is"] else []
+        doubt = ["somebody said already that it is right as it stands."] if old.get("checked") else []
+        doubt += [f"some of these days belong to {', '.join(others)}, too."] if others else []
+        doubt += ["the name can tell where somebody slept."] if nights.is_bed(c["title"]) else []
+
+        def write(how):
+            by = how.pop("by")
+            self.desk.edits.make((f"Trip: {told(new)}" if c["is"] else f"No trip: {where}") + by, [("trip", str(trips_found.FILE), [old], [new])], **how)
+        return {"before": before, "after": after, "where": where, "write": write, "doubt": " ".join(doubt) or None}
 
     def _where(self, c):
         """In which country a stream was from when on, and in which towns. `doubt`: what here says something else."""

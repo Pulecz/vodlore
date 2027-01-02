@@ -65,10 +65,11 @@ def borders(rows):
 
 
 def _days(conn):
-    """{video id: "2024-03-01 river:3.1"}: the date, and the day and part in each trip."""
+    """{video id: "2024-03-01 river:3.1"}: the date, and the day and part in each trip that somebody marked; one that the
+    program found changes with the next stream, and nobody has to look again because of it."""
     out = {vid: date or "undated" for vid, date in conn.execute(f"SELECT id, {EFF_DATE} FROM videos")}
     for vid, slug, day, part in conn.execute("SELECT m.video_id, c.slug, m.day, m.part FROM video_collections m JOIN collections c ON c.id=m.collection_id "
-                                             "WHERE c.kind='trip' ORDER BY c.slug"):
+                                             "WHERE c.kind='trip' AND c.found=0 ORDER BY c.slug"):
         out[vid] += f" {slug}:{'' if day is None else day}{'' if part is None else f'.{part}'}"
     return out
 

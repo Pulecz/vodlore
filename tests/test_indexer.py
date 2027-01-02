@@ -1,6 +1,7 @@
 """indexer.py - postings/words/blob/fts writes, re-hash re-dirty, dirty_words (M2)."""
 
 import json
+import os
 
 import pytest
 
@@ -123,6 +124,52 @@ def test_rehash_redirties_and_dirty_words_keeps_corrected_away_word(arch):
         "SELECT w.word FROM dirty_words d JOIN words w ON w.id=d.word_id")}
     assert "wrogn" in dirty                  # old-only word marked for page rebuild
     assert "wrong" in dirty and "hello" in dirty
+
+
+def read_files(conn, cfg, root, monkeypatch):
+    """The caption files that one run reads."""
+    read, real = [], indexer._sha1
+    with monkeypatch.context() as m:
+        m.setattr(indexer, "_sha1", lambda p: read.append(p.name[0]) or real(p))
+        indexer.index(conn, cfg, root, now=NOW)
+    return sorted(read)
+
+
+def test_a_caption_file_is_read_again_only_when_it_changed(arch, monkeypatch, capsys):
+    """D-274: size and both times. Without the file that remembers them, or with a broken one, all are read."""
+    root, cfg, conn = arch
+    monkeypatch.setattr(indexer, "FRESH_NS", 0)
+    subs = [add_video(root, conn, k * 11, [(1, "hello wrogn")]) for k in "AB"]
+    assert read_files(conn, cfg, root, monkeypatch) == ["A", "B"]
+    capsys.readouterr()
+    assert read_files(conn, cfg, root, monkeypatch) == [] and "caption file" not in capsys.readouterr().out
+    was = subs[0].stat()
+    write_srt(subs[0], [(1, "hello wrong")])                   # as long as before, and its time set back
+    os.utime(subs[0], ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert subs[0].stat().st_size == was.st_size
+    assert read_files(conn, cfg, root, monkeypatch) == ["A"] and "reading 1 of 2 caption file(s)" in capsys.readouterr().out
+    assert postings_by_word(conn)["wrong"] == 1
+    for broken in ("{", "[]", '{"x": 1}'):
+        (root / indexer.SEEN).write_text(broken, encoding="utf-8")
+        assert read_files(conn, cfg, root, monkeypatch) == ["A", "B"]
+        assert read_files(conn, cfg, root, monkeypatch) == []
+
+
+def test_a_file_that_was_just_written_is_read_once_more(arch, monkeypatch):
+    root, cfg, conn = arch
+    add_video(root, conn, "A" * 11, [(1, "hello")])
+    monkeypatch.setattr(indexer, "FRESH_NS", 3600 * 10 ** 9)
+    assert read_files(conn, cfg, root, monkeypatch) == ["A"] == read_files(conn, cfg, root, monkeypatch)
+
+
+def test_words_are_counted_again_after_a_run_that_broke_off(arch):
+    root, cfg, conn = arch
+    add_video(root, conn, "A" * 11, [(1, "hello hello")])
+    indexer.index(conn, cfg, root, now=NOW)
+    conn.execute("UPDATE words SET total=0")
+    conn.commit()
+    indexer.index(conn, cfg, root, now=NOW)
+    assert conn.execute("SELECT total FROM words").fetchone() == (2,), "the words still wait for the export"
 
 
 def test_parse_fp_change_reindexes(arch):

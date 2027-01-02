@@ -1,13 +1,13 @@
 """The page of a country (T-125, D-173): data/country/XX.json for every country of the list, so one that
 nobody was in has a page, too.
 
-    {box, shape, around, towns: [{name, at, v, t, guide: [[name, sentence, article]]}], places: [{kind, name, v, town, at}],
+    {box, shape, around, far: [{name, box, shape}], seen: [percent, percent], towns: [{name, at, v, t, about}], places: [{kind, name, v, town, at}],
      best: [{v, t, title, at}], wishes: [{what, v, t}], ideas: [ideas.shown],
      near: [[code, km], ...] for one that nobody was in, 0 km: they share a border,
      states: [[code, name, is a state, [video ids], path]] in the US only}
 
 `box` = [west, south, east, north] of the map, `shape` the outline of the country and `around` those of
-the others in sight. A visit is [video, second, 1 when it has a picture of its own]. Moments that a
+the others in sight, `far` the parts that lie outside of it, `seen` what marker.py counts. A visit is [video, second, 1 when it has a picture of its own]. Moments that a
 person chose, trips and challenges are in files of their own already; the page picks its part.
 """
 
@@ -17,15 +17,18 @@ import json
 import math
 from collections import defaultdict
 
-from . import diary, guess, guide, ideas, places, sights, takeout, ui, wishes
+from . import diary, guess, guide, ideas, photos, places, sights, takeout, towns as town_list, ui, wishes
 from .report import EFF_DATE
 
+GUIDE = "data/guide"
 FOLDER = "data/country"
 BEST = 6
 WIDE = 1.5                       # the map is so many times as wide as high
 EDGE = 1.12                      # the land goes on behind the margin that miniMap leaves
 SAME, NEAR, GROWS = 0.2, 0.15, 1.65      # which islands belong on the map: see _box
 FINE, COARSE = 2400, 1000        # steps of an outline over the width of the map
+GROUP, FAR, SMALL = 4, 6, 120      # islands so many degrees apart are one part; so many parts beside the map; steps of such an outline
+PART_OF = {"FR": "GF GP MQ RE YT", "NO": "SJ", "NL": "BQ"}       # their towns have a code of their own in the list, their outlines have not
 NEXT = 4                         # countries with a stream, the nearest to one without
 CORNERS = 60                     # of an outline that a distance is measured with; it is told in steps of 50 or 100 km
 EARTH = 6371
@@ -107,6 +110,30 @@ def _thin(ring, step):
     return out if len(out) > 2 else []
 
 
+def _far(code, rings, seen):
+    """[{name, box, shape}] of the parts of a country that lie outside its map: islands and lands over the sea, where no
+    stream was, or the map would reach there (D-286). Each is called after its largest town; one without a town is
+    left out, and the United States have a map of their states."""
+    groups = []
+    for ring in () if code == "US" else sorted(rings, key=_size, reverse=True):
+        b = _around(ring)
+        if b[0] < seen[2] and seen[0] < b[2] and b[1] < seen[3] and seen[1] < b[3]:
+            continue
+        near = next((g for g in groups if max(b[0] - g[0][2], g[0][0] - b[2], b[1] - g[0][3], g[0][1] - b[3]) < GROUP), None)
+        if near:
+            near[:] = [_both(near[0], b), [*near[1], ring]]
+        else:
+            groups.append([b, [ring]])
+    out, people = [], [t for c in (code, *PART_OF.get(code, "").split()) for some in town_list.of_country(c)[0].values() for t in some] if groups else []
+    for box, some in groups[:FAR]:
+        there = [t for t in people if box[0] - 0.1 <= t.lon <= box[2] + 0.1 and box[1] - 0.1 <= t.lat <= box[3] + 0.1]
+        if there:
+            step = max(box[2] - box[0], box[3] - box[1]) / SMALL
+            shape = [r for r in (_thin(ring, step) for ring in some) if r]
+            out.append({"name": max(there, key=lambda t: t.people or 0).name, "box": [round(v, 2) for v in box], "shape": shape})
+    return [p for p in out if p["shape"]]
+
+
 @functools.lru_cache(maxsize=512)
 def _drawn(code, points):
     own = [r for c, _, _, rings, _ in places._shapes() if c == code for r in rings]
@@ -115,8 +142,9 @@ def _drawn(code, points):
     wide = seen[2] - seen[0]
     others = [r for c, _, _, rings, b in places._shapes() if c != code and b[0] < seen[2] and seen[0] < b[2] and b[1] < seen[3] and seen[1] < b[3]
               for r in rings]
+    far = _far(code, own, seen)
     return {"box": box, "shape": [r for r in (_thin(_clip(r, seen), wide / FINE) for r in own) if r],
-            "around": [r for r in (_thin(_clip(r, seen), wide / COARSE) for r in others) if r]}
+            "around": [r for r in (_thin(_clip(r, seen), wide / COARSE) for r in others) if r]} | ({"far": far} if far else {})
 
 
 @functools.cache
@@ -207,9 +235,36 @@ def states(towns, there):
     return [[code, name, int(state), sorted(seen.get(code, ())), path] for code, name, state, _, path, _ in places.states()] if any(seen) else None
 
 
+def about(code, page, blocked=(), shots=None):
+    """data/guide/XX.json, what the free travel guide says about a country and its towns (D-259), or None:
+
+        {land: {article, what, eat, polite, language, hello, thanks, capital, money, languages, photo},
+         towns: [{name, at, people, article, what, eat, photo, sights: [[name, sentence, article, the visit]]}]}
+
+    `page` = one of build(), and gets `about: 1`, as does each of its towns, where the fold has something to say.
+    `shots` = photos.known. A text with a word that never appears on the site is left out."""
+    def clean(text):
+        return text if takeout.clean(text, blocked) == text else ""
+
+    def told(a, *names):
+        return {k: v for k, v in (("article", a.article), *((n, clean(getattr(a, n))) for n in names), ("photo", (shots or {}).get(a.picture))) if v}
+
+    out, here, spots, land = [], page.get("towns", []), page.get("places", ()), guide.about_country(code)
+    for i, (t, some) in enumerate(zip(here, guide.sights_of(code, here, spots, blocked, [x["name"] for x in page.get("ideas", ())]))):
+        a, same = guide.about_town(code, t["name"], t["at"]), [x for x in town_list.named(code, t["name"]) if x.name == t["name"] and [x.lat, x.lon] == list(t["at"])]
+        found = (told(a, "what", "eat") if a else {}) | ({"sights": [[s.name, s.what, s.article, *([v[:2]] if v else [])] for s, v in some]} if some else {})
+        if found or len({v[0] for p in spots if p.get("town") == i for v in p["v"]}) > 1:       # or what other streams saw there
+            t["about"] = 1
+        if found:
+            out.append({"name": t["name"], "at": t["at"]} | ({"people": same[0].people} if same and same[0].people else {}) | found)
+    if land or spots:
+        page["about"] = 1
+    return {k: v for k, v in (("land", told(land, "what", "eat", "polite", "language", "hello", "thanks", "capital", "money", "languages") if land else {}), ("towns", out)) if v} or None
+
+
 def rev(conn, root, waiting, quiet, own):
     """Changes with what is on these pages, and with the pictures of the game, and in no other file that `diary_pending` looks at."""
-    return hashlib.sha1(json.dumps([sorted(own), sorted(places.parts(conn).items()), sorted(guess.taken_out(root).items()), sorted(_wishes(conn, root, waiting, quiet).items()), sorted(sights.moved(root).items()), ideas.stamp(conn, root, waiting, quiet), guide.stamp()]).encode()).hexdigest()[:12]
+    return hashlib.sha1(json.dumps([sorted(own), sorted(places.parts(conn).items()), sorted(guess.taken_out(root).items()), sorted(_wishes(conn, root, waiting, quiet).items()), sorted(sights.moved(root).items()), ideas.stamp(conn, root, waiting, quiet), guide.stamp(), sorted(k for k, v in photos.known(root).items() if v)]).encode()).hexdigest()[:12]
 
 
 def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=()):
@@ -222,7 +277,7 @@ def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=())
     pins = defaultdict(dict)
     for trip in dict(trips).values():
         for mk in trip["markers"]:
-            for vid, t in mk["m"]:
+            for vid, t in mk["m"] if "town" not in mk else ():
                 pins[vid][int(t)] = (sights.key(mk["name"]), [mk["lat"], mk["lng"]])
 
     def visit(vid, t):
@@ -258,7 +313,7 @@ def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=())
             if at:
                 p["at"] = at
     best, wanted, out = sights.best(conn, codes, never, waiting, quiet, BEST), _wishes(conn, root, waiting, quiet), {}
-    thought, blocked = ideas.shown(conn, root, waiting, quiet), takeout.blocked_of(conn)
+    thought = ideas.shown(conn, root, waiting, quiet)
     streams, been = {r[0]: set(r[4]) for r in visited["countries"]}, [r[0] for r in visited["countries"] if r[4]]
     nobody = {r[0] for r in visited["countries"] if not r[4] and not r[5]}
     for code in streams:
@@ -267,9 +322,6 @@ def build(conn, root, visited, trips=(), never=(), waiting=(), quiet=(), own=())
             p["v"].sort(key=lambda x: (dates[x[0]], x))
         rows.sort(key=lambda p: (not _proper(p["name"]), len(p["v"][0]) < 3, dates[p["v"][0][0]], p["v"][0]))
         points = tuple((x["at"][1], x["at"][0]) for x in (*towns[code], *(p for p in rows if "at" in p)))
-        for t, some in zip(towns[code], guide.of_towns(code, towns[code], [*(p["name"] for p in rows), *(i["name"] for i in thought.get(code, ()))], blocked)):
-            if some:
-                t["guide"] = [[s.name, s.what, s.article] for s in some]
         out[code] = _drawn(code, points) | {k: v for k, v in (
             ("states", code == "US" and states(towns[code], streams[code])),
             ("towns", towns[code]), ("places", rows),

@@ -156,6 +156,16 @@ function roadUntil(lines, share) {
   return { lines: out, at: out.at(-1).at(-1).slice(0, 2) };
 }
 
+// [1, 2, 3, 6] -> "1-3, 6"
+function dayRanges(days) {
+  const runs = [];
+  for (const d of days) {
+    if (runs.length && runs.at(-1)[1] === d - 1) runs.at(-1)[1] = d;
+    else runs.push([d, d]);
+  }
+  return runs.map(([a, b]) => (a === b ? `${a}` : b === a + 1 ? `${a}, ${b}` : `${a}-${b}`)).join(", ");
+}
+
 const boxAround = (points) => points.reduce(([w, s, e, n], [x, y]) => [Math.min(w, x), Math.min(s, y), Math.max(e, x), Math.max(n, y)], [Infinity, Infinity, -Infinity, -Infinity]);
 
 // A map fit: bbox into width x height with a border -> ([lon, lat]) => [x, y], Mercator.
@@ -197,6 +207,15 @@ function dateSpan(a, b, year = true) {
   if (a.slice(0, 7) === b.slice(0, 7)) return `${Number(a.slice(8))}-${shortDay(b)}${end}`;
   const y = a.slice(0, 4) === b.slice(0, 4) ? "" : ` ${a.slice(0, 4)}`;
   return `${shortDay(a)}${y} - ${shortDay(b)}${end}`;
+}
+
+// What a trip is called that the program found: as somebody named it in this language, or "Norway, August 2024".
+function foundTitle(c) {
+  if (language === "en") return c.title;
+  if (c[language]) return c[language];
+  if (!c.auto) return c.title;
+  const [code, month] = c.auto.split(" "), english = c.title.replace(/, [^,]*$/, "");
+  return `${countryNamer()(code, english)}, ${dayWords(`${month}-01`, { month: "long", year: "numeric" })}`;
 }
 
 // What a trip says about itself: "6 days - 11 videos - 412 km", and its dates.
@@ -437,6 +456,9 @@ const inDays = (day, from, to) => Boolean(day) && (!from || day.slice(0, from.le
 
 // Which of the five colours from cold to hot of "Most visited" a country with `n` streams has, 0 for none (D-223). Each step is
 // about three times the one before: with one step for each hundred streams all but a few countries looked empty.
+// A share as people say it: a whole number, and the small ones not as nothing.
+const inPercent = (p) => (p > 0 && p < 0.01 ? say("under {n} %", { n: 0.01 }) : say("{n} %", { n: Number(p >= 99.5 && p < 100 ? 99 : p >= 10 ? p.toFixed(0) : p >= 1 ? p.toFixed(1) : p.toFixed(2)) }));
+
 const HEAT = [1, 3, 10, 30, 100];
 const heatOf = (n) => HEAT.filter((from) => n >= from).length;
 
@@ -713,6 +735,9 @@ function countByDay(occ, videos) {
 // PART of stats.py; tests/fixtures/titles.json pins both.
 const PART = /[\[(]?\s*(?<![\p{L}\p{N}_])(?:part|pt|teil|parte|partie)(?![\p{L}\p{N}_])\.?\s*(\d+)(?:\s*\/\s*\d+)?\s*[\])]?|[\[(]\s*(\d+)\s*\/\s*\d+\s*[\])]/giu;
 const EDGE = "[\\s\\-|,:\u00b7]*";
+// Whether a title holds the folded text: as YouTube has it, and as the row shows it. The first page and Words count alike.
+const titleHit = (v, pat) => [v.title || "", streamName(v).name, v.date || ""].some((said) => fold(said).includes(pat));
+
 const streamNames = new WeakMap();        // a list draws the same streams again and again
 
 function streamName(v) {
@@ -836,5 +861,5 @@ function spanText(seconds) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { eastward, byPlace, weekHours, placePoints, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, roadDays, roadUntil, boxAround, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, groupLines, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, HEAT, heatOf, inDays, arrivalsOf, townsOf, townGroups, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, nextGame, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
+  module.exports = { eastward, byPlace, weekHours, placePoints, guessSign, guessLines, fold, tokenize, hav, cumDist, lerpAt, interpAlongLine, kmAt, pointAt, fineDays, roadDays, roadUntil, boxAround, dayRanges, placeRows, groupSpots, dayKm, fitBox, shortDay, streamsNote, dateSpan, tripFacts, tToFrac, ctxWindow, slideMatch, slideMatchAny, groupLines, sentenceAt, splitAlts, pickMoment, countByDay, shardNames, videoMatches, langNamer, yearOf, yearsDesc, yearToTell, weekOf, weekStart, weekShader, markRanges, foldedRange, frameJudge, equalEarth, fromEqualEarth, landGap, guessPoints, countryRows, HEAT, heatOf, inDays, arrivalsOf, townsOf, townGroups, ownCount, countryNamer, streamName, listToLink, listFromLink, spanText, oneLine, nextGame, guessToday, greatCircle, halfWay, sharedEdges, insideOf };
 }

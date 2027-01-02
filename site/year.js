@@ -259,12 +259,17 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
     told.setAttribute("role", "status");
     if (countries.some((c) => c.fresh)) key.append(part("key-new", say("for the first time")));
     if (countries.some((c) => !c.fresh) && !countries.some((c) => c.open)) key.append(part("key-been", say("been there before")));
-    key.append(told, play);
+    const copy = iconed(elem("button", "", say("Copy the list")), "list");
+    copy.type = "button";
+    copy.title = say("one country in a line, with its flag, in the order of the visits");
+    copy.addEventListener("click", () => copyLine(copy, countries.map((c) => `${c.name} ${flagOf(c.code)}`).join("\n"), say("Copied"), say("copy this list")));
+    key.append(told, countries.length > 1 ? copy : "", play);
     plot.className = "world-box";
     const pills = elem("div", "pills");
     for (const c of countries) {
       const a = pageLink(`index.html?${new URLSearchParams({ y: year, p: c.code })}`, c.name);
       a.className = "pill";
+      a.prepend(drawnFlag(c.code));
       if (c.fresh) a.prepend(elem("b", "key-new"));
       a.title = dayMonth(c.first);
       pills.append(a);
@@ -411,7 +416,7 @@ const WORLD_NEAR = 240;      // units of the map: it never shows less than this 
     if (challenges.length) {
       const { box, plot } = statBox(say("Challenges"), ""), list = elem("ol", "challenges");
       list.append(...challenges.map((c) => challengeRow(c, videos[c.v], [collections[c.c]?.title, videos[c.v]?.date && dayMonth(videos[c.v].date)].filter(Boolean).join(", ") + (c.note ? "." : ""))));
-      plot.append(list);
+      plot.append(list, suggestChallenge());
       out.push(box);
     }
     if (said.length) {

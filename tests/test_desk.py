@@ -473,7 +473,7 @@ def test_five_words_lead_to_every_page_and_old_addresses_still_do(page, desk):  
     assert [a.split()[0] for a in parts.all_inner_texts()] == ["Start", "Check", "Streams", "Site", "People"]
     assert len({a.bounding_box()["y"] for a in parts.all()}) == 1, "one row, on a phone, too"
     seen = {"start", "check"}
-    for word, names in (("Streams", ["All streams", "Subtitles", "Map"]), ("Site", ["Year", "Countries", "Places", "Counters", "Game", "What's new"]), ("People", ["Feedback", "Ideas", "The team"])):
+    for word, names in (("Streams", ["All streams", "Subtitles", "Map"]), ("Site", ["Year", "Countries", "Places", "Counters", "Game", "What's new"]), ("People", ["Feedback", "Ideas", "Guests", "The team"])):
         parts.filter(has_text=word).click()
         page.locator("#pages a", has_text=names[0]).wait_for()
         assert page.locator("#pages a").all_inner_texts() == names

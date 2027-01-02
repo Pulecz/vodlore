@@ -2,7 +2,7 @@
 only a person can write, `data/diary/trips.toml` (D-112):
 
     [[challenge]]
-    trip = "island-loop"     # the collection's slug
+    trip = "island-loop"     # the collection's slug; left out for a challenge of no trip (D-261)
     title = "500 km by bicycle"
     status = "open"          # done, failed or open (not finished)
     have = 470               # a bar, with `of`; leave both out for none
@@ -29,7 +29,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
 
-from . import checks, diary, elsewhere, places, stats, takeout, ui
+from . import checks, diary, elsewhere, found, places, stats, takeout, ui
 from .diary import Broken
 from .moments import clock, parse_link, seconds
 from .report import EFF_DATE, EFF_TITLE
@@ -40,6 +40,7 @@ FIRST = "# What the pages of the trips tell. Delete a block to undo it."
 KNOWN = {"challenge": {"trip", "title", "status", "have", "of", "unit", "note", "video", "t"},
          "words": {"trip", "year", "words"}}
 STATUS = diary.STATUS
+NO_TRIP = "0"           # in place of a slug and of an id: a challenge for everything, like 100 countries
 MIN_TIMES, MIN_RATIO, MIN_STREAMS, LISTED = 20, 5, 3, 40        # what `recap suggest` lists
 
 
@@ -75,7 +76,7 @@ def read(root):
 
 
 def parse(text):
-    """(challenges as [(trip, title, status, have, of, unit, note, youtube id, second)], words
+    """(challenges as [(trip or NO_TRIP, title, status, have, of, unit, note, youtube id, second)], words
     as {(trip, or the year as a number; key): the word as written}) of trips.toml; raises Broken."""
     challenges, words = [], {}
     for section, i, b in diary.sections(text, KNOWN):
@@ -85,6 +86,8 @@ def parse(text):
             if trip or isinstance(year, bool) or not isinstance(year, int) or not 1990 <= year <= 9999:
                 raise Broken(f"{where}: words belong to a trip or to a year, like year = 2024")
             trip = year
+        if not trip and section == "challenge" and "trip" not in b:
+            trip = NO_TRIP
         if not trip:
             raise Broken(f'{where}: trip is the short name of a collection, like "island-loop"')
         if section == "words":
@@ -127,7 +130,7 @@ def apply(conn, root):
         ui.warn(f"{FILE}: {e} - file SKIPPED, the challenges and words of the "
                 "last good file are kept")
         return False
-    cols = dict(conn.execute("SELECT slug, id FROM collections"))
+    cols = dict(conn.execute("SELECT slug, id FROM collections")) | {NO_TRIP: int(NO_TRIP)}
     ids = dict(conn.execute("SELECT youtube_id, id FROM videos"))
     for trip in sorted(({c[0] for c in challenges} | {trip for trip, _ in words if isinstance(trip, str)}) - set(cols)):
         ui.warn(f"{FILE}: there is no collection {trip!r}; what is written for it is left out")
@@ -154,11 +157,12 @@ def apply(conn, root):
 
 def build(conn, waiting=(), quiet=()):
     """The object behind data/recap.json, None without a collection that has a stream to show:
-    {collection id: what its page tells}. A stream younger than the delay (D-107) is in no
+    {collection id: what its page tells}, and under NO_TRIP the challenges of none. A stream younger than the delay (D-107) is in no
     number; `later` says how many wait."""
     first_seen = _first_visits(conn, waiting)
     blocked, out = takeout.blocked_of(conn), {}
-    for (cid,) in conn.execute("SELECT id FROM collections ORDER BY id").fetchall():
+    away = found.journeys(conn, waiting)
+    for cid, kind in conn.execute("SELECT id, kind FROM collections ORDER BY id").fetchall():
         rows = conn.execute(
             f"SELECT v.id, {EFF_TITLE}, {EFF_DATE}, COALESCE(v.duration, 0), COALESCE(n_tokens, 0) "
             f"FROM video_collections vc JOIN videos v ON v.id=vc.video_id LEFT JOIN tokens t "
@@ -183,12 +187,16 @@ def build(conn, waiting=(), quiet=()):
             entry["words"], entry["different"] = words, _different(conn, vids)
         if been := _countries(conn, vids, first_seen):
             entry["countries"] = been
+        if kind == "trip" and days and (on := next((j for j in away if j[0] <= max(days) and min(days) <= j[1]), None)):
+            entry["away"] = on                # the whole time away from home that it is a part of (D-283)
         if told := _challenges(conn, waiting, blocked, quiet, cid=cid):
             entry["challenges"] = told
         chosen = conn.execute("SELECT key, word FROM trip_words WHERE collection_id=?", (cid,)).fetchall()
         if words and (said := _said(conn, chosen, vids, words, waiting, blocked)):
             entry["said"] = said
         out[str(cid)] = entry
+    if told := _challenges(conn, waiting, blocked, quiet, cid=int(NO_TRIP)):
+        out[NO_TRIP] = {"challenges": told}
     return out or None
 
 
@@ -239,11 +247,14 @@ def _challenges(conn, waiting, blocked, quiet, cid=None, year=None):
     """Those of a trip, or of a year: the year of its moment, without one that of the trip's last
     stream. A challenge whose moment is cut, waits, or belongs to a video that left the site
     goes with it: its title tells the same. One without a moment needs a stream of its trip that may be seen, and
-    words about a hotel in it wait as long as a stream of the trip is new."""
+    words about a hotel in it wait as long as a stream of the trip is new; of any stream, for one of no trip."""
     out, of_year = [], (f"substr(COALESCE({EFF_DATE}, (SELECT MAX(COALESCE(x.date_override, x.stream_date)) FROM video_collections vc "
                         "JOIN videos x ON x.id=vc.video_id WHERE vc.collection_id=c.collection_id AND x.off_site=0)), 1, 4)=?")
     of_trips = conn.execute("SELECT collection_id, video_id, held FROM video_collections JOIN videos ON id=video_id WHERE off_site=0").fetchall()
     seen, new = {trip for trip, vid, _ in of_trips if vid not in waiting}, {trip for trip, _, held in of_trips if held is not None}
+    seen.add(int(NO_TRIP))
+    if conn.execute("SELECT 1 FROM videos WHERE off_site=0 AND held IS NOT NULL LIMIT 1").fetchone():
+        new.add(int(NO_TRIP))
     for trip, title, status, have, of, unit, note, vid, t, off, cuts, held in conn.execute(
             "SELECT c.collection_id, c.title, c.status, c.have, c.target, c.unit, c.note, c.video_id, c.t, v.off_site, v.cuts, v.held "
             f"FROM challenges c LEFT JOIN videos v ON v.id=c.video_id WHERE {of_year if year else 'c.collection_id=?'} "
@@ -357,7 +368,7 @@ def suggest(conn, root, slug, stopwords=()):
 
 def _told(conn, slug):
     """What a page shows now, and how to take it back: nobody should have to guess."""
-    cid, title = _trip(conn, slug)
+    cid, title = (int(NO_TRIP), "all years") if slug == NO_TRIP else _trip(conn, slug)
     words = [w for (w,) in conn.execute("SELECT word FROM trip_words WHERE collection_id=? ORDER BY word", (cid,))]
     print(f"The page of {title!r} shows after the next `vodlore export`:\n  words: {', '.join(words) or 'none'}")
     for name, status in conn.execute("SELECT title, status FROM challenges WHERE collection_id=? ORDER BY seq", (cid,)):
@@ -393,7 +404,7 @@ def add_words(conn, root, slug, words, dry=False):
 def add_challenge(conn, root, slug, title, status="open", link=None, have=None, of=None, unit=None,
                   note=None, dry=False):
     """Append one challenge; everything is checked before the file is touched."""
-    cid, _ = _trip(conn, slug)
+    cid = int(NO_TRIP) if slug == NO_TRIP else _trip(conn, slug)[0]
     title = " ".join(title.split())
     if not title:
         raise SystemExit("recap: give the challenge a title")
@@ -401,7 +412,7 @@ def add_challenge(conn, root, slug, title, status="open", link=None, have=None, 
         raise SystemExit(f"recap: {title!r} is already in {FILE}; change it there")
     if (have is None) != (of is None) or of is not None and (of <= 0 or have < 0):
         raise SystemExit("recap: a bar needs both --have and --of, and --of more than 0")
-    out = ["", "[[challenge]]", f"trip = {diary.quoted(slug)}", f"title = {diary.quoted(title)}", f'status = "{status}"']
+    out = ["", "[[challenge]]", *([f"trip = {diary.quoted(slug)}"] if cid else []), f"title = {diary.quoted(title)}", f'status = "{status}"']
     if of is not None:
         out += [f"have = {have:g}", f"of = {of:g}"] + ([f"unit = {diary.quoted(unit)}"] if unit else [])
     if note:
@@ -413,9 +424,9 @@ def add_challenge(conn, root, slug, title, status="open", link=None, have=None, 
             raise SystemExit(f"recap: {e}")
         row = conn.execute(f"SELECT v.id, {EFF_DATE}, {EFF_TITLE}, duration, cuts FROM videos v "
                            "WHERE youtube_id=?", (yid,)).fetchone()
-        if not row or not conn.execute("SELECT 1 FROM video_collections WHERE video_id=? AND "
+        if not row or cid and not conn.execute("SELECT 1 FROM video_collections WHERE video_id=? AND "
                                        "collection_id=?", (row[0], cid)).fetchone():
-            raise SystemExit(f"recap: {yid} is not a video of {slug}")
+            raise SystemExit(f"recap: {yid} is not a video of {slug if cid else 'this archive'}")
         if row[3] and t >= row[3]:
             raise SystemExit(f"recap: {clock(t)} is after the end of {yid} ({clock(row[3])})")
         if takeout.in_cut(t, json.loads(row[4] or "[]")):

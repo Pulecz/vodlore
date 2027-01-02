@@ -93,7 +93,7 @@ def test_the_browser_chooses_the_language_and_the_button_another(browser, told_s
     pg.route("**/lang/ko.json", lambda r: held.append(r))
     with pg.expect_request("**/lang/ko.json"):
         pg.goto(told_site["url"] + "/index.html", wait_until="domcontentloaded")
-    seen = "() => getComputedStyle(document.querySelector(\"label:has(#f-year)\")).visibility"
+    seen = "() => getComputedStyle(document.querySelector(\"#find\")).visibility"
     assert pg.evaluate(seen) == "hidden", "nobody sees the English first"
     held[0].continue_()
     pg.locator("#videos > li").first.wait_for()

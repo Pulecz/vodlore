@@ -128,8 +128,7 @@ def _inside(lon, lat, box):
 
 def trip_inputs(trip):
     """(route lines, marker points) of one trip from geo.build()."""
-    lines = [line for feat in trip["routes"]["features"] if not feat["properties"].get("guess")  # 1,000 km of air
-             for line in feat["geometry"]["coordinates"]]
+    lines = [line for feat in trip["routes"]["features"] for line in feat["geometry"]["coordinates"]]      # never a flight (D-278)
     points = [(m["lng"], m["lat"]) for m in trip["markers"]]
     return lines, points
 
@@ -230,6 +229,7 @@ def coverage(root, trips, conn, hide=True):
     out = {"corridors": {}, **{key: f"{key}.pmtiles" if (tdir / f"{key}.pmtiles").is_file()
                                else None for key in ("world", "satellite")}}
     failures, bare = [], []
+    found = {slug for (slug,) in conn.execute("SELECT slug FROM collections WHERE found>0")}      # nobody misses streets on those (D-283)
     hidden = conn.execute(f"SELECT 1 FROM hidden_zones WHERE used=1{'' if hide else ' AND kind=\'private\''}").fetchone()
     for cid, trip in trips.items():
         slug = trip["slug"]
@@ -237,7 +237,7 @@ def coverage(root, trips, conn, hide=True):
         if trip.get("partial"):  # the corridor's shape would show the rest of the way (D-107)
             continue
         if not tiles.is_file():
-            bare.append(slug)
+            bare += [slug] if slug not in found else []
             continue
         head = read_header(tiles)
         if head["max_zoom"] < MIN_STREET_ZOOM:

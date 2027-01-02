@@ -6,12 +6,14 @@ page wrote (site/suggest.js), opened by the operator in `vodlore admin`.
       {"kind": "moment", "video": "<youtube id>", "t": 2467, "title": "...", "seconds": 25, "tags": ["goats"]},
       {"kind": "place", "trip": "<slug>", "of": "...", "at": [33.2, 134.1], "name": "...", "lat": 33.2, "lng": 134.1},
       {"kind": "count", "video": "<youtube id>", "t": 2467, "counter": "cats-petted"},
-      {"kind": "challenge", "trip": "<slug>", "title": "...", "status": "done", "have": 3, "of": 5, "unit": "km",
+      {"kind": "challenge", "trip": "<slug>", "title": "...", "status": "done", "have": 3, "of": 5, "unit": "km",   (trip "0": of no trip)
        "video": "<youtube id>", "t": 2467},
-      {"kind": "where", "video": "<youtube id>", "was": ["IT"], "parts": [[0, "FR"], [7758, "IT"]], "towns": [["IT", "Sanremo"]]}]}
+      {"kind": "where", "video": "<youtube id>", "was": ["IT"], "parts": [[0, "FR"], [5400, "IT"]], "towns": [["IT", "Genoa"]]},
+      {"kind": "with", "video": "<youtube id>", "name": "Mara", "link": ""},     (link: the channel of somebody who is not in the list yet)
+      {"kind": "trip", "trip": "<slug>", "is": true, "title": "", "first": "2024-08-01", "last": "2024-08-09"}]}     (a trip that was found, D-283)
 
 Of `where`, a second of `parts` after the first one may be null, when nobody knows it, and `towns` is null when nothing
-was said about them. `was`: the countries that the page showed. Of a challenge, `have` and `of` may both be null, and `video` and `t` too; `unit` may be empty.
+was said about them. Of `trip`, `is` says whether it is one at all, and an empty title keeps the name. `was`: the countries that the page showed. Of a challenge, `have` and `of` may both be null, and `video` and `t` too; `unit` may be empty.
 
 The file comes from outside, so it is data and nothing else: a size, a number of changes, known
 fields with known types and lengths, and text without control characters or signs that turn
@@ -19,7 +21,7 @@ other text around. One field that is not as it should be, and the whole file is 
 suggest.js never writes such a file. Reading it changes nothing; `Desk.accept` does.
 """
 
-import hashlib, json, re, unicodedata
+import datetime, hashlib, json, re, unicodedata
 
 from . import diary                  # and nothing else: see diary.MAX_CLIP
 from .diary import Broken, JOINERS
@@ -30,9 +32,12 @@ MOST = 200                       # changes in one file, as in site/suggest.js
 NAME, TEXT, NOTE = 120, 400, 300        # letters
 IDEA = {"name": 80, "what": 300}        # letters
 LINKS = 5                        # addresses of one idea
+SITE = "XX"                      # in the place of a country: an idea for the site itself (D-265); no country has this code
+PICKS = ("yes", "later", "no")   # what the streamer says to such an idea
 KIND = {"subtitle": {"video", "t", "was", "now"}, "moment": {"video", "t", "title", "seconds", "tags"},
         "place": {"trip", "of", "at", "name", "lat", "lng"}, "count": {"video", "t", "counter"},
-        "challenge": {"trip", "title", "status", "have", "of", "unit", "video", "t"}, "where": {"video", "was", "parts", "towns"}}
+        "challenge": {"trip", "title", "status", "have", "of", "unit", "video", "t"}, "where": {"video", "was", "parts", "towns"}, "with": {"video", "name", "link"},
+        "trip": {"trip", "is", "title", "first", "last"}}
 CODE = re.compile(r"[A-Z]{2}")
 PARTS, TOWNS = 6, 12             # of one stream
 SLUG = re.compile(r"[a-z0-9-]{1,64}")
@@ -85,10 +90,14 @@ def _change(c, where):
     if missing := sorted(KIND[kind] - c.keys()):
         raise Broken(f"{where} has no {missing[0]!r}")
     out = {"kind": kind, "note": _line(c.get("note", ""), NOTE, where, empty=True)}
-    if kind in ("place", "challenge") and (not isinstance(c["trip"], str) or not SLUG.fullmatch(c["trip"])):
+    if kind in ("place", "challenge", "trip") and (not isinstance(c["trip"], str) or not SLUG.fullmatch(c["trip"])):
         raise Broken(f"{where} names no trip")
     if kind == "challenge":
         return out | _challenge(c, where)
+    if kind == "trip":
+        if not isinstance(c["is"], bool) or not all(_is_day(c[k]) for k in ("first", "last")) or c["last"] < c["first"]:
+            raise Broken(f"{where} has days that can not be")
+        return out | {"trip": c["trip"], "is": c["is"], "title": _line(c["title"], NAME, where, empty=True), "first": c["first"], "last": c["last"]}
     if kind == "place":
         if not isinstance(c["at"], list) or len(c["at"]) != 2:
             raise Broken(f"{where} has no position")
@@ -98,6 +107,10 @@ def _change(c, where):
         raise Broken(f"{where} names no stream")
     if kind == "where":
         return out | {"video": c["video"]} | _countries(c, where)
+    if kind == "with":
+        if c["link"] != "" and not diary.outside(c["link"]):
+            raise Broken(f"{where} has no address that begins with https://")
+        return out | {"video": c["video"], "name": _line(c["name"], 60, where), "link": c["link"]}
     t = _number(c["t"], 10 ** 6, where, low=0)
     out |= {"video": c["video"], "t": round(t, 1)}
     if kind == "count":
@@ -115,6 +128,13 @@ def _change(c, where):
     if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= diary.MAX_CLIP:
         raise Broken(f"{where} is not 1 to {diary.MAX_CLIP} seconds long")
     return out | {"t": int(t), "title": _line(c["title"], NAME, where), "seconds": seconds, "tags": [_line(x, 40, where) for x in tags]}
+
+
+def _is_day(x):
+    try:
+        return isinstance(x, str) and DAY.fullmatch(x) is not None and bool(datetime.date.fromisoformat(x))
+    except ValueError:
+        return False
 
 
 def _countries(c, where):

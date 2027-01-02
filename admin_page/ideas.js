@@ -109,7 +109,7 @@ function makeIdeas() {
   }
 
   function row(i) {
-    const li = el("li", { className: "suggestion" }), rest = [i.by && `an idea of ${i.by}`, i.links.length ? plural(i.links.length, "link") : "", i.local].filter(Boolean).join(", ");
+    const li = el("li", { className: "suggestion" }), rest = [i.robot && "an idea of the robot", i.by && `an idea of ${i.by}`, i.links.length ? plural(i.links.length, "link") : "", i.local].filter(Boolean).join(", ");
     const link = el("input", { type: "text", placeholder: "https://youtu.be/...?t=3600", autocomplete: "off", ariaLabel: `Where ${i.name} was done: a YouTube link with a time` });
     const where = el("div", { className: "row", hidden: true }, link, doing("Save", () => {
       link.id = "idea-link";                    // the program names the field that is wrong
@@ -118,7 +118,9 @@ function makeIdeas() {
     li.append(el("div", { className: "row" }, el("span", { className: "kind" }, i.video ? "done" : "open"),
       el("div", { className: "text" }, el("span", {}, el("b", {}, i.name), `, ${i.land}`), i.what ? el("span", {}, i.what) : "", rest ? el("span", { className: "muted small" }, rest) : "",
         i.hidden ? el("span", { className: "small bad" }, "A word in it is taken out of the site, so the site does not show it.") : ""),
-      i.video ? playHere({ video: i.video, t: i.t }, li, i.name) : button("It was done", () => { where.hidden = !where.hidden; if (!where.hidden) link.focus(); }, { ariaLabel: `${i.name}: it was done` }),
+      i.country === "XX" ? el("span", { className: "row", role: "group", ariaLabel: `What the streamer says: ${i.name}` }, ...[["yes", "Yes, do it"], ["later", "Later"], ["no", "No"]].map(([is, text]) => doing(text, () => send("idea-pick",
+        { ref: i.ref, pick: i.pick === is ? "" : is }, i.pick === is ? "The answer is taken back." : `The streamer's answer: ${text}.`), { ariaPressed: String(i.pick === is), ariaLabel: `${text}: ${i.name}` })))
+        : i.video ? playHere({ video: i.video, t: i.t }, li, i.name) : button("It was done", () => { where.hidden = !where.hidden; if (!where.hidden) link.focus(); }, { ariaLabel: `${i.name}: it was done` }),
       i.video ? doing("Open again", () => send("idea-done", { ref: i.ref, again: true }, "It is open again."), { ariaLabel: `${i.name}: open again` }) : "",
       button("Change", () => change(i), { ariaLabel: `Change ${i.name}` }),
       doing("Take it away", () => send("idea", { ref: i.ref, away: true }, "Taken away.", () => { if (ref && ref.name === i.name) clear(); }), { ariaLabel: `Take away: ${i.name}` })), where);
@@ -141,7 +143,7 @@ function makeIdeas() {
   }
 
   const box = panel("Ideas", [count],
-    el("p", { className: "small" }, "A place, a dish, a thing to try, on the page of its country. What you keep here is on the site after \"Put them on the site\". Leave out when somebody will be there."),
+    el("p", { className: "small" }, "A place, a dish, a thing to try, on the page of its country. With \"This site\" as the country it is a card on the page \"Ideas\". What you keep here is on the site after \"Put them on the site\". Leave out when somebody will be there."),
     title, field("Paste a message from Discord: sender, country and links are taken out of it", paste),
     el("div", { className: "row end" }, field("What is it called?", name), field("Country", land), field("Whose idea? May be empty", by)),
     field("Why is it fun to watch? One or two sentences", what), field("Links, one in a line: Wikipedia, a video, a map", links),

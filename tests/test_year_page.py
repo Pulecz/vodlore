@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers import give_pictures, seed_archive, tick_all, write_srt
-from tests.test_browser import _served, assert_clean, browser, goto, page  # noqa: F401  (fixtures)
+from tests.test_browser import choose, _served, assert_clean, browser, goto, page  # noqa: F401  (fixtures)
 from tests.test_geo import write
 from vodlore import counters, export, indexer, moments, places, recap
 
@@ -101,8 +101,14 @@ def test_the_page_tells_the_year(page, year_site):  # noqa: F811
     assert top.locator("h2").inner_text() == "The best of 2025" and top.locator(".best-one").count() == 2, "the tree has no picture"
     assert [t.split("\n") for t in top.locator(".best-one").all_inner_texts()] == [["Last wave", "6 Mar, Germany"], ["First wave", "4 Mar, Japan"]], "the newest first"
     where = page.get_by_role("region", name="Where it went")
-    assert where.locator(".pill").all_inner_texts() == ["Japan", "Germany", "South Korea"], "in the order of the visits"
-    assert where.locator(".pill:has(.key-new)").all_inner_texts() == ["Japan", "Germany"], "South Korea was seen in 2023"
+    jp, de, kr = (f"{chr(0x1F1E6 + ord(a) - 65)}{chr(0x1F1E6 + ord(b) - 65)}" for a, b in ("JP", "DE", "KR"))
+    assert where.locator(".pill").all_inner_texts() == [f"{jp}Japan", f"{de}Germany", f"{kr}South Korea"], "in the order of the visits"
+    assert where.locator(".pill:has(.key-new)").all_inner_texts() == [f"{jp}Japan", f"{de}Germany"], "South Korea was seen in 2023"
+    assert page.evaluate("document.fonts.load('16px Flags', '\\u{1F1EF}\\u{1F1F5}').then((f) => [f.length, f[0].status])") == [1, "loaded"]
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    where.get_by_role("button", name="Copy the list").click()
+    where.get_by_role("button", name="Copied").wait_for()
+    assert page.evaluate("navigator.clipboard.readText()") == f"Japan {jp}\nGermany {de}\nSouth Korea {kr}"
     assert where.locator(".pill").nth(1).get_attribute("href") == "index.html?y=2025&p=DE"
     where.scroll_into_view_if_needed()
     page.wait_for_function("document.querySelector('.world path')")
@@ -440,7 +446,7 @@ def test_it_is_reached_from_the_first_page_and_from_stats(page, year_site):  # n
     goto(page, year_site, "index.html")
     page.locator("#videos > li").first.wait_for()
     assert page.locator("#to-year").is_hidden()
-    page.locator("#f-year").select_option("2025")
+    choose(page, "Year", "2025")
     page.locator("#to-year", has_text="2025 on one page").click()
     page.wait_for_url("**/year.html?y=2025")
     assert page.locator("#nav-stats").is_hidden(), "the years have its numbers"

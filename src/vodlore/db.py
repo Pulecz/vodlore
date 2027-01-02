@@ -306,6 +306,22 @@ CREATE TABLE borders (video_id INTEGER NOT NULL, t INTEGER NOT NULL, gone TEXT N
   PRIMARY KEY (video_id, t)) WITHOUT ROWID;
 """
 
+# v28 (D-278): what was said and drawn by hand about the way between the stops of a day, out of
+# by-hand.geojson; a route that was drawn by hand as a whole day is marked as such
+SCHEMA_V28 = """
+ALTER TABLE geo_routes ADD COLUMN hand INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE geo_ways (collection_id INTEGER NOT NULL, day INTEGER NOT NULL, hand TEXT NOT NULL,
+  PRIMARY KEY (collection_id, day)) WITHOUT ROWID;
+"""
+
+# v29 (D-283): the trips that nobody marked, out of found.toml: 1 = found, 2 = and somebody said it is right;
+# `ko` is the name in Korean, `auto` the country of a trip that nobody named
+SCHEMA_V29 = """
+ALTER TABLE collections ADD COLUMN found INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE collections ADD COLUMN ko TEXT;
+ALTER TABLE collections ADD COLUMN auto TEXT;
+"""
+
 
 def ran(conn, what, began):
     """Note that `what` ('index' or 'export') went through; `began` = time.time() at its start."""
@@ -327,7 +343,7 @@ def _schema_v12(conn):
 MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, _schema_v3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6,
               SCHEMA_V7, SCHEMA_V8, SCHEMA_V9, SCHEMA_V10, SCHEMA_V11,
               _schema_v12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15, SCHEMA_V16, SCHEMA_V17, SCHEMA_V18, SCHEMA_V19,
-              SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, _schema_v23, SCHEMA_V24, SCHEMA_V25, SCHEMA_V26, SCHEMA_V27]
+              SCHEMA_V20, SCHEMA_V21, SCHEMA_V22, _schema_v23, SCHEMA_V24, SCHEMA_V25, SCHEMA_V26, SCHEMA_V27, SCHEMA_V28, SCHEMA_V29]
 SCHEMA_VERSION = len(MIGRATIONS)
 
 FTS_DDL = ("CREATE VIRTUAL TABLE fts USING fts5(text, content='', contentless_delete=1,"

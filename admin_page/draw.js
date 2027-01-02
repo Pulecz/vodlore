@@ -1,24 +1,32 @@
 // The map, drawn by hand (D-129): a day's line, places, private places. It shows a trip as it
-// was, with the zones that no visitor sees; what is saved goes into files of its own.
+// was, with the zones that no visitor sees; what is saved goes into files of its own. A day that nobody
+// recorded is its stops and how it went on from each (D-278): that part is in stops.js.
 "use strict";
 
 const NEAR_PX = 8;             // a press this near to a point or a line means it
 const MANY = 1500;             // points of a file's line that a person may be asked to move
 const HINTS = {
+  way: "Press on the line to bend it there, or beside it for the next bend. Drag a bend to move it. Both ends stay at their stops. Backspace takes the last bend back, Enter saves it.",
+  stop: "Press where the stop is, or type its position.",
   day: "Press along the way. Drag a point to move it, press on the line to add one between. Backspace takes the last point back, Enter saves the line.",
   place: "Press where the place is, or drag its dot.",
   private: "Press the middle of what nobody should see.",
 };
 
+const LAYERS = ["lines", "zones", "ways", "places", "stops", "draft"];
+
 let trip = null;               // what the program said about it
 let map = null;                // the map library's, null where the browser can not draw one
-let draft = null;              // what is being changed: {kind: "day"|"place"|"private", ...}
+let draft = null;              // what is being changed: {kind: "day"|"way"|"place"|"stop"|"private", ...}
 let ready = null;              // the promise of the map library
 
 const busyDrawing = () => Boolean(draft?.dirty);
+const isLine = () => draft?.kind === "day" || draft?.kind === "way";
+const isEnd = (i) => draft.kind === "way" && (i === 0 || i === draft.points.length - 1);       // it stands at its stop
 
 async function openMap(slug) {
   if (!byId("trip")) await build();
+  if (!byId("trip")) return;                    // there is no trip yet, and the page says so
   if (!trip || (slug && slug !== trip.slug)) {
     if (busyDrawing()) return tell("Something on the map is not saved. Save it or leave it, then open another trip.", true);
     const want = slug || byId("trip").value;
@@ -97,7 +105,7 @@ async function readTrip(slug = trip?.slug) {
 function taken(said) {
   const other = trip?.slug !== said.slug;
   trip = said;
-  if (other) draft = null;
+  if (other) [draft, openDay, chosenWay] = [null, null, null];
   drawSide();
   if (!map) return;
   if (other || !map.getSource("lines")) paper(getComputedStyle(document.documentElement));
@@ -127,7 +135,7 @@ function paper(style) {
     layers.push(...basemaps.layers(`tiles-${name}`, flavor, { lang: "en" }).filter((l) => !i || l.type !== "background")
       .map((l) => ({ ...l, id: `${l.id}__${name}`, ...(i ? { minzoom: Math.max(l.minzoom || 0, 7) } : {}) })));
   });
-  for (const id of ["lines", "zones", "places", "draft"]) sources[id] = { type: "geojson", data: shapes(id) };
+  for (const id of LAYERS) sources[id] = { type: "geojson", data: shapes(id) };
   const round = { "line-cap": "round", "line-join": "round" };
   const text = { "text-color": css("--fg"), "text-halo-color": css("--sea"), "text-halo-width": 1.5 };
   const wide = ["interpolate", ["linear"], ["zoom"], 5, 2, 10, 4];
@@ -135,10 +143,16 @@ function paper(style) {
     { id: "lines", type: "line", source: "lines", layout: round, paint: { "line-color": css("--trip"), "line-width": wide, "line-opacity": ["case", ["get", "still"], 0.35, 0.85] } },
     { id: "zones", type: "fill", source: "zones", paint: { "fill-pattern": "hatch" } },
     { id: "zone-edges", type: "line", source: "zones", paint: { "line-color": css("--muted"), "line-width": 1.5, "line-dasharray": [3, 2] } },
+    { id: "ways", type: "line", source: "ways", filter: ["!", ["get", "drawn"]], layout: { "line-join": "round" }, paint: { "line-color": ["case", ["get", "on"], css("--accent"), css("--muted")], "line-width": ["case", ["get", "on"], 4, 1.5], "line-dasharray": [2, 2] } },
+    { id: "ways-drawn", type: "line", source: "ways", filter: ["get", "drawn"], layout: round, paint: { "line-color": ["case", ["get", "on"], css("--accent"), css("--trip")], "line-width": wide } },
     { id: "places", type: "circle", source: "places", paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 2.5, 10, 6],
       "circle-color": css("--sea"), "circle-stroke-color": ["case", ["get", "changed"], css("--good"), css("--muted")], "circle-stroke-width": 2 } },
     { id: "place-names", type: "symbol", source: "places", minzoom: 8, layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Medium"], "text-size": 12,
       "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.8 }, paint: text },
+    { id: "stops", type: "circle", source: "stops", paint: { "circle-radius": ["case", ["get", "on"], 11, 7], "circle-color": ["case", ["get", "on"], css("--accent"), css("--trip")], "circle-stroke-color": css("--sea"), "circle-stroke-width": 2 } },
+    { id: "stop-numbers", type: "symbol", source: "stops", filter: ["get", "on"], layout: { "text-field": ["get", "n"], "text-font": ["Noto Sans Medium"], "text-size": 12, "text-allow-overlap": true }, paint: { "text-color": css("--bg") } },
+    { id: "stop-names", type: "symbol", source: "stops", layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Medium"], "text-size": 13,
+      "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 1, "text-justify": "auto" }, paint: text },
     { id: "draft-line", type: "line", source: "draft", filter: ["==", ["geometry-type"], "LineString"], layout: round, paint: { "line-color": css("--accent"), "line-width": 4 } },
     { id: "draft-points", type: "circle", source: "draft", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": ["case", ["get", "on"], 7, 5.5],
       "circle-color": ["case", ["get", "on"], css("--fg"), css("--bg")], "circle-stroke-color": css("--accent"), "circle-stroke-width": 3 } });
@@ -168,10 +182,14 @@ function shapes(id) {
   } else if (id === "zones") {
     features = trip.zones.map((z) => f("Polygon", [circle(z.lng, z.lat, z.km)], { kind: z.kind }));
     for (const p of trip.private) features.push(f("Polygon", [circle(p.lng, p.lat, p.km)], { kind: "asked" }));
+  } else if (id === "ways") {
+    features = wayShapes(f);
+  } else if (id === "stops") {
+    features = stopShapes(f);
   } else if (id === "places") {
     features = trip.places.map((p, i) => f("Point", [p.lng, p.lat], { i, name: p.name, changed: p.changed })).filter((p) => p.properties.i !== draft?.i);
-  } else if (draft?.kind === "day") {
-    features = draft.points.map((p, i) => f("Point", p, { on: i === draft.on }));
+  } else if (isLine()) {
+    features = draft.points.map((p, i) => f("Point", p, { on: i === draft.on })).filter((_, i) => !isEnd(i));
     if (draft.points.length > 1) features.unshift(f("LineString", draft.points));
   } else if (draft?.at) {
     features = [f("Point", draft.at, { on: true })];
@@ -181,7 +199,7 @@ function shapes(id) {
 }
 
 function fill() {
-  for (const id of ["lines", "zones", "places", "draft"]) map?.getSource(id)?.setData(shapes(id));
+  for (const id of LAYERS) map?.getSource(id)?.setData(shapes(id));
 }
 
 function circle(lng, lat, km) {
@@ -205,11 +223,11 @@ function kmOf(points) {
 const away = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 function nearestPoint(at) {
-  if (draft?.kind !== "day") return draft?.at && away(map.project(draft.at), at) <= NEAR_PX ? 0 : null;
+  if (!isLine()) return draft?.at && away(map.project(draft.at), at) <= NEAR_PX ? 0 : null;
   let best = null, near = NEAR_PX;
   draft.points.forEach((p, i) => {
     const d = away(map.project(p), at);
-    if (d <= near) [best, near] = [i, d];
+    if (d <= near && !isEnd(i)) [best, near] = [i, d];
   });
   return best;
 }
@@ -235,20 +253,21 @@ function placeAt(at) {
 function press(e) {
   const at = [e.lngLat.lng, e.lngLat.lat];
   if (!draft) {
-    const i = placeAt(e.point);
-    if (i != null) startPlace(i);
+    const way = wayAt(e.point), i = placeAt(e.point);
+    if (way != null) chooseWay(way);
+    else if (i != null) startPlace(i);
     return;
   }
-  if (draft.kind !== "day") return change(() => { draft.at = at; });
+  if (!isLine()) return change(() => { draft.at = at; });
   const i = nearestPoint(e.point);
   if (i != null) {
     draft.on = i;
     return drawn();
   }
-  const between = onLine(e.point);
+  const to = onLine(e.point) ?? draft.points.length - (draft.kind === "way" ? 1 : 0);      // beside the line: after the last bend
   change(() => {
-    draft.points.splice(between ?? draft.points.length, 0, at);
-    draft.on = between ?? draft.points.length - 1;
+    draft.points.splice(to, 0, at);
+    draft.on = to;
   });
 }
 
@@ -258,7 +277,7 @@ function grab(e, move, up) {
   e.preventDefault();                              // the map stays where it is
   const drag = (m) => change(() => {
     const at = [m.lngLat.lng, m.lngLat.lat];
-    if (draft.kind === "day") [draft.points[i], draft.on] = [at, i];
+    if (isLine()) [draft.points[i], draft.on] = [at, i];
     else draft.at = at;
   });
   map.on(move, drag);
@@ -269,14 +288,15 @@ function key(e) {
   if (document.body.dataset.page !== "map" || !draft || e.isComposing || e.target.closest?.("input, select, button, a, textarea")) return;
   if (e.key === "Escape") stop();
   else if (e.key === "Enter") byId("keep")?.click();
-  else if (draft.kind === "day" && e.key === "Backspace") takeBack();
-  else if (draft.kind === "day" && e.key === "Delete" && draft.on != null) change(() => { draft.points.splice(draft.on, 1); draft.on = null; });
+  else if (isLine() && e.key === "Backspace") takeBack();
+  else if (isLine() && e.key === "Delete" && draft.on != null) change(() => { draft.points.splice(draft.on, 1); draft.on = null; });
   else return;
   e.preventDefault();
 }
 
 function takeBack() {
-  if (draft.points.length) change(() => { draft.points.pop(); draft.on = null; });
+  const last = draft.points.length - (draft.kind === "way" ? 2 : 1);
+  if (last >= (draft.kind === "way" ? 1 : 0)) change(() => { draft.points.splice(last, 1); draft.on = null; });
 }
 
 function change(act) {
@@ -290,7 +310,7 @@ function drawn() {
   byId("measure")?.replaceChildren(measure());
   const spot = byId("spot");
   if (spot && draft.at && document.activeElement !== spot) spot.value = positionOf(draft.at);
-  if (byId("keep")) byId("keep").disabled = draft.kind === "day" ? draft.points.length < 2 : !draft.at;
+  if (byId("keep")) byId("keep").disabled = isLine() ? draft.points.length < 2 : !draft.at;
 }
 
 const positionOf = ([x, y]) => `${y.toFixed(6)}, ${x.toFixed(6)}`;
@@ -308,6 +328,7 @@ function drawSide() {
   byId("zone-legend").replaceChildren(icon(MOON, true), trip.nights ? " a night or a private place, on no page" : " nights are ON the map: that protection is off");
   byId("zone-legend").classList.toggle("bad", !trip.nights);
   byId("day-list").replaceChildren(...trip.days.map((d) => {
+    if (d.stops) return stopsOfDay(d);
     const on = draft?.kind === "day" && draft.day === d.day;
     const by = on ? "being drawn" : { file: "from a file", hand: "drawn by you" }[d.by] || "no line";
     return el("li", { className: on ? "row on" : "row" }, el("b", {}, `Day ${d.day}`), el("span", { className: "text muted small" }, `${shortDay(d.date)}, ${by}`),
@@ -333,7 +354,7 @@ function drawPlaces() {
     have.length > 12 ? el("li", { className: "muted small" }, `and ${have.length - 12} more`) : "", want && !have.length ? el("li", { className: "muted small" }, "no place has that in its name") : "");
   };
   const beds = trip.places.map((p, i) => [p, i]).filter(([p]) => p.bed);
-  box.replaceChildren(el("label", { className: "field" }, el("span", { className: "muted small" }, plural(trip.places.length, "place")), input), rows,
+  box.replaceChildren(...(trip.places.length ? [el("label", { className: "field" }, el("span", { className: "muted small" }, plural(trip.places.length, "place")), input), rows] : []),
     ...(beds.length ? [el("h3", {}, "Somebody slept here"), el("p", { className: "muted small" }, trip.nights ? "Visitors see none of these. Wrong? Open it and say so." : "\"Hide nights\" is off, so visitors see these."),
       el("ul", { className: "list", id: "beds" }, ...beds.map(([p, i]) => el("li", { className: "row" }, el("span", { className: "text" }, p.name),
         button("Open", () => { startPlace(i); map?.easeTo({ center: [p.lng, p.lat], zoom: Math.max(map.getZoom(), 11) }); }, { ariaLabel: `Open ${p.name}, where somebody slept` }))))] : []),
@@ -350,7 +371,7 @@ function showDraft() {
   const box = byId("now");
   if (!draft) return box.replaceChildren();
   const spot = el("input", { type: "text", id: "spot", value: draft.at ? positionOf(draft.at) : "", placeholder: "50.3569, 7.5890", autocomplete: "off", spellcheck: false });
-  const where = el("label", { className: "field" }, el("span", { className: "muted small" }, draft.kind === "day" ? "Or type a position" : "Position"), spot);
+  const where = el("label", { className: "field" }, el("span", { className: "muted small" }, isLine() ? "Or type a position" : "Position"), spot);
   const typed = () => {
     const at = position(spot.value);
     if (!at) {
@@ -362,15 +383,17 @@ function showDraft() {
     tell("");
     change(() => {
       if (draft.kind === "day") [draft.on] = [draft.points.push(at) - 1];
+      else if (draft.kind === "way") draft.points.splice(-1, 0, at);
       else draft.at = at;
     });
     if (map && !map.getBounds().contains(at)) map.easeTo({ center: at });
     return true;
   };
   const leaveIt = button("Leave it", stop, { id: "drop" });
+  const add = () => { if (typed()) { spot.value = ""; spot.focus(); } };
+  if (isLine()) spot.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
+  if (draft.kind === "way") return box.replaceChildren(wayPanel(where, add, leaveIt));
   if (draft.kind === "day") {
-    const add = () => { if (typed()) { spot.value = ""; spot.focus(); } };
-    spot.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } });
     const names = trip.days.find((d) => d.day === draft.day)?.videos.map((v) => v.title || v.video).join(", ");
     box.replaceChildren(panel(`Day ${draft.day}`, [], names ? el("p", { className: "small" }, names) : null, el("p", { className: "muted small", id: "measure", role: "status" }, measure()),
       el("div", { className: "row" }, doing("Save the line", saveDay, { className: "go", id: "keep", disabled: draft.points.length < 2 }), button("Take a point back", takeBack), leaveIt),
@@ -379,6 +402,7 @@ function showDraft() {
     return;
   }
   spot.addEventListener("change", typed);
+  if (draft.kind === "stop") return box.replaceChildren(stopPanel(where, leaveIt));
   const name = el("input", { type: "text", id: "name", value: draft.name, maxLength: 200, autocomplete: "off", oninput: () => { draft.name = name.value; draft.dirty = true; } });
   const parts = [el("label", { className: "field" }, el("span", { className: "muted small" }, draft.kind === "private" ? "Name, for you alone" : "Place"), name), where];
   const buttons = [];
@@ -438,7 +462,8 @@ function start(next) {
 }
 
 function firstDay() {
-  const d = trip.days.find((x) => !x.by);
+  const d = trip.days.find((x) => !x.by && !x.stops);
+  if (!d && trip.days.some((x) => x.stops)) return tell("Open a day in the list. There you draw from one stop to the next.", true);
   if (!d) return tell("Every day of this trip has a line. \"Change\" beside a day opens it.", true);
   startDay(d.day);
 }

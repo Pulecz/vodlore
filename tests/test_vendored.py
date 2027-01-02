@@ -29,8 +29,8 @@ def test_every_file_of_others_is_listed_and_unchanged():
 def test_the_versions_are_the_ones_the_site_names():
     said = (ROOT / "site/vendor/README.txt").read_text(encoding="utf-8")
     named = {name for path, _, name, _ in rows() if path.startswith("site/")}
-    assert len(named) == 4 and [n for n in named if n not in said] == []
-    assert all(where.startswith(("https://registry.npmjs.org/", "https://github.com/protomaps/basemaps-assets ")) for *_, where in rows())
+    assert len(named) == 6 and [n for n in named if n not in said] == []
+    assert all(where.startswith(("https://registry.npmjs.org/", "https://github.com/protomaps/basemaps-assets ", "by the author of this program, ")) for *_, where in rows())
 
 
 def test_every_font_that_the_map_may_ask_for_is_here():

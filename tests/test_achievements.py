@@ -75,7 +75,7 @@ def test_only_what_the_site_shows_counts(arch):
     ('[[achievement]]\nname = "x"\n', "one of `of` and `countries`"),
     ('[[achievement]]\nname = "x"\nof = "the moon"\n', '"continents"'),
     ('[[achievement]]\nname = "x"\ncountries = ["Norway"]\n', "countries look like"),
-    ('[[achievement]]\nname = "x"\nof = "Europe"\ncount = 51\n', "from 1 to 50"),
+    ('[[achievement]]\nname = "x"\nof = "Europe"\ncount = 52\n', "from 1 to 51"),
     ('[[achievment]]\nname = "x"\n', "unknown section")])
 def test_a_broken_own_file_leaves_the_packaged_ones(arch, capsys, text, says):
     root, cfg, conn = arch
@@ -89,4 +89,4 @@ def test_the_packaged_rules_are_those_of_the_decision():
     assert [got[f"{n} countries"] for n in (10, 25, 50, 100)] == [10, 25, 50, 100]
     assert got["Every UN member"] == 193 and got["A stream on every continent"] == 7
     assert sum(got[f"Every country of {c}"] for c in (
-        "Asia", "Europe", "Africa", "North America", "South America", "Oceania")) == 236
+        "Asia", "Europe", "Africa", "North America", "South America", "Oceania")) == 237

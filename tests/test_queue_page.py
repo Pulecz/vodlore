@@ -262,3 +262,79 @@ def test_a_tile_file_that_changed_under_the_page_is_read_anew(page, photo_site):
       return out;
     }""")
     assert said == ['"one"', True, '"two"']
+
+
+# --- a server that is away (D-262) -----------------------------------------------------------
+
+AWAY = "Quick maintenance, brb in a few. No need to reload."
+
+
+class Gone:
+    """While `what` is set, its files get a 502, as nginx says it, or no answer at all (`cut`)."""
+
+    def __init__(self, page, what, cut=False):  # noqa: F811
+        self.what, self.cut, self.n = what, cut, 0
+        page.route("**/*", self)
+
+    def __call__(self, route):
+        if not self.what or not re.search(self.what, route.request.url):
+            return route.continue_()
+        self.n += 1
+        return route.abort("connectionrefused") if self.cut else route.fulfill(status=502, content_type="text/html", body="<h1>502 Bad Gateway</h1>")
+
+
+@pytest.mark.parametrize("file, cut", [("/stream.js$", False), ("/say.js$", False), ("/app.css$", False), ("/data/videos.json$", False), ("/data/videos.json$", True)])
+def test_a_page_that_came_without_a_file_goes_on_by_itself(page, told_site, file, cut):  # noqa: F811
+    gone = Gone(page, file, cut)
+    page.goto(told_site["url"] + "/stream.html?v=1", wait_until="commit")
+    page.locator("#queue").wait_for()
+    assert page.locator("#queue").inner_text() == AWAY and page.locator("#failure").count() == 0
+    gone.what = None
+    # one question: the page loads itself again, so between two of them it can be another page that has no header yet
+    page.wait_for_function("() => { const h = document.querySelector('header'), t = document.querySelector('#stream-title'); "
+                           "return h && t && t.textContent && !document.getElementById('queue') && getComputedStyle(h).display === 'flex'; }", timeout=TIMEOUT_MS)
+    assert page.locator("#failure").count() == 0
+
+
+def test_a_press_while_the_server_is_away_goes_on_by_itself(page, told_site):  # noqa: F811
+    goto(page, told_site, "stream.html?v=1")
+    page.set_viewport_size({"width": 390, "height": 700})
+    page.evaluate("window.still = 'here'; scrollTo(0, document.body.scrollHeight)")
+    gone = Gone(page, ".")
+    page.evaluate("() => { loadLater('about.js').then(() => { window.came = true; }); }")
+    page.locator("#queue").wait_for()
+    top = page.locator("#queue").bounding_box()["y"]
+    assert 0 <= top < 100, "somebody far down the page sees it, too"
+    gone.what = None
+    page.wait_for_function("window.came && !document.getElementById('queue')", timeout=TIMEOUT_MS)
+    assert page.evaluate("window.still") == "here", "the page was not loaded again: a text that somebody writes stays"
+
+
+def test_after_ten_minutes_it_says_so_and_a_button_asks_at_once(page, told_site):  # noqa: F811
+    page.clock.install()
+    gone = Gone(page, "/data/videos.json$")
+    page.goto(told_site["url"] + "/stream.html?v=1", wait_until="commit")
+    page.locator("#queue").wait_for()
+    page.evaluate("queue.since -= 700")
+    page.clock.run_for(60_000)
+    page.locator("#queue", has_text="Still not back, sorry!").wait_for()
+    n, gone.what = gone.n, None
+    page.get_by_role("button", name="Try now").click()
+    page.wait_for_function("!document.getElementById('queue')", timeout=TIMEOUT_MS)
+    assert gone.n == n
+
+
+def test_a_file_that_comes_and_still_does_not_run_is_no_reason_to_go_round_for_ever(page, told_site):  # noqa: F811
+    loads = []
+    page.on("framenavigated", lambda f: loads.append(f.url))
+    page.route("**/stream.js", lambda r: r.abort() if r.request.resource_type == "script" else r.continue_())        # a blocker of the browser
+    page.goto(told_site["url"] + "/stream.html?v=1", wait_until="commit")
+    page.locator("#failure", has_text="stream.js: not there").wait_for()
+    assert len(loads) == 2, "once more, and then it says so"
+
+
+def test_what_is_sent_is_not_sent_twice(page, told_site):  # noqa: F811
+    goto(page, told_site, "stream.html?v=1")
+    gone = Gone(page, "/team/")
+    assert page.evaluate("askData('team/send', { method: 'POST', body: '{}' }).then((r) => r.status)") == 502
+    assert gone.n == 1 and page.locator("#queue").count() == 0

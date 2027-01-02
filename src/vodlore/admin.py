@@ -6,10 +6,10 @@ line under "Done today" with an "Undo". Nothing it writes is on the site before 
 presses "Put them on the site", which runs `vodlore index` and `vodlore export`.
 """
 
-import contextlib, datetime, functools, hashlib, io, json, math, os, re, sqlite3, subprocess, sys, threading, time
+import contextlib, datetime, functools, hashlib, io, itertools, json, math, os, re, sqlite3, subprocess, sys, threading, time
 from pathlib import Path
 
-from . import archive, chapters, checklist, checks, collections, counters, counting, db, differences, door, edits, fanlist, fixes, gamelist, geo, goal, guess, happened, idealist, ideas, inbox, moments, news, newslist, nights, overrides, placelist, places, proposals, questions, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, townless, trips, twitch, where, wishes, wishlist, yearly
+from . import archive, chapters, checklist, checks, collections, counters, counting, db, differences, door, edits, fanlist, fixes, gamelist, geo, goal, guess, guestlist, happened, idealist, ideas, inbox, moments, news, newslist, nights, overrides, people, placelist, places, proposals, questions, rides, recap, sending, serve, settle, setup, sights, sounds, streams, takeout, team, teamlist, tiles, tokens, towns, townless, trips, twitch, ways, where, wishes, wishlist, yearly
 from .door import Refused
 from .export import data_dir_resolver
 from .listen import HEARD, is_heard
@@ -39,6 +39,7 @@ class Desk:
         self.where = where.Where(self)
         self.townless = townless.Townless(self)
         self.differences = differences.Differences(self)
+        self.rides = rides.Rides(self)
         self.questions = questions.Questions(self)
         self.wishlist = wishlist.Wishlist(self)
         self.placelist = placelist.Placelist(self)
@@ -47,6 +48,7 @@ class Desk:
         self.fanlist = fanlist.FanMaps(self)
         self.teamlist = teamlist.TeamList(self)
         self.newslist = newslist.NewsList(self)
+        self.guestlist = guestlist.GuestList(self)
         self.happened = happened.Reading(self)
         self.checklist = checklist.Checklist(self)
         self.job = Job(root)
@@ -392,21 +394,36 @@ class Desk:
             beds = {(n, lat, lng): bool(b) for n, lat, lng, b in conn.execute("SELECT name, lat, lng, bed FROM geo_beds WHERE collection_id=?", (cid,))}
             zones = [{"kind": k, "lng": x, "lat": y, "km": km} for k, x, y, km in conn.execute(
                 "SELECT kind, lng, lat, km FROM hidden_zones WHERE used=1") if k == "private" or nights.on(cfg)]
+            stops, lost = ways.read(conn, cid)
+            spots, went = ways.places(conn, stops)
+            id_of = dict(conn.execute("SELECT v.id, youtube_id FROM video_collections JOIN videos v ON v.id=video_id WHERE collection_id=?", (cid,)))
         try:
             hand, drawn = geo.read_hand(folder), self._drawn(slug)
+            ordered = {e["day"] for e in self._by_hand(slug) if "stops" in e}
         except geo.GeoError as e:
             raise Refused(409, str(e))
         all_days = {*videos, *true["lines"]}
-        days = []
+        days, of_day = [], ways.by_day(stops)
+
+        def went_on(s):
+            c = s["came"]
+            why = c["why"] and {**c["why"], **({"v": id_of[c["why"]["v"]]} if "v" in c["why"] else {})}
+            return {"km": round(c["km"], 1), "by": c["by"], "why": why, "line": c["line"], "said": "said" in c}
         for d in range(min(all_days), max(all_days) + 1) if all_days else ():
             km, shown = (sum(geo.Spine(line).cum[-1] for line in t["lines"].get(d, ())) for t in (true, seen))
             days.append({"day": d, "date": next((v["date"] for v in videos.get(d, ())), None), "videos": videos.get(d, []),
                          "by": "hand" if d in drawn else "file" if d in true["lines"] else None, "km": round(km, 1), "seen": round(shown, 1)})
+            if here := of_day.get(d):
+                days[-1] |= {"stops": [{"name": s["name"], "at": s["at"], "v": id_of[s["v"]], "t": s["t"], "from": s["from"], "before": s["day"] != d,
+                                        "bed": bool(beds.get((s["name"], s["at"][1], s["at"][0])))} for s in here],
+                             "legs": [went_on(s) for s in here[1:]], "went": [[spots[n][0], *by] for n, *by in went[d]], "lost": lost.get(d, []), "own": d in ordered}
         lines = {d: [[p[:2] for p in (line[i] for i in geo.thin(line, geo.ROUTE_ERROR_M / 111_200))] for line in ls]
                  for d, ls in true["lines"].items()}
         own = {(b.get("name", b.get("of")), b.get("lat", (b.get("at") or [0, 0])[0]), b.get("lng", (b.get("at") or [0, 0])[1])): b for b in hand}
         places, shown = [], {(m["name"], m["lat"], m["lng"]) for m in seen.get("markers", ())}
         for m in true["markers"]:
+            if "town" in m:                          # it is said on the page of the stream
+                continue
             b = own.get((m["name"], m["lat"], m["lng"]))
             ref = {"of": m["name"], "at": [m["lat"], m["lng"]]} if b is None else {"of": b["of"], "at": b["at"]} if "of" in b else {"own": b}
             at = (m["name"], m["lat"], m["lng"])
@@ -422,7 +439,10 @@ class Desk:
     def _drawn(self, slug):
         """{day: its entry} of the days drawn by hand."""
         text = edits._text(self.root / geo.DIR / slug / geo.HAND_LINES)
-        return {e["day"]: e for e in edits.KINDS["line"].entries(text or "")}
+        return {e["day"]: e for e in edits.KINDS["line"].entries(text or "") if "from" not in e and "stops" not in e}
+
+    def _by_hand(self, slug):
+        return edits.KINDS["line"].entries(edits._text(self.root / geo.DIR / slug / geo.HAND_LINES) or "")
 
     def _map(self, slug, what, changes, **how):
         """Write a change of the map and let the database read it, so the page can say what
@@ -459,15 +479,70 @@ class Desk:
         if line is None:
             what, new = f"The line drawn for day {day} of {_short(title)} is taken away", []
         else:
-            if not isinstance(line, list) or not 2 <= len(line) <= FEW_POINTS:
-                raise Refused(422, f"A line has 2 to {FEW_POINTS:,} points.")
-            line = [[round(_number(p[0], -180, 180), 6), round(_number(p[1], -90, 90), 6)]
-                    if isinstance(p, list) and len(p) == 2 else _bad() for p in line]
+            line = _line(line)
             km = geo.Spine(line).cum[-1]
             what, new = f"Day {day} of {_short(title)} has a line, {km:.0f} km", [{"day": day, "line": line}]
         if (old and [old]) == new or not (old or new):
             return self.trip(slug)
         return self._map(slug, what, [("line", f"{geo.DIR}/{slug}/{geo.HAND_LINES}", [old] if old else [], new)])
+
+    def _a_day(self, asked):
+        """(trip, its title, day, what the desk knows of that day) of a press about stops."""
+        slug, day = asked.get("trip"), asked.get("day")
+        with self.db() as conn:
+            _, title = self._trip(conn, slug)
+        have = next((d for d in self.trip(slug)["days"] if d["day"] == day and not isinstance(day, bool)), None)
+        if not have or "stops" not in have:
+            raise Refused(400, "no such day")
+        return slug, _short(title), day, have
+
+    def way(self, asked):
+        """How it went on from one stop of a day to the next: `by`, the kind, "" for nobody knows; `line`, drawn by hand, None
+        takes the line away; `forget`: as the program has it. `from` and `to` say which (D-278)."""
+        slug, title, day, have = self._a_day(asked)
+        ends = [asked.get("from"), asked.get("to")]
+        n = next((i for i, (a, b) in enumerate(itertools.pairwise(have["stops"])) if [a["at"], b["at"]] == ends), None)
+        old = next((e for e in self._by_hand(slug) if e["day"] == day and "from" in e and n is not None and max(
+            ways.km(e["from"], ends[0]), ways.km(e["to"], ends[1])) <= ways.SAME_KM or [e.get("from"), e.get("to")] == ends), None)
+        if n is None and not (old and asked.get("forget")):
+            raise Refused(409, "These stops changed meanwhile. The page shows them as they are now.", ask="reload")
+        new = {} if asked.get("forget") else {k: v for k, v in (old or {}).items() if k in ("by", "line")}
+        a, b = (_short(have["stops"][i]["name"]) for i in (n, n + 1)) if n is not None else ("a stop", "another")
+        what = f"Day {day} of {title}: from {a} to {b} "
+        if "by" in asked:
+            if asked["by"] not in (*ways.KINDS, ""):
+                raise Refused(400, "no such way to travel")
+            new["by"], what = asked["by"], what + (WENT[asked["by"]] if asked["by"] else "is unknown")
+        elif "line" in asked:
+            new.pop("line", None)
+            if asked["line"] is not None:
+                new["line"] = _line(asked["line"])
+            what += f"has a line, {geo.Spine(new['line']).cum[-1]:.1f} km" if "line" in new else "has no line any more"
+        else:
+            what += "is as the program has it"
+        new = [{"day": day, "from": ends[0], "to": ends[1], **new}] if new else []
+        if (old and [old]) == new or not (old or new):
+            return self.trip(slug)
+        return self._map(slug, what, [("line", f"{geo.DIR}/{slug}/{geo.HAND_LINES}", [old] if old else [], new)])
+
+    def stops(self, asked):
+        """The stops of a day in another order, with one more or one less. `stops` None: as the program has them."""
+        slug, title, day, have = self._a_day(asked)
+        old = next((e for e in self._by_hand(slug) if e["day"] == day and "stops" in e), None)
+        new = []
+        if asked.get("stops") is not None:
+            streams, rows = {v["video"] for v in have["videos"]}, asked["stops"]
+            if not isinstance(rows, list) or not 1 <= len(rows) <= ways.MOST or not all(isinstance(s, dict) for s in rows):
+                raise Refused(422, f"A day has 1 to {ways.MOST} stops.")
+            for s in rows:
+                if s.get("v") not in streams:
+                    raise Refused(422, "A stop belongs to a stream of this day.")
+                new.append({"name": _line_of(s.get("name")), "at": _line([s.get("at"), s.get("at")])[0], "v": s["v"],
+                            "t": None if s.get("t") is None else _number(s["t"], 0, 10 ** 6), "from": "town" if s.get("from") == "town" else "hand"})
+        elif not old:
+            return self.trip(slug)
+        what = f"Day {day} of {title}: " + (f"{len(new)} stops in this order" if new else "the stops as the program has them")
+        return self._map(slug, what, [("line", f"{geo.DIR}/{slug}/{geo.HAND_LINES}", [old] if old else [], [{"day": day, "stops": new}] if new else [])])
 
     def place(self, asked, by="", **how):
         """Add, change, hide or take away a place, or say whether somebody slept there. `ref` says
@@ -541,9 +616,12 @@ class Desk:
         ids = asked.get("ids")
         if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
             raise Refused(400, "no such change")
-        self.edits.undo(ids)
-        self.reread()
-        return self.state()
+        files = self.edits.undo(ids)
+        if all(f in (str(places.FILE), str(towns.FILE)) or f.startswith(f"{checks.DIR}/") for f in files):
+            self.reread_ticks()
+        else:
+            self.reread()
+        return self.pending() if asked.get("short") else self.state()      # a page that is not the start page needs no more
 
     def write(self, asked):
         self.job.start()
@@ -656,7 +734,7 @@ def broken_files(root):
     out = []
     root = Path(root)
     files = [(overrides.FILE, "cut"), (nights.FILE, "private"), ("data/diary/moments.toml", "moment"),
-             (str(counters.FILE), "counter"), (str(recap.FILE), "challenge"), (str(places.FILE), "visit"), (str(towns.FILE), "town"), (str(goal.FILE), "goal"), (str(wishes.FILE), "wish"), (str(ideas.FILE), "idea"), (str(team.TEAM), "person"), (str(sights.FILE), "sight"), (str(guess.FILE), "picture"), (str(news.FILE), "answer")]
+             (str(counters.FILE), "counter"), (str(recap.FILE), "challenge"), (str(places.FILE), "visit"), (str(towns.FILE), "town"), (str(goal.FILE), "goal"), (str(wishes.FILE), "wish"), (str(ideas.FILE), "idea"), (str(team.TEAM), "person"), (str(sights.FILE), "sight"), (str(guess.FILE), "picture"), (str(people.FILE), "guest"), (str(news.FILE), "answer")]
     files += [(str(checks.DIR / f"{p}.toml"), f"tick {p}") for p in checks.POINTS]
     files += [(str(p.relative_to(root)), "fix") for p in sorted((root / fixes.DIR).glob("*.toml"))]
     files += [(str(p.relative_to(root)), "chapter") for p in sorted((root / chapters.DIR).glob("*.toml"))]
@@ -732,12 +810,22 @@ def _line_of(text):
     return text
 
 
+def _line(points):
+    """[[longitude, latitude], ...] that the page sent, checked."""
+    if not isinstance(points, list) or not 2 <= len(points) <= FEW_POINTS:
+        raise Refused(422, f"A line has 2 to {FEW_POINTS:,} points.")
+    return [[round(_number(p[0], -180, 180), 6), round(_number(p[1], -90, 90), 6)] if isinstance(p, list) and len(p) == 2 else _bad() for p in points]
+
+
+WENT = {"plane": "by plane", "train": "by train", "bus": "by bus", "car": "by car", "scooter": "on a scooter", "bike": "by bike", "boat": "by boat", "foot": "on foot"}
+
+
 # --- the door ------------------------------------------------------------------------------
 
 FILES = {"": ("admin_page/index.html", "text/html"), "door.js": ("setup_page/door.js", "text/javascript"),
-         "player.js": ("site/player.js", "text/javascript"),
+         "player.js": ("site/player.js", "text/javascript"), "icons.js": ("site/icons.js", "text/javascript"),
          "app.css": ("site/app.css", "text/css"), "admin.css": ("admin_page/admin.css", "text/css"),
-         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "fanlist", "counters", "year", "check", "countries", "sheet", "happened", "wishes", "ideas", "team", "news", "feedback", "placelist", "game")}}
+         **{f"{n}.js": (f"admin_page/{n}.js", "text/javascript") for n in ("desk", "streams", "sound", "subtitles", "draw", "stops", "fanlist", "counters", "year", "spot", "check", "countries", "sheet", "happened", "wishes", "ideas", "team", "news", "feedback", "guests", "placelist", "game")}}
 TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png",
          ".pbf": "application/x-protobuf"}
 
@@ -818,6 +906,8 @@ class Handler(door.Handler):
             return lambda: d.placelist.list(query), False
         if name == "gamelist":
             return lambda: d.gamelist.list(query), False
+        if name == "guests":
+            return lambda: d.guestlist.list(query), False
         if name == "wishes":
             return lambda: d.wishlist.list(query), False
         if name in ("year", "month"):
@@ -827,15 +917,15 @@ class Handler(door.Handler):
 
     def post(self, name, asked):
         d = self.server.desk
-        do = {n: getattr(d, n) for n in ("fix", "checked", "forget", "everywhere", "cut", "leave", "propose", "told", "day", "place", "private",
+        do = {n: getattr(d, n) for n in ("fix", "checked", "forget", "everywhere", "cut", "leave", "propose", "told", "day", "way", "stops", "place", "private",
                                          "undo", "write", "settings")}.get(name)
         do = do or {"open": d.inbox.open, "accept": d.inbox.accept, "refuse": d.inbox.refuse}.get(name)
-        do = do or {n: getattr(d.streams_page, n) for n in ("put", "out", "about", "chapters", "moment")}.get(name)
+        do = do or {n: getattr(d.streams_page, n) for n in ("put", "out", "judge", "about", "chapters", "moment")}.get(name)
         do = do or {n: getattr(d.counting, n) for n in ("counter", "count", "challenge")}.get(name)
         do = do or {n: getattr(d.years, n) for n in ("pick", "word")}.get(name)
         do = do or {n: getattr(d.where, n) for n in ("rights", "goal", "own", "never", "nobody", "towns")}.get(name)
-        do = do or {"named": d.townless.named, "town": d.townless.put, "differ": d.differences.answer, "said": d.questions.said, "later": d.questions.later}.get(name)
-        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "place-kind": d.placelist.sort, "game-picture": d.gamelist.picture, "person": d.teamlist.person, "team-back": d.teamlist.back, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away, "heard": d.teamlist.feedback, "news-put": d.newslist.put}.get(name)
+        do = do or {"named": d.townless.named, "town": d.townless.put, "differ": d.differences.answer, "said": d.questions.said, "later": d.questions.later, "doubt": d.questions.doubt, "came": d.rides.came, "noride": d.rides.noride}.get(name)
+        do = do or {"wish": d.wishlist.wish, "nowish": d.wishlist.nowish, "fan-look": d.fanlist.look, "fan-take": d.fanlist.take, "idea": d.idealist.idea, "idea-done": d.idealist.done, "idea-pick": d.idealist.pick, "place-kind": d.placelist.sort, "game-picture": d.gamelist.picture, "person": d.teamlist.person, "team-back": d.teamlist.back, "guest": d.guestlist.guest, "guest-said": d.guestlist.said, "ask-server": d.teamlist.ask, "sent-away": d.teamlist.away, "heard": d.teamlist.feedback, "news-put": d.newslist.put}.get(name)
         do = do or {"tick": d.checklist.tick, "letread": d.happened.start, "noline": d.happened.refuse}.get(name)
         return do and (lambda: do(asked))
 

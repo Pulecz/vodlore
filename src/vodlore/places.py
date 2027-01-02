@@ -60,7 +60,7 @@ UZ VU VE VN YE ZM ZW""".split())     # the 193 members (D-102)
 @functools.cache
 def _shapes():
     """[(code, name, continent, rings, box)] of the packaged outlines; a shape without a
-    country code of its own (three of 242) has the code None."""
+    country code of its own (three of 243) has the code None."""
     data = json.loads((Path(__file__).resolve().parent / "countries.json").read_text("ascii"))
     return [(None if c["a2"] == "-99" else c["a2"], c["name"], c["continent"], c["rings"],
              (min(p[0] for r in c["rings"] for p in r), min(p[1] for r in c["rings"] for p in r),
@@ -76,7 +76,7 @@ AT_SEA = {"MV": "Asia", "MU": "Africa", "SC": "Africa", "SH": "Africa", "IO": "A
 
 @functools.cache
 def world():
-    """{code: (name, continent)}, 237 of them. A code with several shapes (Australia and two
+    """{code: (name, continent)}, 238 of them. A code with several shapes (Australia and two
     groups of its islands) is called after the largest."""
     best = {}
     for code, name, continent, rings, _ in _shapes():

@@ -7,7 +7,7 @@ with an "Undo", and every line it does not concern keeps its bytes.
 
 import datetime, hashlib, json, re
 
-from . import chapters, collections, edits, geo, moments, overrides, places, takeout
+from . import chapters, collections, edits, found, geo, moments, overrides, places, suggestions, takeout
 from .door import Refused
 from .fanmap import STREAM_RE
 from .report import EFF_DATE, EFF_TITLE, TODO_WHERE
@@ -49,6 +49,9 @@ class Streams:
                     "SELECT m.video_id, c.slug, COALESCE(c.title, c.slug), m.day, m.part FROM video_collections m JOIN collections c ON c.id=m.collection_id"):
                 of.setdefault(vid, []).append({"slug": slug, "title": title, "day": day, "part": part})
             follow = self.follow(conn)
+        for t in trips:
+            if b := self._found().get(t["slug"]):
+                t["found"] = {k: b.get(k) for k in ("from", "to", "checked")}
         return {"of": len(hits), "in": where, "trips": trips, "follow": follow and follow["slug"],
                 "list": [{"video": y, "title": t, "date": d, "dur": s, "hidden": bool(h), "in": of.get(vid, [])} for vid, y, t, d, s, h in hits[:most]]}
 
@@ -60,10 +63,34 @@ class Streams:
         for slug, title, first, last in conn.execute(
                 f"SELECT c.slug, COALESCE(c.title, c.slug), min({EFF_DATE}), max({EFF_DATE}) last FROM collections c "
                 "JOIN video_collections m ON m.collection_id=c.id JOIN videos ON videos.id=m.video_id "
-                "WHERE c.kind='trip' GROUP BY c.id HAVING last IS NOT NULL ORDER BY last DESC"):
+                "WHERE c.kind='trip' AND c.found=0 GROUP BY c.id HAVING last IS NOT NULL ORDER BY last DESC"):
             end = (datetime.date.fromisoformat(last) + datetime.timedelta(days=NEXT_DAYS)).isoformat()
             if n := sum(first <= d <= end for d in dates):
                 return {"slug": slug, "title": title, "n": n}
+
+    def _found(self):
+        """{slug: its block} of the trips that the program found (D-283); no file of a trip has that name."""
+        try:
+            return {b["slug"]: b for b in found.read(self.desk.root) if not b.get("no") and not (self.desk.root / _file(b["slug"])).exists()}
+        except found.Broken:
+            return {}                                # `check` and every index say so
+
+    def judge(self, asked):
+        """"It is right", with its name and days, or "no trip", about one that the program found."""
+        b = self._found().get(asked.get("trip"))
+        if not b:
+            raise Refused(404, "There is no such trip any more.")
+        try:
+            said = suggestions.parse(suggestions.filed("", "", [{"kind": "trip"} | {k: asked.get(k) for k in ("trip", "is", "title", "first", "last")}]))["changes"][0]
+        except suggestions.Broken:
+            raise Refused(422, "It needs a first and a last day, and a name of at most 120 letters.")
+        said["title"] = "" if said["title"] == found.title_of(b) else said["title"]
+        new = found.judged(b, said)
+        with self.desk.db() as conn:
+            if said["is"] and not found.members(conn, new):
+                raise Refused(422, "There is no stream on these days.")
+        item = self.desk.edits.make(f"Trip: {found.title_of(new)}" if said["is"] else f"No trip: {found.title_of(b)}", [("trip", str(found.FILE), [b], [new])])
+        return {"saved": item["id"], "note": self.desk.reread()}
 
     def put(self, asked):
         """Put streams into a trip or a tag, or into a new one with the name `title`."""
@@ -142,14 +169,17 @@ class Streams:
                 raise Refused(404, "no such stream")
             vid, title, date, yt_title, yt_date, dur, subs, removed, cuts, held = row
             slugs = [s for (s,) in conn.execute("SELECT c.slug FROM video_collections m JOIN collections c ON c.id=m.collection_id "
-                                                "WHERE m.video_id=? ORDER BY c.kind DESC, c.slug", (vid,))]
+                                                "WHERE m.video_id=? AND c.found=0 ORDER BY c.kind DESC, c.slug", (vid,))]
+            counted = [{"slug": s, "title": t, "day": day} for s, t, day in conn.execute("SELECT c.slug, COALESCE(c.title, c.slug), m.day FROM video_collections m JOIN collections c ON c.id=m.collection_id "
+                                                                                           "WHERE m.video_id=? AND c.found=1 ORDER BY c.slug", (vid,))]
             rows = conn.execute("SELECT t, title FROM chapters WHERE video_id=? ORDER BY t", (vid,)).fetchall()
             cfg = self.desk.cfg()
             waits = "places" if vid in geo.fresh(conn, geo.place_limit(cfg)) else "hotels" if held and vid in geo.fresh(conn, geo.hold_limit(cfg)) and vid not in geo.returns(conn) else "again" if held else ""
             points, who = self.desk.checklist.of(conn, vid), self.desk.checklist.last(conn)
             trips = [{"slug": s, "title": t} for s, t in conn.execute(f"SELECT c.slug, COALESCE(c.title, c.slug) FROM collections c LEFT JOIN video_collections m ON m.collection_id=c.id "
-                                                                      f"LEFT JOIN videos ON videos.id=m.video_id WHERE c.kind='trip' GROUP BY c.id ORDER BY max({EFF_DATE}) IS NULL, max({EFF_DATE}) DESC")]
-            spot, beside = self._where(conn, vid), self._beside(conn, vid)
+                                                                      f"LEFT JOIN videos ON videos.id=m.video_id WHERE c.kind='trip' AND c.found=0 GROUP BY c.id ORDER BY max({EFF_DATE}) IS NULL, max({EFF_DATE}) DESC")]
+            spot, beside, after = self._where(conn, vid), self._beside(conn, vid), self.desk.checklist.after(conn, yid)
+            (off,) = conn.execute("SELECT off_site FROM videos WHERE id=?", (vid,)).fetchone()
         own = self._own(yid)
         every = trips
         trips = []
@@ -163,6 +193,7 @@ class Streams:
                "moments": self._moments(yid)}
         mark = hashlib.sha1(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
         return out | {"mark": mark, "dur": dur, "removed": bool(removed), "words": subs == "fetched", "cuts": json.loads(cuts or "[]"), "waits": waits, "checklist": points, "who": who, "where": spot, "all_trips": every, **beside,
+                      "spot": None if off else self.desk.questions.question("one", yid), "next": after, "rides": self.desk.rides.of(yid), "found": counted, "world": [[c, n] for c, (n, _) in sorted(places.world().items(), key=lambda x: x[1][0])],
                       "pic": (self.desk.root / f"data/pictures/{yid}.jpg").is_file()}
 
     @staticmethod

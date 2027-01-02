@@ -31,6 +31,7 @@ def import_all(conn, root, missing=None):
     """Sync all collection tomls into collections/video_collections.
     Returns (n_collections, n_memberships, n_broken). The set `missing` gets the ids the
     archive does not have, so that a trip's places do not report them again."""
+    from . import found               # it reads the routes and the reports, which read this
     cdir = Path(root) / DIR
     files = sorted(cdir.glob("*.toml")) if cdir.is_dir() else []
     parsed, broken_slugs = {}, set()
@@ -46,19 +47,26 @@ def import_all(conn, root, missing=None):
         except _Broken as e:
             ui.warn(f"{DIR}/{f.name}: {e} - file SKIPPED, its collection keeps its previous state")
             broken_slugs.add(slug)
+    own = len(parsed)
+    try:
+        parsed |= _found(conn, root, parsed, broken_slugs)
+    except diary.Broken as e:
+        ui.warn(f"{found.FILE}: {e} - file SKIPPED, the trips of the last good file are kept")
+        broken_slugs |= {s for (s,) in conn.execute("SELECT slug FROM collections WHERE found>0")} - set(parsed)
 
     with conn:
         # upsert valid collections by slug; delete only slugs neither valid nor
         # broken (a broken file must NOT delete its collection)
         for slug, data in parsed.items():
             conn.execute(
-                """INSERT INTO collections (slug, title, kind, color, sort, marked_by)
-                   VALUES (?,?,?,?,?,?)
+                """INSERT INTO collections (slug, title, kind, color, sort, marked_by, found, ko, auto)
+                   VALUES (?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(slug) DO UPDATE SET title=excluded.title,
                      kind=excluded.kind, color=excluded.color, sort=excluded.sort,
-                     marked_by=excluded.marked_by""",
+                     marked_by=excluded.marked_by, found=excluded.found, ko=excluded.ko, auto=excluded.auto""",
                 (slug, data.get("title") or slug, data.get("kind", "tag"),
-                 data.get("color"), data.get("sort"), data.get("marked_by") or None))
+                 data.get("color"), data.get("sort"), data.get("marked_by") or None,
+                 data.get("found", 0), data.get("ko") or None, data.get("auto")))
         keep = list(parsed) + list(broken_slugs)
         gone = conn.execute(
             "SELECT id FROM collections WHERE slug NOT IN (%s)" % ",".join("?" * len(keep))
@@ -68,7 +76,7 @@ def import_all(conn, root, missing=None):
                          "(SELECT video_id FROM video_collections WHERE collection_id=?)",
                          (cid,))
             conn.execute("DELETE FROM video_collections WHERE collection_id=?", (cid,))
-            for table in ("geo_routes", "geo_pois", "geo_anchors", "geo_beds"):  # no orphaned geo
+            for table in ("geo_routes", "geo_ways", "geo_pois", "geo_anchors", "geo_beds"):  # no orphaned geo
                 conn.execute(f"DELETE FROM {table} WHERE collection_id=?", (cid,))
             conn.execute("DELETE FROM collections WHERE id=?", (cid,))
 
@@ -88,6 +96,9 @@ def import_all(conn, root, missing=None):
                 if row is None:
                     continue
                 new[(row[0], cid)] = (entry.get("day"), entry.get("part"))
+            conn.execute("DELETE FROM video_collections WHERE collection_id=?", (cid,))
+            if data.get("found"):
+                continue                      # it is made of streams that are there
             absent = absent_of(conn, data)
             if missing is not None:
                 missing.update(absent)
@@ -96,7 +107,6 @@ def import_all(conn, root, missing=None):
                 f"{twins} probably an older upload, because another video of the same day is there: "
                 f"delete the lines. " if twins else "")
                 + "`vodlore check` says more about each")
-            conn.execute("DELETE FROM video_collections WHERE collection_id=?", (cid,))
         conn.executemany(
             "INSERT INTO video_collections (video_id, collection_id, day, part) "
             "VALUES (?,?,?,?)", ((v, c, d, p) for (v, c), (d, p) in new.items()))
@@ -107,9 +117,24 @@ def import_all(conn, root, missing=None):
         conn.executemany("UPDATE videos SET export_dirty=1 WHERE id=?",
                          ((v,) for v in changed))
     if parsed or broken_slugs:
-        print(f"collections: {len(parsed)} file(s), {n_members} memberships"
+        print(f"collections: {own} file(s), " + (f"{len(parsed) - own} found trips, " if len(parsed) > own else "") + f"{n_members} memberships"
               + (f", {len(broken_slugs)} SKIPPED" if broken_slugs else ""))
     return len(parsed), n_members, len(broken_slugs)
+
+
+def _found(conn, root, files, broken):
+    """{slug: what a file of it would say} for the trips of found.toml (D-283). A file of the same name takes its
+    place, and a stream that somebody put into a trip is in no found one."""
+    from . import found, takeout
+    have = [b for b in found.read(root) if not b.get("no") and b["slug"] not in files and b["slug"] not in broken]
+    if not have:
+        return {}
+    ids = dict(conn.execute("SELECT youtube_id, id FROM videos"))
+    marked = {ids.get(e["youtube_id"]) for data in files.values() if data.get("kind") == "trip" for e in data.get("videos", [])}
+    blocked = takeout.blocked_of(conn)
+    return {b["slug"]: {"title": takeout.clean(found.title_of(b), blocked), "kind": "trip", "videos": mine, "found": 2 if b.get("checked") else 1,
+                        "ko": takeout.clean(b.get("ko"), blocked), "auto": None if b.get("title") else f"{b['country']} {b['from'][:7]}"}
+            for b in have if (mine := found.members(conn, b, marked))}
 
 
 def absent_of(conn, data):

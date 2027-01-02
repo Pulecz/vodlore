@@ -97,6 +97,7 @@ class Parsed:
         self.anchors = []  # (youtube_id, t, lat, lng, label)
         self.track = []    # (youtube_id, t, lat, lng)
         self.pins = []     # (youtube_id, t, lat, lng, name): moments of a fan's map (D-146)
+        self.ways = []     # a piece of way between two stops, or the stops of a day (D-278), only in HAND_LINES
 
 
 class _Begun(Exception):
@@ -232,6 +233,9 @@ def read_geojson(data, name):
             raise GeoError(f"{name}: feature {i} is not built as GeoJSON")
         fname = _short(props.get("name"))
         where = f"{name}: feature {i} {fname!r}"
+        if name == HAND_LINES and ("from" in props or "stops" in props):
+            out.ways.append(_way(props, geom.get("coordinates"), where))
+            continue
         kind, coords = geom.get("type"), geom.get("coordinates")
 
         def pos(c):  # GeoJSON is [lon, lat]
@@ -251,6 +255,40 @@ def read_geojson(data, name):
         else:
             ui.warn(f"{where}: geometry {kind!r} is neither a line nor a point - ignored")
     return out
+
+
+def _way(props, coords, where):
+    """A piece of way between two stops {"day", "from", "to", "by", "line"}, or the stops of a day {"day", "stops"}, checked."""
+    from . import ways                               # which reads the towns, and they read this module
+    day = props.get("day")
+    if isinstance(day, bool) or not isinstance(day, int):
+        raise GeoError(f"{where}: day is a whole number")
+
+    def pos(c):
+        if not isinstance(c, list) or len(c) != 2:
+            raise GeoError(f"{where}: position {c!r} is not [lon, lat]")
+        lat, lng = _pos(c[1], c[0], where)
+        return [lng, lat]
+    if "stops" not in props:
+        out = {"day": _whole_day(day, where), "from": pos(props["from"]), "to": pos(props.get("to"))}
+        if "by" in props:
+            if props["by"] not in (*ways.KINDS, ""):
+                raise GeoError(f"{where}: by is one of {', '.join(ways.KINDS)}, or \"\" for nobody knows")
+            out["by"] = props["by"]
+        if coords is not None:
+            if not isinstance(coords, list) or len(coords) < 2:
+                raise GeoError(f"{where}: a line needs two points")
+            out["line"] = [pos(c) for c in coords]
+        return out
+    if not isinstance(props["stops"], list) or len(props["stops"]) > ways.MOST:
+        raise GeoError(f"{where}: stops is a list of at most {ways.MOST}")
+    stops = []
+    for s in props["stops"]:
+        if not isinstance(s, dict) or not isinstance(s.get("name"), str) or not s["name"].strip() or not YID_RE.fullmatch(str(s.get("v"))) \
+                or isinstance(s.get("t"), bool) or not isinstance(s.get("t"), (int, float, type(None))):
+            raise GeoError(f"{where}: a stop has a name, at = [lon, lat], v = the id of its stream, and t = its second or null")
+        stops.append({"name": s["name"], "at": pos(s.get("at")), "v": s["v"], "t": s["t"], "from": "town" if s.get("from") == "town" else "hand"})
+    return {"day": _whole_day(day, where), "stops": stops}
 
 
 def _csv_rows(raw, name):
@@ -368,7 +406,7 @@ def read_trip(tdir, extra=()):
     files = {p.name: p for p in (trip_files(tdir) if tdir.is_dir() else [])}
     for p in extra:
         files[Path(p).name] = Path(p)
-    trip = {"routes": {}, "points": [], "anchors": [], "track": [], "lost": [], "pins": set(), "twice": 0, "told": {}}
+    trip = {"routes": {}, "points": [], "anchors": [], "track": [], "lost": [], "pins": set(), "twice": 0, "told": {}, "drawn": set(), "ways": {}}
     drawn, pinned, spots_of, long = {}, [], 0, 0
     for fname in sorted(files):
         parsed = read_file(files[fname])
@@ -382,6 +420,12 @@ def read_trip(tdir, extra=()):
             parsed.points = [(n, *fanmap.true_place(*p)) for n, *p in parsed.points]
             parsed.pins = [(y, t, *fanmap.true_place(lat, lng), n) for y, t, lat, lng, n in parsed.pins]
         pinned += parsed.pins
+        for w in parsed.ways:
+            of = trip["ways"].setdefault(w["day"], {})
+            if "stops" in w:
+                of["stops"] = w["stops"]
+            else:
+                of.setdefault("legs", []).append({k: v for k, v in w.items() if k != "day"})
         for lname, pts in parsed.lines:
             where = f"{fname}: line {lname!r}"
             if len(pts) < 2:
@@ -421,6 +465,7 @@ def read_trip(tdir, extra=()):
         trip["anchors"].append(pin)
         trip["pins"].add(pin[:2])
     trip["routes"] |= drawn
+    trip["drawn"] = set(drawn)
     _places_by_hand(trip, read_hand(tdir))
     return trip
 
@@ -517,6 +562,8 @@ def _fingerprint(trip, resolved, beds):
     said = [sorted(trip["routes"].items()), trip["points"], trip["anchors"], trip["track"], sorted(resolved)]
     if trip["pins"] or beds:                         # a trip without them keeps the print it had
         said += [sorted(trip["pins"]), sorted(beds.items())]
+    if trip.get("drawn") or trip.get("ways"):
+        said += [sorted(trip["drawn"]), sorted(trip["ways"].items())]
     data = json.dumps(said, separators=(",", ":"))
     return hashlib.sha1(data.encode()).hexdigest()
 
@@ -524,7 +571,7 @@ def _fingerprint(trip, resolved, beds):
 # --- import into the DB (every index / update / export) -------------------------------
 
 def _clear(conn, cid):
-    for table in ("geo_routes", "geo_pois", "geo_anchors", "geo_beds"):
+    for table in ("geo_routes", "geo_ways", "geo_pois", "geo_anchors", "geo_beds"):
         conn.execute(f"DELETE FROM {table} WHERE collection_id=?", (cid,))
     conn.execute("UPDATE collections SET has_geo=0, geo_sha1=NULL WHERE id=?", (cid,))
 
@@ -579,9 +626,11 @@ def import_all(conn, root, told=()):
         if old != sha:  # same print: the rows already say this; no rewrite every cron tick
             with conn:
                 _clear(conn, cid)
-                conn.executemany("INSERT INTO geo_routes (collection_id, day, geojson, ends) "
-                                 "VALUES (?,?,?,?)", ((cid, d, *_route_row(ls))
-                                                      for d, ls in trip["routes"].items()))
+                conn.executemany("INSERT INTO geo_routes (collection_id, day, geojson, ends, hand) "
+                                 "VALUES (?,?,?,?,?)", ((cid, d, *_route_row(ls), int(d in trip["drawn"]))
+                                                        for d, ls in trip["routes"].items()))
+                conn.executemany("INSERT INTO geo_ways (collection_id, day, hand) VALUES (?,?,?)",
+                                 ((cid, d, json.dumps(w, ensure_ascii=False)) for d, w in trip["ways"].items()))
                 conn.executemany("INSERT INTO geo_pois (collection_id, seq, name, lat, lng) "
                                  "VALUES (?,?,?,?,?)",
                                  ((cid, i, *p) for i, p in enumerate(trip["points"])))
@@ -763,7 +812,6 @@ def _cumdist(coords):
     return cum
 
 
-BOW_FROM_KM, BOW, BOW_PARTS = 45, 0.07, 16      # a leg between two pins this long is bowed by this share of it
 ROUTE_ERROR_M = 5  # a drawn route stays this close to the source line (D-063)
 CHUNK = 64  # segments per bounding box in a Spine
 
@@ -1076,23 +1124,27 @@ def export_pending(conn, site_dir, limit=None, hide=True):
 
 def build(conn, limit=None, hide=True, only=None):
     """{collection_id: {"slug", "rev", "partial", "routes", "markers", "track", "bbox",
-    "spines", "lines", "guess", "fan"}} for every trip with geo that may show something (the
-    last four are for trips.py, not files). Moments of videos off the site are left out, as everywhere in the
+    "spines", "lines", "stops", "fan"}} for every trip with geo, or with towns, that may show
+    something (the last four are for trips.py, not files; `stops` = ways.read, D-278). Moments of videos off the site are left out, as everywhere in the
     export; so are days and places newer than `limit` (D-107) and moments inside a cut.
 
     `hide` (D-123): True leaves out nights and private places, False only private ones; None
     is the whole truth, for a command that writes nothing to the site. It happens here, so
     every file made from the result agrees. `only`: one trip."""
+    from . import ways                               # which reads the towns, and they read this module
     out = {}
     zones = nights.Zones(conn, nights=bool(hide), private=hide is not None)
-    trips = [t for t in conn.execute("SELECT id, slug, geo_sha1, marked_by FROM collections WHERE kind='trip' "
-                                     "AND has_geo=1 ORDER BY id").fetchall() if only in (None, t[0])]
+    trips = [t for t in conn.execute("SELECT id, slug, geo_sha1, marked_by FROM collections WHERE kind='trip' AND (has_geo=1 OR id IN "
+                                     "(SELECT collection_id FROM video_collections JOIN towns USING (video_id) WHERE day IS NOT NULL)) ORDER BY id").fetchall()
+             if only in (None, t[0])]
+    shut = takeout.shut_towns(conn) if hide is not None else lambda *_: None
     waiting, blocked = fresh(conn, limit), takeout.blocked_of(conn)
-    visible, cuts = set(), {}
+    visible, cuts, asked = set(), {}, {}
     for vid, c, held in conn.execute("SELECT id, cuts, held FROM videos WHERE off_site=0"):
         if vid not in waiting:
             visible.add(vid)
             cuts[vid] = json.loads(takeout.spans(c, held) or "[]")
+            asked[vid] = json.loads(takeout.spans(c, None) or "[]")
     for cid, slug, sha, by in trips:
         days = {d: json.loads(zlib.decompress(b))["coordinates"] for d, b in conn.execute(
             "SELECT day, geojson FROM geo_routes WHERE collection_id=? ORDER BY day", (cid,))}
@@ -1182,11 +1234,38 @@ def build(conn, limit=None, hide=True, only=None):
         if hide:                                     # a chapter tied some to a day's first half hour
             markers = [mk for mk in markers if not _tells(zones, hide, beds, mk["name"], mk["lat"], mk["lng"], mk["m"], asleep)]
 
-        pinned = _pinned(conn, cid, markers)
-        guess = _guess(members, pinned, full)
-        routes["features"] += [{"type": "Feature", "properties": {"day": d, "guess": 1}, "geometry": {
-            "type": "MultiLineString", "coordinates": [[[round(x, 5), round(y, 5)] for x, y in guess_line(way)[0]]]}}
-            for d, way in guess.items()]
+        pinned = {(vid, t) for vid, t, _ in _pins(conn, cid, markers)}
+
+        def may(s):
+            """Whether a stop shows: a pin when its place does, a town where the site names it, one of the desk like any place."""
+            at = (s["at"][1], s["at"][0])
+            if s["v"] not in visible:
+                return False
+            if s["t"] is not None and takeout.in_cut(s["t"], cuts[s["v"]]):
+                if s["from"] != "town":
+                    return False
+                s["t"] = None                        # the town is on the site, the minute that names it is not
+            if s["from"] == "pin":
+                return (s["v"], s["t"]) in pinned
+            return not shut(s["name"], *at) if s["from"] == "town" else not _tells(zones, hide, beds, s["name"], *at, [(s["v"], s["t"] or 0)], asleep)
+        stops, _ = ways.read(conn, cid, may, lambda v, t: v in visible and not takeout.in_cut(t, asked[v]))      # "by train" names no hotel
+        for s in stops:
+            s["name"] = takeout.clean(s["name"], blocked)
+            if (line := s.get("came", {}).get("line")) and zones.all:      # a piece near a night is cut like any line
+                s["came"]["line"] = [[p[:2] for p in part] for part in zones.cut(line, f"{cid} {s['day']} {s['v']} {s['t']}")]
+            elif line:
+                s["came"]["line"] = [line]
+        drawn = {}
+        for s in stops:
+            if line := s.get("came", {}).get("line"):
+                drawn.setdefault(s["day"], []).extend(line)
+        routes["features"] += [{"type": "Feature", "properties": {"day": d}, "geometry": {"type": "MultiLineString", "coordinates": [
+            [[round(x, 5), round(y, 5)] for x, y in (line[i] for i in thin(line, tol))] for line in lines]}} for d, lines in drawn.items()]
+        townlike = {}
+        for s in stops:                              # a town is a dot of the map like a place, with the streams that were there
+            if s["from"] == "town":
+                townlike.setdefault((s["name"], *s["at"]), []).append([s["v"], s["t"] or 0])
+        markers += [{"name": n, "lat": lat, "lng": lng, "m": sorted(m), "town": 1} for (n, lng, lat), m in townlike.items()]
 
         track, skipped = {}, 0
         for vid, t, lat, lng in conn.execute(
@@ -1208,24 +1287,22 @@ def build(conn, limit=None, hide=True, only=None):
             ui.warn(f"geo: {slug}: {skipped} track point(s) belong to a video with no day "
                     f"route in this trip - left out of track.json")
 
-        if (partial or zones.all or hide) and not (days or markers or track):
+        if (partial or zones.all or hide or not sha) and not (days or markers or track):
             continue
         for mk in markers:
             mk["name"] = takeout.clean(mk["name"], blocked)
         pts = ([p for lines in days.values() for line in lines for p in line]
-               + [[mk["lng"], mk["lat"]] for mk in markers] + [p for way in guess.values() for p in guess_line(way)[0]])
+               + [[mk["lng"], mk["lat"]] for mk in markers] + [p for lines in drawn.values() for line in lines for p in line])
         bbox = ([min(p[0] for p in pts), min(p[1] for p in pts),
                  max(p[0] for p in pts), max(p[1] for p in pts)] if pts else None)
-        out[cid] = {"slug": slug, "rev": _rev(sha, shown, partial, zones.rev()), "partial": partial, "routes": routes,
+        # what the stops say is no part of the trip's own files: towns, chapters, and what a person wrote
+        mark = json.dumps([[s["day"], s["name"], s["at"], s["v"], s["t"], s.get("came")] for s in stops], sort_keys=True) if stops else ""
+        rev = _rev(sha or hashlib.sha1(slug.encode()).hexdigest(), shown, partial, zones.rev() + mark)
+        out[cid] = {"slug": slug, "rev": rev, "partial": partial, "routes": routes,
                     "markers": markers, "track": track, "bbox": bbox, "spines": spines, "lines": days, "km": true_km,
-                    "guess": guess, "fan": (by or True) if pinned else None,      # a name only when that person said yes
+                    "stops": stops, "fan": (by or True) if pinned else None,      # a name only when that person said yes
                     "cut": bool(hide)}                      # the page says that nights are missing, never that a home is
     return out
-
-
-def _pinned(conn, cid, markers):
-    """[(video, second, lng, lat)] of the pins of a fan's map that show."""
-    return [(vid, t, mk["lng"], mk["lat"]) for vid, t, mk in _pins(conn, cid, markers)]
 
 
 def _pins(conn, cid, markers):
@@ -1239,35 +1316,6 @@ def pins(conn, hide=True):
     trips = conn.execute("SELECT DISTINCT collection_id FROM geo_anchors WHERE pin=1").fetchall()
     return [(vid, t, mk["name"]) for (cid,) in trips
             for vid, t, mk in _pins(conn, cid, build(conn, None, hide, only=cid).get(cid, {"markers": ()})["markers"])]
-
-
-def _guess(members, pinned, routed):
-    """{day: its pins in the order of the stream}, for the days that have no route (D-146). Made
-    from what shows, so that no line leads to a place that was left out."""
-    place = {vid: (day, n) for n, (vid, day, _) in enumerate(members)}
-    out = {}
-    for pin in sorted(pinned, key=lambda p: (place.get(p[0], (None, 0))[1], p[1])):
-        day = place.get(pin[0], (None, 0))[0]
-        if day is not None and day not in routed:
-            out.setdefault(day, []).append(pin)
-    return dict(sorted(out.items()))
-
-
-def guess_line(way):
-    """(the [lon, lat] corners of a day's pins, which corner each pin is). At least two corners: one
-    place alone is a line without a length. A long leg is bowed to its right, or the flight
-    back would lie on the flight there, and two dashed lines over each other look like a road."""
-    line, at = [], []
-    for _, _, lng, lat in way:
-        if line:
-            (x, y), wide = line[-1], math.cos(math.radians((line[-1][1] + lat) / 2))
-            east, north = (lng - x) * wide, lat - y
-            if math.hypot(east, north) * 111.2 > BOW_FROM_KM:
-                line += [[x + (lng - x) * k / BOW_PARTS + north / wide * b, y + (lat - y) * k / BOW_PARTS - east * b]
-                         for k in range(1, BOW_PARTS) for b in [4 * BOW * k / BOW_PARTS * (1 - k / BOW_PARTS)]]
-        at.append(len(line))
-        line.append([lng, lat])
-    return line if len(line) > 1 else line * 2, at
 
 
 def _edges(conn, members):

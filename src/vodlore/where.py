@@ -129,7 +129,7 @@ class Where:
             speak = self._speak(conn, s["videos"], s["code"], read, LINES)
             if not s["clear"] and others:
                 speak += self._speak(conn, s["videos"], others[0], read, AGAINST)
-            there = self._looker(conn, found)(s["videos"])
+            there = self._looker(conn, found, closely=True)(s["videos"])
         pictures = self.desk.root / "data/pictures"
 
         def stream(vid):
@@ -175,10 +175,12 @@ class Where:
 
     # --- towns ------------------------------------------------------------------------------------
 
-    def _looker(self, conn, found, vids=(), code=None):
-        """-> f(video ids): their [{name, code, at, videos, sure, noted, t, text, by}] in the order of the visits:
+    def _looker(self, conn, found, vids=(), code=None, closely=False):
+        """-> f(video ids): their [{name, code, at, videos, sure, noted, line}] in the order of the visits:
         what somebody noted, and for streams whose towns nobody checked what is proposed. What that needs is
-        read here, once. `code`: as if `vids` had been in that country."""
+        read here, once. `code`: as if `vids` had been in that country. `closely`: with all that a person wants to
+        know before the press, `why` it is there, how `far` from where the streamer was before, and the other
+        places with the `same` name (D-280)."""
         codes = {vid: [s["code"]] for s in found for vid in s["videos"] if s["code"]}
         noted = {}
         for vid, c in conn.execute("SELECT video_id, country FROM visits WHERE kind='stream' ORDER BY country"):
@@ -190,8 +192,9 @@ class Where:
         for vid, y, d in conn.execute(f"SELECT id, youtube_id, {EFF_DATE} FROM videos"):
             yid[vid], date[vid] = y, d
         held, finder, shut = checks.holding(conn, "towns"), towns.Finder(conn, codes), takeout.shut_towns(conn)
+        known = towns.Known(conn) if closely else None
 
-        def add(out, vid, c, town, line, sure, noted):
+        def add(out, vid, c, town, line, sure, noted, source=""):
             t = out.setdefault((c, *town), {"name": town[0], "code": c, "country": _name(c), "at": list(town[1:]), "videos": [], "sure": False, "noted": False, "best": -1})
             if why := shut(*town):
                 t["shut"] = why
@@ -199,14 +202,23 @@ class Where:
             t["sure"], t["noted"] = t["sure"] or sure, t["noted"] or noted
             if line and line[0] > t["best"]:
                 t["best"], t["line"] = line[0], {"video": yid[vid], "date": date[vid], "t": line[1], "text": line[2], "by": line[3]}
+            if closely and len(t["videos"]) == 1:
+                t["why"], t["far"] = [], known.far(vid, town[1:])
+                if same := known.same(vid, c, *town):
+                    t["same"] = same
+                if km := known.jump(vid, town[1:]):
+                    t["jump"] = km
+                if noted:
+                    t["why"].append({"by": "list"} if source == compare.SOURCE else {"by": "hand"} | ({"who": held[vid][1], "day": held[vid][0]} if vid in held else {}))
+                t["why"] += [w | {"video": yid[vid]} for w in finder.says(vid, c, town[0])]
 
         def of(vids):
             out = {}
             for vid in vids:
                 have = set()
-                for c, name, lat, lon in conn.execute("SELECT country, name, lat, lon FROM towns WHERE video_id=? ORDER BY name", (vid,)):
+                for c, name, lat, lon, source in conn.execute("SELECT country, name, lat, lon, source FROM towns WHERE video_id=? ORDER BY name", (vid,)):
                     if not code or c == code:
-                        add(out, vid, c, (name, lat, lon), None, True, True)
+                        add(out, vid, c, (name, lat, lon), None, True, True, source)
                         have.add((c, name))
                 for points, c, town, source in finder.of(vid) if vid not in held else ():
                     if (c, town.name) not in have:
@@ -232,7 +244,7 @@ class Where:
         with self.desk.db() as conn:
             ids = dict(conn.execute("SELECT youtube_id, id FROM videos"))
             vids = [ids[y] for y in yids if y in ids]
-            return {"towns": self._looker(conn, self._stays(conn), vids, code)(vids)}
+            return {"towns": self._looker(conn, self._stays(conn), vids, code, closely=True)(vids)}
 
     # --- what a press writes ---------------------------------------------------------------------
 

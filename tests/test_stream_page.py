@@ -164,7 +164,7 @@ def test_a_corrected_line_can_be_put_back(page, stream_site):  # noqa: F811
     assert "Corrected by the team. The captions had: goat" in line.text_content()
     line.get_by_role("button", name="Put it back").click()
     assert page.get_by_label("What was said").input_value() == "goat"
-    page.get_by_role("button", name="Keep this suggestion").click()
+    page.get_by_role("button", name="Put it in my list").click()
     page.get_by_text("Suggested").wait_for()
     (c,) = page.evaluate("suggestions().list")
     assert {k: c[k] for k in ("kind", "video", "t", "was", "now")} == {"kind": "subtitle", "video": A, "t": 60, "was": "boat", "now": "goat"}

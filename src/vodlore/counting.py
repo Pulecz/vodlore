@@ -60,7 +60,7 @@ class Counting:
 
     def _challenges(self, names):
         _, text = self._read(recap)
-        return [{**b, "status": b.get("status", "open"), "in": names.get(b["trip"], b["trip"]), "ref": b} for b in edits.KINDS["challenge"].entries(text)]
+        return [{**b, "status": b.get("status", "open"), "trip": b.get("trip", ""), "in": names.get(b.get("trip"), b.get("trip", "no trip")), "ref": b} for b in edits.KINDS["challenge"].entries(text)]
 
     @staticmethod
     def _streams(conn, slug=None):
@@ -232,19 +232,20 @@ class Counting:
         trip, title, status = asked.get("trip"), _line_of(asked.get("title")), asked.get("status")
         if status not in recap.STATUS:
             raise Refused(422, "Done, failed or not finished?", "challenge-status")
-        new = {"trip": trip, "title": title, "status": status}
+        new = ({"trip": trip} if trip else {}) | {"title": title, "status": status}
         have, of = (_amount(asked.get(k), f"challenge-{k}") for k in ("have", "of"))
-        if (have is None) != (of is None) or of == 0:
-            raise Refused(422, "A bar needs both numbers, and the second one more than 0. Leave both empty for none.", "challenge-of" if of in (None, 0) else "challenge-have")
-        if of is not None:
-            new |= {"have": have, "of": of}
-            if unit := _text(asked.get("unit"), 40, "challenge-unit"):
-                new["unit"] = unit
+        unit = _text(asked.get("unit"), 40, "challenge-unit")
+        if of == 0:
+            raise Refused(422, "\"Out of how many\" is more than 0.", "challenge-of")
+        if of is None and (have is not None or unit):
+            raise Refused(422, "Out of how many? Or leave all three empty.", "challenge-of")
+        if of is not None:                      # only how many: nothing of it yet, or all of it
+            new |= {"have": have if have is not None else of if status == "done" else 0, "of": of} | ({"unit": unit} if unit else {})
         if note := _text(asked.get("note"), 300, "challenge-note"):
             new["note"] = note
         with self.desk.db() as conn:
             row = conn.execute("SELECT id FROM collections WHERE slug=?", (trip,)).fetchone()
-            if not row:
+            if not row and trip != "":
                 raise Refused(422, "Choose the trip it belongs to.", "challenge-trip")
             if link := asked.get("link"):
                 try:
@@ -252,9 +253,9 @@ class Counting:
                 except ValueError as e:
                     raise Refused(422, f"{str(e)[:1].upper()}{str(e)[1:]}.", "challenge-link")
                 stream = conn.execute("SELECT duration, cuts, EXISTS (SELECT 1 FROM video_collections m WHERE m.video_id=v.id AND m.collection_id=?) "
-                                      "FROM videos v WHERE youtube_id=?", (row[0], yid)).fetchone()
-                if not stream or not stream[2]:
-                    raise Refused(422, "This stream is not part of the trip.", "challenge-link")
+                                      "FROM videos v WHERE youtube_id=?", (row and row[0], yid)).fetchone()
+                if not stream or row and not stream[2]:
+                    raise Refused(422, "This stream is not part of the trip." if row else "There is no such stream in the archive.", "challenge-link")
                 if stream[0] and t >= stream[0]:
                     raise Refused(422, f"The stream is only {moments.clock(stream[0])} long.", "challenge-link")
                 if takeout.in_cut(t, json.loads(stream[1] or "[]")):

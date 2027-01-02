@@ -47,7 +47,7 @@ def test_a_country_nobody_goes_to_is_in_no_list(arch):
     root = arch[0]
     said = told(arch)
     codes = [r[0] for r in said["countries"]]
-    assert "KP" not in codes and len(codes) == 236 and said["of"] == [237, 193], "what there is does not change"
+    assert "KP" not in codes and len(codes) == 237 and said["of"] == [238, 193], "what there is does not change"
     assert not (root / "site/data/country/KP.json").exists() and (root / "site/data/country/GE.json").exists()
     by = {f["properties"]["n"]: f["properties"]["c"] for f in json.loads((root / "site/data/countries.geojson").read_text())["features"]}
     assert by["North Korea"] == "" and by["South Korea"] == "KR"
@@ -156,7 +156,7 @@ def test_the_small_map_on_the_first_page(page, arch, width):  # noqa: F811
         goto(page, site, "index.html")
         box = page.locator("#the-way")
         box.wait_for()
-        assert box.locator("b").inner_text() == "2" and box.locator(".way-line > span").first.inner_text() == "of 10 countries visited"
+        assert box.locator("b").inner_text() == "2" and box.locator(".way-line > span").first.inner_text() == "of 10 countries, the goal"
         on = page.evaluate("fetch('data/world.json').then((r) => r.json())")
         assert box.locator(".way-map .been").count() == 2 and box.locator(".way-map path").count() == len(on["land"])
         place, ask = box.bounding_box(), page.locator("#ask").bounding_box()

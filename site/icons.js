@@ -3,8 +3,12 @@
 "use strict";
 
 const ICONS = {
+  bike: '<circle cx="5.5" cy="16" r="3.5"/><circle cx="18.5" cy="16" r="3.5"/><path d="M5.5 16L9 8.5h6.5l3 7.5M9 8.5l3.5 7.5h-7M12.5 16l3-7.5M14.5 6h2M7.5 6.5h3"/>',
+  boat: '<path d="M3 14.5h18L18 19.5H6zM6.5 14.5V10h11v4.5M12 10V4.5M9 7h6"/>',
   bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/>',
   calendar: '<path d="M4 6h16v14H4zM4 10.5h16M8.5 3.5V8M15.5 3.5V8"/>',
+  bus: '<path d="M4 5h16v12H4zM4 11.5h16M12 5v6.5M7.5 14.3h.01M16.5 14.3h.01M7 17v2.5M17 17v2.5"/>',
+  car: '<path d="M3 17v-4.5h18V17zM5 12.5l2-5.5h10l2 5.5M6.5 14.8h.01M17.5 14.8h.01M5.5 17v2.5M18.5 17v2.5"/>',
   chart: '<path d="M4 20h16M7 20v-7M12 20V5M17 20v-10"/>',
   check: '<path d="M4.5 12.5l5 5L19.5 7"/>',
   copy: '<path d="M8 8h12v12H8zM16 8V4H4v12h4"/>',
@@ -13,20 +17,24 @@ const ICONS = {
   film: '<path d="M3 4h18v16H3zM7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
   filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
   flag: '<path d="M5.5 21V4h13l-2.5 4.5 2.5 4.5h-13"/>',
+  foot: '<circle cx="13" cy="4.5" r="1.8"/><path d="M12.5 8.5l-1 6.5 3.5 6M11.5 15l-3 6M12.5 8.5L8.5 11v3.5M12.5 8.5l3 3.5 3 .5"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17"/>',
   image: '<path d="M3 4h18v16H3zM8.5 9.5h.01M21 16l-5-5-9 9"/>',
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.5v.2"/>',
   list: '<path d="M5 6h.01M5 12h.01M5 18h.01M9 6h11M9 12h11M9 18h11"/>',
   mark: '<path d="M6.5 3.5h11V20L12 15.5 6.5 20z"/>',
   people: '<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c0-4 3-5.5 6.5-5.5s6.5 1.5 6.5 5.5M15.5 5.3a3.4 3.4 0 0 1 0 6.4M17.5 14.8c2.5.7 4 2.2 4 5.2"/>',
+  plane: '<path d="M21 15.5v-2L13.5 9V4.5a1.5 1.5 0 0 0-3 0V9L3 13.5v2l7.5-2.3V18l-2 1.5V21l3.5-1 3.5 1v-1.5l-2-1.5v-4.8z"/>',
   play: '<path d="M7 4.5l12.5 7.5L7 19.5z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   route: '<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/>',
+  scooter: '<circle cx="6" cy="17.5" r="2.5"/><circle cx="18" cy="17.5" r="2.5"/><path d="M14 5h3l1 10M8.5 17.5h5.5c0-3.5 1.5-5 3.600-5.5M4 11.5h6l1 6"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/>',
   send: '<path d="M20.5 3.5L3.5 10.5l6.5 3 3 6.5zM20.5 3.5L10 13.5"/>',
   speech: '<path d="M4 5h16v11h-8.5L7 20v-4H4zM8 9h8M8 12h5"/>',
   star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9-5.3-2.9-5.3 2.9 1.1-5.9L3.5 9.7l5.9-.8z"/>',
   swap: '<path d="M8 20V4.5M4.5 8L8 4.5 11.5 8M16 4v15.5M12.5 16l3.5 3.5 3.5-3.5"/>',
+  train: '<path d="M6 4h12v11.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zM6 10.5h12M9 14h.01M15 14h.01M9 17.5L6.5 21M15 17.5l2.5 3.5"/>',
   again: '<path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 3.5v4h-4"/>',
 };
 

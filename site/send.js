@@ -5,6 +5,8 @@
 "use strict";
 
 const ANSWER_IN = 8000, IDEA_LONG = { name: 80, what: 300 }, IDEA_LINKS = 5, REPORT_LONG = 200;
+const FOR_THE_SITE = "XX";      // in the place of a country: an idea for the site itself (D-265)
+const PICKS = [["yes", word("Yes, do it")], ["later", word("Later")], ["no", word("No")]];     // what the streamer says to one
 const LOGIN_WORDS = {
   again: word("The login did not work. Begin again."),
   server: word("You are not on the Discord server of this site, so you can not send anything."),
@@ -12,7 +14,7 @@ const LOGIN_WORDS = {
 };
 // What the program answers, so that the page can say it in its language.
 const ANSWERS = [word("That is enough for today. Thank you."), word("Too much waits already. Try again in a few days."), word("This idea is not there any more."), word("This country takes no ideas."),
-  word("Too many at once. Try again."), word("Log in first."), word("Only the team sees this."), word("It is in the archive already, or a day has passed."), word("Something went wrong here. Try again later."),
+  word("Too many at once. Try again."), word("Log in first."), word("Only the team sees this."), word("Only the streamer picks."), word("It is in the archive already, or a day has passed."), word("Something went wrong here. Try again later."),
   word("This site takes no feedback."), word("The calculation of your browser did not fit. Try again."), word("There is no more room for feedback without a login. Log in with Discord, then it goes through."), word("It is not there any more.")];
 
 class NotNow extends Error {}
@@ -22,7 +24,7 @@ async function askTeam(what, body, proof) {
   let r, said;
   try {
     r = await fetch(`send/${what}`, { signal: AbortSignal.timeout(ANSWER_IN), ...(body ? { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body), headers: proof ? { "X-Proof": proof } : {} } : {}) });
-    said = r.status === 429 ? { error: "Too many at once. Try again." } : await r.json();          // that one comes from the web server, as a page
+    said = r.status === 429 && !/json/.test(r.headers.get("content-type")) ? { error: "Too many at once. Try again." } : await r.json();      // from the web server, as a page; the program says itself that a day is full
   } catch (_) {
     throw new NotNow(say("There is no answer now. Try again later."));
   }
@@ -56,9 +58,10 @@ function loginFailed() {
   const q = new URLSearchParams(location.search), why = LOGIN_WORDS[q.get("login")];
   q.delete("login");
   history.replaceState(null, "", `${location.pathname}${q.size ? `?${q}` : ""}${location.hash}`);
-  afterLogin();
+  const then = afterLogin();
   if (!why) return;
   const box = elem("p", "panel login-failed", say(why));
+  if (then && then.send) box.append(` ${say("It is not sent, and it is in your list:")} `, pageLink("words.html#suggestions", say("My suggestions")));
   box.setAttribute("role", "alert");
   underHeader(box);
 }
@@ -105,8 +108,9 @@ function whoLine(who, told) {
 // name, text and links of an idea, with what is there already -> {fields, read}. read() is the idea, or null
 // when something is wrong, which is said then.
 function ideaFields(idea, told) {
-  const fields = elem("div", "change-fields"), inputs = {};
-  for (const [key, text] of [["name", say("What is it called?")], ["what", say("Why is it fun to watch? One or two sentences")], ["links", say("Links, one in a line: Wikipedia, a video, a map")]]) {
+  const fields = elem("div", "change-fields"), inputs = {}, site = idea.country === FOR_THE_SITE;
+  for (const [key, text] of [["name", say("What is it called?")], ["what", say(site ? "What would it do, and who would like it? One or two sentences" : "Why is it fun to watch? One or two sentences")],
+    ["links", say(site ? "Links, one in a line. May stay empty" : "Links, one in a line: Wikipedia, a video, a map")]]) {
     const label = elem("label", "", text), input = elem(key === "name" ? "input" : "textarea");
     if (key === "name") Object.assign(input, { type: "text", autocomplete: "off" });
     else input.rows = 2;
@@ -139,8 +143,8 @@ function canOpen(x) {
 
 const oneLineOf = (text) => text.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (/\s/.test(c) ? " " : c === "\u200d" || c === "\u200c" ? c : "")).replace(/\s+/g, " ").trim();
 
-// The ideas of one country: `own` are those of the page, `draw(ideas, more)` writes them, and more(idea) are the
-// buttons below each.
+// The ideas of one country, or those for the site: `own` are those of the page, `draw(ideas, more, who)` writes them, and
+// more(idea) are the buttons below each. `who` is the reader after a login, with `picks` for the streamer.
 async function mountSending(box, code, own, draw) {
   const tools = elem("div", "sending"), told = toldLine(), then = afterLogin(), asked = location.hash === "#have-idea";
   let who = null, said = null, form = null;
@@ -168,8 +172,8 @@ async function mountSending(box, code, own, draw) {
     }
   };
 
-  function wantButton(i) {
-    const b = asking("", told, async () => {
+  function wantButton(i, near) {
+    const b = asking("", near, async () => {
       if (!who) return toLogin({ want: i.id });
       const on = !(i.id in who.wants), { want } = await send("want", { id: i.id, on });
       said.wants[i.id] = want;
@@ -185,6 +189,27 @@ async function mountSending(box, code, own, draw) {
     };
     write();
     return b;
+  }
+
+  // What the streamer says to an idea for the site; the same press again takes it back.
+  function pickButtons(i, near) {
+    const group = elem("div", "picks");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", say("Your answer to {name}", { name: i.name }));
+    group.append(...PICKS.map(([is, text]) => {
+      const b = asking(say(text), near, async () => {
+        const pick = i.pick === is ? "" : is;
+        await send("pick", { id: i.id, pick });
+        said.picks = { ...said.picks, [i.id]: pick };
+        show();
+        const again = [...document.querySelectorAll(".picks button")].find((x) => x.dataset.of === `${i.id} ${is}`);
+        if (again) again.focus();
+      }, "pill");
+      b.dataset.of = `${i.id} ${is}`;
+      b.setAttribute("aria-pressed", String(i.pick === is));
+      return b;
+    }));
+    return group;
   }
 
   function reportButton(i) {
@@ -219,8 +244,11 @@ async function mountSending(box, code, own, draw) {
 
   function show() {
     const gone = new Set(said.gone), there = new Set(own.map((i) => i.id));
-    const some = [...own.filter((i) => !gone.has(i.id)), ...(said.ideas[code] || []).filter((i) => !there.has(i.id))].map((i) => ({ ...i, want: said.wants[i.id] || 0 }));
-    draw(some.sort((a, b) => Boolean(a.done) - Boolean(b.done) || b.want - a.want), (i) => (i.done ? [] : [wantButton(i), reportButton(i)]));
+    const some = [...own.filter((i) => !gone.has(i.id)), ...(said.ideas[code] || []).filter((i) => !there.has(i.id))].map((i) => ({ ...i, want: said.wants[i.id] || 0, pick: (said.picks || {})[i.id] ?? i.pick ?? "" }));
+    draw(some.sort((a, b) => Boolean(a.done) - Boolean(b.done) || b.want - a.want), (i) => {
+      const near = toldLine();
+      return i.done ? [] : [wantButton(i, near), who && who.picks && code === FOR_THE_SITE && pickButtons(i, near), reportButton(i), near].filter(Boolean);
+    }, who);
     const mine = who ? who.waiting.filter((i) => i.country === code) : [], waits = elem("ul", "waits");
     waits.append(...mine.map((i) => { const li = elem("li"); li.append(elem("b", "", i.name), " ", elem("span", "side-meta", say("waits for the team; only you see it"))); return li; }));
     const open = press(say("I have an idea"), () => {
@@ -246,7 +274,7 @@ async function mountSending(box, code, own, draw) {
     named.type = "checkbox";
     tick.append(named, say("Show my name beside it: {name}", { name: who.name }));
     row.append(go, press(say("Leave it"), close), near);
-    form.append(fields, tick, elem("p", "side-meta", say("Everybody can read it once the team says yes. Leave out when somebody will be there.")), row);
+    form.append(fields, tick, elem("p", "side-meta", say(code === FOR_THE_SITE ? "Everybody can read it once the team says yes." : "Everybody can read it once the team says yes. Leave out when somebody will be there.")), row);
     form.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
     form.addEventListener("submit", async (e) => {
       e.preventDefault();

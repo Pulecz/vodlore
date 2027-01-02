@@ -30,7 +30,7 @@ def change(root, *steps):
 
 def test_every_point_has_its_own_tick_and_undo(desk, arch):  # noqa: F811
     before = files(arch)
-    assert set(state(desk, A).values()) == {"none"} and list(state(desk, A)) == list(checklist.POINTS) == [p for p in checks.POINTS if p != "border"]
+    assert set(state(desk, A).values()) == {"none"} and list(state(desk, A)) == list(checklist.POINTS) == ["where", *(p for p in checks.POINTS if p not in ("border", *checklist.BOTH))]
     r = tick(desk, A, "challenges")
     assert state(desk, A) == dict.fromkeys(checklist.POINTS, "none") | {"challenges": "checked"}
     assert next(c for c in r["checklist"] if c["point"] == "challenges") | {"day": 0} == {
@@ -77,7 +77,7 @@ def test_what_is_true_now_is_said_for_a_person():
 
 def test_how_far_it_is_and_what_comes_next(desk, arch):  # noqa: F811
     first = desk.checklist.overview()
-    assert first["point"] == "countries" and first["page"] == "where" and first["next"] == C, "the oldest one"
+    assert first["point"] == "where" and first["page"] == "where" and first["next"] == C, "the oldest one"
     said = desk.checklist.overview({"point": "moments"})
     dated = [y for y in said["years"] if y["year"] != "undated"]
     assert dated == [{"year": "2023", "all": 1, "done": 0}, {"year": "2024", "all": 2, "done": 0}] and said["all"] == sum(y["all"] for y in said["years"])
@@ -148,8 +148,7 @@ def test_the_list_on_the_page_of_a_stream(page, open_desk):  # noqa: F811
     page.select_option("#far-point", "challenges")
     page.get_by_role("link", name="The newest one that nobody checked").click()
     page.locator("#checks li").first.wait_for()
-    assert page.locator("#checks li").count() == 7
-    assert page.locator("#checks li", has=page.locator("button")).count() == 5, "countries and towns are answered on another page, so they have a link alone"
+    assert page.locator("#checks li", has=page.locator("button")).count() == page.locator("#checks li").count() == 5, "country and towns are answered above the list"
     challenges = page.locator("#check-challenges")
     assert "none" in challenges.inner_text() and challenges.get_attribute("aria-pressed") == "false"
     page.fill("#check-who", "Ana")

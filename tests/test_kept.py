@@ -296,7 +296,7 @@ def test_the_name_of_the_site_leads_to_the_first_page(page, kept_site):  # noqa:
     for name in ("words", "stats", "moments", "map", "trip", "country", "index"):
         goto(page, kept_site, f"{name}.html?c={'JP' if name == 'country' else 'trip1'}")
         link = page.locator("header h1 a")
-        page.wait_for_function("document.getElementById('site-title').textContent !== '\\u2026'")
+        page.wait_for_function("document.documentElement.dataset.ready !== undefined")
         assert link.bounding_box()["height"] >= 24 and link.evaluate("(a) => getComputedStyle(a).color === getComputedStyle(document.body).color"), name
         link.click()
         page.wait_for_url("**/index.html")
@@ -317,7 +317,7 @@ def suggest_three(page, site):  # noqa: F811
     form.get_by_text("Nothing is changed yet.").wait_for()
     form.get_by_label("What was said").fill("hello Koblenz hello again")
     form.get_by_label("Something the team should know").fill("it is <i>the</i> city")
-    form.get_by_role("button", name="Keep this suggestion").click()
+    form.get_by_role("button", name="Put it in my list").click()
     page.locator("#suggestions li").wait_for()
     assert form.count() == 0 and page.evaluate("document.activeElement.textContent") == "Suggested"
     goto(page, site, "moments.html")
@@ -326,7 +326,7 @@ def suggest_three(page, site):  # noqa: F811
     page.locator(".player").get_by_role("button", name="Suggest a change").click()
     form.get_by_label("What happens here").fill("The right bus")
     form.get_by_label("Tags").fill("fails, buses ,buses")
-    form.get_by_role("button", name="Keep this suggestion").click()
+    form.get_by_role("button", name="Put it in my list").click()
     page.get_by_role("link", name="2 suggestions, look at them").wait_for()
     goto(page, site, "map.html?c=trip1")
     page.locator("#days button", has_text="Intro").first.click()
@@ -334,11 +334,11 @@ def suggest_three(page, site):  # noqa: F811
     form.wait_for()
     assert page.evaluate("document.activeElement.value") == "Intro" and page.locator("#days .change-form").count() == 1
     form.get_by_label("Where it is").fill("somewhere")
-    form.get_by_role("button", name="Keep this suggestion").click()
+    form.get_by_role("button", name="Put it in my list").click()
     form.get_by_text("A position looks like").wait_for()
     form.get_by_label("Name of the place").fill("Old mill")
     form.get_by_label("Where it is").fill("48.02, 16.05")
-    form.get_by_role("button", name="Keep this suggestion").click()
+    form.get_by_role("button", name="Put it in my list").click()
     page.get_by_role("link", name="3 suggestions, look at them").click()
     page.locator("#suggestions li").nth(2).wait_for()
     page.fill("#suggest-from", "Ana")
@@ -494,3 +494,99 @@ def checked(page):  # noqa: F811
     found = page.evaluate("(rules) => axe.run(document, { runOnly: rules }).then((r) => r.violations.map((v) => `${v.id}: ${v.nodes[0].html}`))", RULES)
     assert found == []
 
+
+
+# --- cut and order, for the team (D-279) ------------------------------------------------------------
+
+def as_team(page, site):  # noqa: F811
+    altered(page, site, "meta", lambda meta: meta | {"features": meta["features"] | {"send": True}})
+    page.add_init_script("localStorage.setItem(`team /`, `true`)")
+
+
+def cut_open(page, *names):  # noqa: F811
+    ready(page)
+    if names:
+        keep(page, *names)
+    page.get_by_role("button", name="Cut and order").click()
+    page.get_by_text("Piece 1 of").wait_for()
+    page.wait_for_function("() => document.querySelector(`.ct-start`).getBoundingClientRect().height > 20")       # its own stylesheet is there
+
+
+def lengths(page):  # noqa: F811
+    return page.evaluate("() => JSON.parse(localStorage.getItem(`list /`)).items.map((i) => [i.t, i.s])")
+
+
+def pull(page, side, seconds):  # noqa: F811
+    """One end of the bar, pulled by so many seconds: the bar shows the piece and 8 s beside it."""
+    h, bar = page.get_by_role("slider", name=f"{side} of the piece").bounding_box(), page.locator(".ct-track").bounding_box()
+    one = page.evaluate("() => { const s = document.querySelector(`.ct-track`).style, [a, b] = [`--cs-a`, `--cs-b`].map((k) => parseFloat(s.getPropertyValue(k))), [from, to] = [...document.querySelectorAll(`.ct-track [role=slider]`)].map((h) => Number(h.getAttribute(`aria-valuenow`))); return (b - a) / 100 / (to - from); }") * bar["width"]
+    x, y = h["x"] + h["width"] / 2, h["y"] + h["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + one * seconds, y, steps=4)
+    page.mouse.up()
+
+
+def test_only_the_team_cuts_and_orders(page, kept_site):  # noqa: F811
+    goto(page, kept_site, "moments.html")
+    ready(page)
+    keep(page, "Fish market")
+    page.get_by_role("button", name="Empty the list").wait_for()
+    assert page.get_by_role("button", name="Cut and order").count() == 0
+    assert not [u for u in page.log["requests"] if "clipparts" in u or "cutorder" in u]
+
+
+def test_an_end_stays_where_it_is_let_go_and_each_undo_takes_one_step_back(page, kept_site):  # noqa: F811
+    tube(page, SPEAKS)
+    as_team(page, kept_site)
+    goto(page, kept_site, "moments.html")
+    cut_open(page, "Fish market", "The wrong bus")
+    (t, s), other = lengths(page)
+    pull(page, "end", 3)
+    page.wait_for_function(f"() => JSON.parse(localStorage.getItem(`list /`)).items[0].s !== {s}")
+    assert lengths(page) == [[t, s + 3], other], "the next word is further away than that, and the end does not run to it"
+    pull(page, "end", -3)
+    page.wait_for_function(f"() => JSON.parse(localStorage.getItem(`list /`)).items[0].s === {s}")
+    page.get_by_role("slider", name="Start of the piece").focus()
+    page.keyboard.press("ArrowLeft")
+    page.wait_for_function(f"() => JSON.parse(localStorage.getItem(`list /`)).items[0].t === {t - 1}")
+    undo = page.locator(".cut-tools").get_by_role("button", name="Undo")
+    for want in ([t, s], [t, s + 3], [t, s]):
+        undo.click()
+        assert lengths(page) == [want, other]
+    assert undo.is_disabled()
+    page.locator(".cut-order").get_by_role("button", name="by length").click()
+    assert sorted(lengths(page)) == sorted([[t, s], other])
+    page.get_by_role("button", name="Back to the list").click()
+    assert page.locator("#my-list .list-rows li").count() == 2 and page.locator(".cut").count() == 0
+    assert_clean(page)
+
+
+def test_a_word_is_pressed_a_moment_is_added_and_the_last_piece_comes_back(page, kept_site):  # noqa: F811
+    tube(page, SPEAKS)
+    as_team(page, kept_site)
+    page.add_init_script(f"if (!localStorage.getItem(`list /`)) localStorage.setItem(`list /`, JSON.stringify({{ name: ``, items: [{{ y: `{A}`, t: 0, s: 14 }}] }}))")
+    goto(page, kept_site, "moments.html")
+    cut_open(page)
+    page.locator(".cut-words span", has_text="hello again").click()                # said at second 10
+    page.wait_for_function("() => JSON.parse(localStorage.getItem(`list /`)).items[0].s === 11")
+    page.locator(".cut-words span", has_text="hello world").click()                # at second 1
+    page.wait_for_function("() => JSON.parse(localStorage.getItem(`list /`)).items[0].t === 1")
+    assert lengths(page) == [[1, 10]], "the word itself stays in"
+    card(page, "Breakfast").get_by_role("button", name="Keep").click()
+    page.get_by_text("Piece 2 of 2").wait_for()
+    for _ in range(2):
+        page.locator(".cut-tools").get_by_role("button", name="Take out").click()
+    page.get_by_role("button", name="Bring it back").click()
+    page.locator("#my-list .list-rows li").wait_for()
+    assert len(lengths(page)) == 1
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_the_editor_fits_and_a_screen_reader_can_use_it(page, kept_site, width):  # noqa: F811
+    tube(page, SPEAKS)
+    as_team(page, kept_site)
+    page.set_viewport_size({"width": width, "height": 900})
+    goto(page, kept_site, "moments.html")
+    cut_open(page, "The wrong bus", "Fish market", "Breakfast")
+    checked(page)

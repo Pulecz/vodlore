@@ -1,5 +1,6 @@
 """The button "Feedback" in a real browser (T-185): the box, the calculation, the desk that reads it and the list of the team."""
 
+import json
 import re
 import threading
 
@@ -91,9 +92,9 @@ def test_from_a_visitor_to_the_desk_and_away(page, people, front, arch):  # noqa
         ben.get_by_text("Too many at once. Try again.").wait_for()
         ben.unroute("**/send/feedback")
         front.down()
-        page.get_by_role("button", name="Look again").click()
+        page.click("#refresh")
         page.locator("#said", has_text="the program does not run").wait_for()
-        assert "What people wrote stays there." in page.locator("#page-feedback").inner_text()
+        assert "What people wrote stays there." in page.locator("#page-feedback").inner_text() and page.get_by_role("button", name="Look again").count() == 0
         ben.locator(f"{BOX} textarea").fill("Is somebody there?")
         ben.locator(f"{BOX} button.go").click()
         ben.get_by_text("There is no answer now. Try again later.").wait_for()
@@ -101,6 +102,46 @@ def test_from_a_visitor_to_the_desk_and_away(page, people, front, arch):  # noqa
         front.up()
         ben.locator(f"{BOX} button.go").click()
         ben.get_by_text("Sent. Thank you.").wait_for()
+    finally:
+        server.shutdown(), server.server_close()
+
+
+@ALONE
+def test_what_should_go_is_asked_at_the_bottom_and_never_answered_in_public(page, people, front, arch):  # noqa: F811
+    """D-276: one box, two questions; the desk keeps the promise of the second."""
+    meta = json.loads((arch[0] / "site/data/meta.json").read_text(encoding="utf-8"))
+    ben = people("Ben")
+    ben.route("**/data/meta.json", lambda r: r.fulfill(json=meta | {"site": meta["site"] | {"made_by": "Sam"}}))
+    ben.goto(front.site + "country.html?c=GE")
+    door, box, text = ben.get_by_role("button", name="Say what should go"), ben.locator(BOX), ben.locator(f"{BOX} textarea")
+    door.click()
+    text.wait_for()
+    said = box.inner_text()
+    assert "What should go away?" in said and "never stands on the site" in said and "What's new" not in said
+    assert "Tell Sam." in ben.locator("#site-footer").inner_text() and door.get_attribute("aria-expanded") == "true"
+    text.fill("The minute with my door")
+    ben.click("#feedback")
+    said = box.inner_text()
+    assert "What is wrong" in said and "without your name" in said and door.get_attribute("aria-expanded") == "false", "the other question"
+    door.click()
+    assert text.input_value() == "The minute with my door" and ben.evaluate("document.activeElement.tagName") == "TEXTAREA"
+    ben.locator(f"{BOX} button.go").click()
+    box.get_by_text("Sent. Thank you.").wait_for()
+    assert "Answers stand" not in box.inner_text()
+    text.press("Escape")
+    assert box.is_hidden() and ben.evaluate("document.activeElement.id") == "should-go"
+    write(ben, "The map is slow.")
+    assert_clean(ben)
+    server = admin.Server(arch[0])
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    try:
+        page.goto(server.address)
+        go(page, "feedback")
+        rows = page.locator("#feedback-list > li")
+        rows.nth(1).wait_for()
+        gone = rows.filter(has_text="Should go away: The minute with my door")
+        assert gone.get_by_role("button", name="Answer").count() == 0 and gone.get_by_role("button", name="Delete").count() == 1 and "country.html?c=GE" in gone.inner_text()
+        assert rows.filter(has_text="The map is slow.").get_by_role("button", name="Answer").count() == 1
     finally:
         server.shutdown(), server.server_close()
 
@@ -148,7 +189,7 @@ def test_a_login_in_the_middle_keeps_the_text_and_the_team_reads_it(people, fron
 def test_the_box_on_a_screen(people, front, width):  # noqa: F811
     ben = people("Ben", viewport={"width": width, "height": 700})
     ben.add_init_script("localStorage.setItem('language', 'ko')")
-    for at in ("index.html", "words.html", "map.html", "year.html", "guess.html", "help.html", "news.html"):
+    for at in ("index.html", "words.html", "map.html", "year.html", "guess.html", "help.html", "ideas.html", "news.html"):
         ben.goto(front.site + at)
         button = ben.locator("#feedback")
         button.wait_for()

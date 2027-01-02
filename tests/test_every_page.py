@@ -12,11 +12,11 @@ from vodlore import archive, db, export, indexer
 
 pytestmark = pytest.mark.browser
 AXE = Path(__file__).parent / "vendor/axe.min.js"
-PLAIN = ["index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html", "year.html", "guess.html", "country.html", "team.html", "help.html", "news.html", "stream.html"]
+PLAIN = ["index.html", "words.html", "map.html", "stats.html", "trip.html", "moments.html", "year.html", "guess.html", "country.html", "team.html", "help.html", "ideas.html", "news.html", "stream.html"]
 PAGES = ["index.html", "words.html", "words.html?q=ferry", "words.html?q=ferry+world", "map.html", "map.html?c=loop", "map.html?v=countries",
-         "year.html", "trip.html", "trip.html?c=loop", "moments.html", "year.html?y=2025", "guess.html", "country.html", "country.html?c=KR", "country.html?c=GL", "team.html", "help.html", "news.html", "stream.html", "stream.html?v=1", "stream.html?v=2&t=3"]
+         "year.html", "trip.html", "trip.html?c=loop", "moments.html", "year.html?y=2025", "guess.html", "country.html", "country.html?c=KR", "country.html?c=GL", "team.html", "help.html", "ideas.html", "news.html", "stream.html", "stream.html?v=1", "stream.html?v=2&t=3"]
 SHOWN = [*PAGES, "year.html?y=2025&show=1"]        # a show has no page around it to go through by keyboard
-SETTLED = "document.getElementById('site-title').textContent !== '\u2026'"
+SETTLED = "document.documentElement.dataset.ready !== undefined && (!document.getElementById('help') || document.querySelector('#help .manual-part'))"        # the manual is drawn after its list was read
 RULES = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]
 
 
@@ -62,21 +62,21 @@ def test_a_file_that_does_not_come_is_named(page, told_site, path):  # noqa: F81
     for n, name in enumerate(files):
         refused = {name: [lambda r: r.abort(), lambda r: r.fulfill(status=503), lambda r: r.fulfill(body="[1, 2")][n % 3]}
         page.goto(f"{told_site['url']}/{path}")
-        page.wait_for_function("(name) => document.body.innerText.includes(name)", arg=name)
+        page.wait_for_function("(name) => document.body.innerText.includes(name)", arg=name if n % 3 else "Quick maintenance, brb")      # no answer at all: it waits (D-262)
         assert page.locator("header nav a").first.is_visible() and page.inner_text("#site-title") != "\u2026", name
 
 
 def test_the_alert_says_what_and_tries_again(page, told_site):  # noqa: F811
-    page.route("**/data/stats.json", lambda r: r.abort())
+    page.route("**/data/stats.json", lambda r: r.fulfill(status=404))
     page.goto(told_site["url"] + "/year.html")
     alert = page.get_by_role("alert")
     alert.wait_for()
-    assert alert.inner_text() == "A part of this page did not load: no connection (stats.json). Try again"
+    assert alert.inner_text() == "A part of this page did not load: stats.json: not there. Try again"
     page.unroute("**/data/stats.json")
     alert.get_by_role("button", name="Try again").click()
     page.locator(".records li").first.wait_for()
     assert alert.count() == 0
-    page.route("**/wordlib.js", lambda r: r.abort())
+    page.route("**/wordlib.js", lambda r: r.fulfill(status=404))
     page.goto(told_site["url"] + "/year.html")
     alert.wait_for()
     assert "wordlib.js: not there" in alert.inner_text() and alert.count() == 1, "the first one is the cause"
@@ -102,7 +102,7 @@ def test_a_page_with_nothing_on_it_says_so(page, request, kind, path):  # noqa: 
     wanted = {"index.html": "No streams here yet." if kind == "bare_site" else "3 videos", "words.html": "No words yet",
               "map.html": "No trip has a route yet.", "stats.html": "streams",
               "trip.html": "No trips yet.", "moments.html": "No moments chosen yet.", "year.html": "No stream here has a day yet.",
-              "guess.html": "There is no game here", "country.html": "No country is noted in this archive yet.", "team.html": "This site takes nothing that somebody sends.", "help.html": "The idea", "news.html": "Nothing is written here yet.", "stream.html": "Choose a stream from the list."}[path]
+              "guess.html": "There is no game here", "country.html": "No country is noted in this archive yet.", "team.html": "This site takes nothing that somebody sends.", "help.html": "Everything here leads back to the video", "ideas.html": "This site has no list of ideas.", "news.html": "Nothing is written here yet.", "stream.html": "Choose a stream from the list."}[path]
     assert wanted in said, said
     assert_clean(page)
 
@@ -115,8 +115,7 @@ def test_a_filter_that_finds_nothing_says_so(page, told_site):  # noqa: F811
     page.get_by_text("No title and no chapter has it.").wait_for()
     page.get_by_role("button", name="Clear filters").click()
     page.locator("#videos > li").first.wait_for()
-    page.select_option("#f-year", "2023")
-    page.select_option("#f-col", "loop")
+    page.goto(told_site["url"] + "/index.html?y=2023&c=loop")        # the box offers no such pair
     page.get_by_text("No stream fits these filters.").wait_for()
     page.get_by_role("button", name="Clear filters").click()
     page.locator("#videos > li").first.wait_for()
@@ -136,6 +135,18 @@ MISSED = """() => [...document.querySelectorAll('a[href], button, input, select,
   .map((e) => e.outerHTML.slice(0, 120))"""
 
 
+def test_the_manual_is_not_drawn_again_under_the_focus(page, told_site):  # noqa: F811
+    """An address with another end, like that of "Skip to the content", drew it anew, and the keyboard began from the top."""
+    page.goto(told_site["url"] + "/help.html")
+    quiet(page)
+    page.evaluate("document.querySelector('.manual-part').dataset.same = 1; addEventListener('hashchange', () => { window.went = location.hash; })")
+    page.locator(".to-content").press("Enter")
+    page.wait_for_function("window.went === '#help'")
+    assert page.locator(".manual-part[data-same]").count() == 1
+    page.locator("#readers button").nth(1).click()
+    assert page.locator(".manual-part[data-same]").count() == 0 and page.locator("#readers button").nth(1).get_attribute("aria-pressed") == "true"
+
+
 @pytest.mark.parametrize("path", PAGES)
 def test_every_page_works_by_keyboard(page, told_site, path):  # noqa: F811
     page.goto(f"{told_site['url']}/{path}")
@@ -146,7 +157,7 @@ def test_every_page_works_by_keyboard(page, told_site, path):  # noqa: F811
     assert "Skip to the content" in first["what"] and first["size"] > 10, first
     page.keyboard.press("Enter")
     page.keyboard.press("Tab")
-    assert page.evaluate("Boolean(document.activeElement.closest('#home, #words, #map-page, #stats, #trip-page, #moments, #year-page, #guess-page, #country-page, #help, #stream, footer')"
+    assert page.evaluate("Boolean(document.activeElement.closest('#home, #words, #map-page, #stats, #trip-page, #moments, #year-page, #guess-page, #country-page, #help, #ideas-page, #stream, footer')"
                          " || document.activeElement === document.body)"), page.evaluate(HERE)
     page.evaluate("document.querySelector('.to-content').focus()")
     for _ in range(400):
@@ -198,10 +209,11 @@ def test_a_screen_reader_can_use_what_opens(page, told_site, trip_site):  # noqa
     page.locator("#days .moments .link").first.click()
     page.locator(".place").wait_for()
     told(page, found, "a place on the map")
-    page.route("**/data/titles.json", lambda r: r.abort())
-    page.goto(told_site["url"] + "/index.html")
-    page.get_by_role("alert").wait_for()
-    told(page, found, "a failure")
+    for answer, line in (lambda r: r.fulfill(status=503), "alert"), (lambda r: r.abort(), "status"):
+        page.route("**/data/titles.json", answer)
+        page.goto(told_site["url"] + "/index.html")
+        page.locator(f"#failure, #queue[role={line}]").wait_for()
+        told(page, found, line)
     assert not found, json.dumps(found, indent=1)
 
 

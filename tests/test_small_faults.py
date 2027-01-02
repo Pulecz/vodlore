@@ -12,7 +12,7 @@ from tests.test_browser import altered, assert_clean, browser, goto, page, told_
 from tests.test_year_page import opened, year_site  # noqa: F401
 from vodlore import archive, export, preview, report
 
-PAGES = ("index.html", "words.html", "year.html", "trip.html", "moments.html", "guess.html", "help.html", "news.html")
+PAGES = ("index.html", "words.html", "year.html", "trip.html", "moments.html", "guess.html", "help.html", "ideas.html", "news.html")
 LINE = {"en": "Unofficial, made by a fan. Should something go away? Tell Sam.",
         "ko": "\ube44\uacf5\uc2dd \ud32c \uc0ac\uc774\ud2b8\uc785\ub2c8\ub2e4. \uc9c0\uc6cc\uc57c \ud560 \uac83\uc774 \uc788\uc73c\uba74 Sam\uc5d0\uac8c \uc54c\ub824 \uc8fc\uc138\uc694."}
 OVER = """([one, other]) => { const [a, b] = [one, other].map((q) => document.querySelector(q).getBoundingClientRect());
@@ -67,6 +67,27 @@ def test_what_the_site_is_made_with_is_a_name_and_addresses(wrong, says):
 def test_the_example_of_the_settings_is_a_name():
     line = next(x for x in archive.CONFIG_TEMPLATE.splitlines() if x.startswith("# made_by"))
     assert "\"Sam\"" in line and LINE["en"] in line
+
+
+def test_who_has_no_javascript_is_told_whose_site_it_is():
+    """D-276: and a link to the site says it, too, where somebody sends one."""
+    site = {"title": "Mara <3", "streamer": "Mara & Co", "made_by": "Sam"}
+    for name in preview.ABOUT:
+        shell = (Path("site") / name).read_text(encoding="utf-8")
+        text = preview.head(name, shell, site, 1234, "2017", said=True)
+        without = text.split("<noscript>")[1].split("</noscript>")[0]
+        assert "Unofficial, made by a fan. Should something go away? Tell Sam." in without and "needs JavaScript" in without, name
+        assert "Mara <3" not in text and "Mara & Co" not in text, name
+        assert "Unofficial" not in preview.head(name, shell, {}, 1234, None), name
+    shell = Path("site/index.html").read_text(encoding="utf-8")
+    text, bare = preview.head("index.html", shell, site, 1234, "2017", said=True), preview.head("index.html", shell, {}, 1234, None)
+    assert "<h2>Every stream of Mara &amp; Co, and what was said in them</h2><p>Mara &lt;3 is an archive with a search, from 2017 until today.</p>" in text
+    assert text.count('content="Every stream of Mara &amp; Co since 2017, and what was said in them. Unofficial, made by a fan."') == 2
+    for name in preview.ABOUT:
+        shell = (Path("site") / name).read_text(encoding="utf-8")
+        assert '<h1><a id="site-title" href="index.html">Mara &lt;3</a></h1>' in preview.head(name, shell, site, 1, None), name
+        assert '<h1><a id="site-title" href="index.html">Archive</a></h1>' in preview.head(name, shell, {}, 1, None), name
+    assert "<h2>Every stream</h2><p>Archive is an archive with a search.</p>" in bare and 'content="1,234 videos, by day and by title."' in bare
 
 
 @pytest.mark.browser
@@ -184,4 +205,3 @@ def test_three_moments_to_start_with_fill_a_line(page, told_site, many, rows):  
     if many == 3:
         assert boxes[-1]["x"] + boxes[-1]["width"] > 1230
     assert page.evaluate("document.documentElement.scrollWidth") == 1280
-

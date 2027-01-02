@@ -12,6 +12,7 @@ const IN_A_ROW = 50;    // lines that play one after another, the newest ones
 const ORDERS = [["", word("Newest first"), "old", word("Oldest first")], ["east", word("East to west"), "west", word("West to east")],
   ["most", word("Most said first"), "least", word("Least said first")]];
 const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many of these before its word
+const MOST_WAYS = 50;         // ways to write one phrase
 
 (async function () {
   const [meta, videos, collections] = await Promise.all(
@@ -22,59 +23,34 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
   const byId = (id) => document.getElementById(id);
   const summary = byId("summary"), results = byId("results"), more = byId("more");
   const years = yearsDesc(videos);
-  const fy = byId("f-year");
-  for (const y of years) fy.appendChild(new Option(yearName(y), y));
-  const fc = byId("f-col");
-  const bySlug = {};
-  const travels = Object.values(collections).some((c) => c.kind === "trip");      // as the tab says it
-  byId("col-name").textContent = say(travels ? "Trip" : "Series");
-  fc.options[0].textContent = say(travels ? "all trips" : "all series");
-  for (const [cid, c] of Object.entries(collections)) {
-    bySlug[c.slug] = Number(cid);
-    fc.appendChild(new Option(c.title, c.slug));
-  }
-  const fl = byId("f-lang");
   const langName = langNamer();
-  for (const l of [...new Set(Object.values(videos).map((v) => v.lang).filter(Boolean))]
-    .sort()) {
-    fl.appendChild(new Option(`${langName(l)} (${l})`, l));
-  }
-
+  const [people, placesNoted, spellings] = await Promise.all([meta.people ? loadData("people.json", []) : [], meta.countries ? loadData("places.json") : null,
+    meta.spellings ? loadData("spellings.json", []) : []]);
   const q = byId("q");
   const params = new URLSearchParams(location.search);
   q.value = params.get("q") || "";
-  fy.value = params.get("y") || "";
-  fc.value = params.get("c") || "";
-  fl.value = params.get("l") || "";
-  hideIdle(fc, 1);
-  hideIdle(fl, 2);
+  const find = mountFind({ form: byId("find"), field: q, row: byId("fits"), door: byId("f-show"), params, videos, collections, places: placesNoted, people, onPick: () => submit() });
   let order = orderButtons(byId("order"), ORDERS.filter(([o]) => o !== "east" || meta.countries), params.get("o") || "", (o) => { order = o; submit(); });
-  let places = null;                     // places.json, once somebody asks for that order
 
   function submit() {
     const p = new URLSearchParams();
     if (q.value) p.set("q", q.value);
-    if (fy.value) p.set("y", fy.value);
-    if (fc.value) p.set("c", fc.value);
-    if (fl.value) p.set("l", fl.value);
+    find.write(p);
     if (order) p.set("o", order);
     history.replaceState(null, "", p.size ? `?${p}` : location.pathname);
     return run();
   }
   byId("find").addEventListener("submit", (e) => { e.preventDefault(); submit(); });
-  for (const f of [fy, fc, fl]) f.addEventListener("change", submit);
 
   const { trips } = await loadTrips(collections, videos);
-  const route = mountRoute(byId("route"), { trips, videos, said, asked: () => q.value });
-  byId("f-show").addEventListener("click", () => {         // on a phone the filters wait behind a button
-    byId("f-show").setAttribute("aria-expanded", String(byId("facets").classList.toggle("open")));
-  });
+  const route = mountRoute(byId("route"), { trips, videos, said, asked: () => sought });
   const ticked = new Map();               // "video second" -> what "Keep these" puts into the list
   let inARow = [];                        // the lines that play one after another
   playSign(byId("play-them").insertBefore(elem("span"), byId("play-them").firstChild));
   byId("play-them").addEventListener("click", playThem);
   byId("keep-them").addEventListener("click", keepThem);
   let latest = 0;       // a newer search makes the running one stop drawing
+  let sought = "";                           // what is looked for: the text in the field, or what it means
   let drawnFor = null, pressed = null;       // what the bars count, and the year whose bar was just pressed
   if (features.suggest_changes === true) loadLater("suggest.js").then(() => mountSuggestions(byId("suggestions")));
   await run();
@@ -85,17 +61,21 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     const mine = ++latest;
     const live = () => mine === latest;
     results.textContent = more.textContent = summary.textContent = byId("translated").textContent = "";
-    byId("to-translated").hidden = byId("asked-in").hidden = byId("order").hidden = true;
+    byId("to-translated").hidden = byId("asked-in").hidden = byId("spelled").hidden = byId("in-titles").hidden = byId("order").hidden = true;
     ticked.clear();
     offerRow([], 0);
     if (drawnFor !== q.value) byId("per-year").hidden = true;      // another year or trip of the same word: they stay
     route.hide();
-    for (const f of [fy, fc, fl]) f.classList.toggle("on", f.value !== "");
-    const alts = askedWords(q.value);
+    const { alts, never, found } = asMeant(askedWords(q.value));
+    sought = never.length ? alts.map((a) => a.join(" ")).join("|") : q.value;
     document.body.classList.toggle("asking", !alts.length);
     byId("before").hidden = byId("how-many").hidden = true;
     byId("every-word").hidden = Boolean(alts.length);
     if (!alts.length) {
+      if (find.any()) {
+        summary.replaceChildren(say("Now a word: it is looked for in {streams}.", { streams: plural(Object.keys(videos).filter(facetPass).length, "stream") }), " ",
+          pageLink(`index.html?${find.write(new URLSearchParams())}`, say("Show the streams")));
+      }
       await showBefore(live);
       return;
     }
@@ -105,13 +85,34 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     }
     summary.textContent = say("searching…");
     otherScript();
+    const titles = inTitles(live).catch((e) => {          // what was said is found without it, and its line says what is missing
+      if (!live()) return;
+      byId("in-titles").textContent = say("In titles and chapters: {streams}", { streams: e.message });
+      byId("in-titles").hidden = false;
+    });
+    if (never.length) {
+      byId("spelled").textContent = say("No caption writes {names}. These are the places with {others}.", { names: never.join(", "), others: found.join(", ") });
+      byId("spelled").hidden = false;
+    } else otherSpellings(alts);
     const single = alts.length === 1 && alts[0].length === 1;
     try {
       await Promise.all([single ? runWord(alts[0][0], live) : runPhrase(alts, live),
-        runTranslated(alts, live)]);
+        runTranslated(alts, live), titles]);
     } catch (e) {
       if (live()) summary.textContent = say("search failed: {what}", { what: e.message });
     }
+  }
+
+  // A third of an archive can have no captions, and a place that was never said aloud can stand in a title. Said with
+  // the number that the first page finds, and only for one word or phrase, because that page knows no "|".
+  async function inTitles(live) {
+    const pat = fold(q.value).trim(), box = byId("in-titles");
+    if (pat.length < 2 || pat.includes("|")) return;
+    const chapters = new Map(meta.chapters ? (await loadData("titles.json", [])).map(([id, list]) => [String(id), list]) : []);
+    const n = Object.entries(videos).filter(([id, v]) => facetPass(id) && (titleHit(v, pat) || (chapters.get(id) || []).some(([, name]) => fold(name).includes(pat)))).length;
+    if (!n || !live()) return;
+    box.replaceChildren(pageLink(`index.html?${find.write(new URLSearchParams({ q: q.value.trim() }))}`, say("In titles and chapters: {streams}", { streams: plural(n, "stream") })));
+    box.hidden = false;
   }
 
   // Who types Hangul into an archive that is mostly in English finds little, and nothing says why.
@@ -124,19 +125,60 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     byId("asked-in").hidden = !told;
   }
 
+  // A spelling that no caption has would find nothing, so the others are looked for at once (D-275). `never`: such words, `found`:
+  // what stands in their place. A phrase with many of them keeps the rest as it is, or a few words would make thousands of ways.
+  function asMeant(asked) {
+    const never = new Set(), found = new Set(), ways = new Map();
+    for (const words of asked) {
+      let all = [words];
+      words.forEach((w, i) => {
+        const name = spellings.find((s) => s.not.includes(w));
+        if (!name || all.length * name.said.length > MOST_WAYS) return;
+        never.add(w);
+        for (const x of name.said) found.add(x);
+        all = all.flatMap((way) => name.said.map((x) => way.map((y, j) => (j === i ? x : y))));
+      });
+      for (const way of all) ways.set(way.join(" "), way);
+    }
+    return { alts: [...ways.values()], never: [...never], found: [...found] };
+  }
+
+  // The captions spell a name in many ways, and a search finds the one that was typed (D-275).
+  function otherSpellings(alts) {
+    const asked = new Set(alts.map((a) => a.join(" "))), all = new Set(asked), more = new Set(), box = byId("spelled");
+    for (const words of alts) {
+      words.forEach((w, i) => {
+        for (const other of (spellings.find((s) => s.said.includes(w) || s.not.includes(w)) || { said: [] }).said.filter((x) => x !== w)) {
+          const way = words.map((x, j) => (j === i ? other : x)).join(" ");
+          if (all.has(way)) continue;
+          all.add(way);
+          more.add(other);
+        }
+      });
+    }
+    box.hidden = !more.size;
+    if (!more.size) return;
+    const b = elem("button", "pill", say("Search for all"));
+    b.type = "button";
+    b.addEventListener("click", () => {
+      q.value = [...all].join("|");
+      submit();
+    });
+    box.replaceChildren(say("The captions also write {names}.", { names: [...more].join(", ") }), b);
+  }
+
   // function declarations below, not const arrows: run() above already uses them
   function videoOf(vid) {
     return videos[String(vid)] || {};
   }
 
   function facetPass(vid) {
-    return anyYear(vid) && (!fy.value || yearOf(videoOf(vid)) === fy.value);
+    return String(vid) in videos && find.passes(vid);
   }
 
   // The filters without the year: the bars count every year, whichever is chosen.
   function anyYear(vid) {
-    const v = videos[String(vid)];
-    return v && videoMatches(v, null, fc.value ? bySlug[fc.value] : null, fl.value || null);
+    return String(vid) in videos && find.passes(vid, "y");
   }
 
   // Newest day first, undated last; one day's streams in the home page's order.
@@ -162,9 +204,8 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
   async function drawParts(counts, rowsOf, live, after) {
     let parts;
     if (order === "east" || order === "west") {
-      places = places || await loadData("places.json");
-      const nameOf = countryNamer(), names = new Map(places.countries.map(([code, name]) => [code, name]));
-      parts = byPlace(counts, places, videos, order === "west").map((p) => ({ ...p, name: p.code ? nameOf(p.code, names.get(p.code)) : say("place not known") }));
+      const nameOf = countryNamer(), names = new Map(placesNoted.countries.map(([code, name]) => [code, name]));
+      parts = byPlace(counts, placesNoted, videos, order === "west").map((p) => ({ ...p, name: p.code ? nameOf(p.code, names.get(p.code)) : say("place not known") }));
     } else {
       const turn = order === "most" ? 1 : -1;
       parts = [...counts].sort((a, b) => turn * (b[1] - a[1]) || byDay(a[0], b[0])).map(([id, n]) => ({ n, ids: [[id, n]],
@@ -225,7 +266,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
       if (parted()) await drawParts(v, (ids) => rows.filter((r) => ids.has(r.vid)), live);
       else renderRows(linesOf(rows), linesOf(rows).length, live);
       if (!live()) return;
-      await route.show(v, rows, null, fc.value);
+      await route.show(v, rows, null, find.one("c"));
       return;
     }
     // hot: the moments load a year at a time, in the order of the list
@@ -243,7 +284,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
       const ofTrip = new Set(v.filter(([vid]) => trip.videos[vid]).map(([vid]) => vid));
       const some = [...new Set([...ofTrip].map((vid) => yearOf(videoOf(vid))))];
       return (await Promise.all(some.map((year) => found.rows(year, (vid) => ofTrip.has(vid))))).flat();
-    }, fc.value);
+    }, find.one("c"));
   }
 
   // A sentence (D-117): the moments of its rarest word, a year at a time and newest first,
@@ -251,10 +292,11 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
   // are the streams themselves opened, some at a time.
   async function runPhrase(alts, live) {
     const query = alts.map((a) => a.join(" ")).join("|");
-    const { common, perYear, find } = await index.sentences(query, facetPass);
+    const { common, perYear, find: ofYear } = await index.sentences(query, facetPass);
     if (!live()) return;
-    const steps = (common ? portions(query) : yearsInOrder().filter((y) => !fy.value || y === fy.value)
-      .map((year) => ({ year, cost: perYear[year] || 0, run: () => find(year) })))
+    const wanted = new Set(Object.keys(videos).filter(facetPass).map((vid) => yearOf(videoOf(vid)))), left = find.one("y") || find.one("w") ? years.filter((y) => !wanted.has(y)) : [];
+    const steps = (common ? portions(query) : yearsInOrder().filter((y) => wanted.has(y))
+      .map((year) => ({ year, cost: perYear[year] || 0, run: () => ofYear(year) })))
       .filter((s) => s.cost);
 
     const found = [], lines = [];
@@ -287,7 +329,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
       renderCounts(perVideo(found), { whole: (said) => (all ? said : common
         ? `${said} - ${say(order === "old" ? "looked in the oldest {videos}: such common words are in no index" : "looked in the newest {videos}: such common words are in no index", { videos: plural(looked, "video") })}`
         : say(order === "old" ? "{found} until {year}" : "{found} since {year}", { found: said, year: yearName(steps[Math.max(0, done - 1)].year) })),
-      unseen: [...(all ? [] : common ? years : steps.slice(done).map((s) => s.year)), ...(fy.value ? years.filter((y) => y !== fy.value) : [])] });
+      unseen: [...(all ? [] : common ? years : steps.slice(done).map((s) => s.year)), ...left] });
     }
     async function go() {
       for (let spent = 0; done < steps.length && (!spent || (!common && spent + steps[done].cost <= AT_ONCE));) {
@@ -303,7 +345,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
       count();
       await fill(true);
       if (!live()) return;
-      await route.show(perVideo(found), found, null, fc.value);
+      await route.show(perVideo(found), found, null, find.one("c"));
     }
     await go();
   }
@@ -336,7 +378,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
       for (const vid of [...ids].filter(facetPass).sort(byDay)) {
         const lines = await translatedLines(vid, lang);
         if (!live()) return;
-        rows.push(...lines.filter((l) => slideMatchAny(tokenize(l[2]), q.value).length)
+        rows.push(...lines.filter((l) => slideMatchAny(tokenize(l[2]), sought).length)
           .map(([a, , text, original]) => ({ vid, t: a / T_DS, text, original })).reverse());
       }
       if (rows.length) drawTranslated(lang, rows);
@@ -371,7 +413,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     const v = videoOf(row.vid);
     const original = elem("span", "tr-line", row.original);
     if (v.lang) original.lang = v.lang;
-    li.append(markedText(elem("span", "said"), row.text, q.value), titleOf(v), original);
+    li.append(markedText(elem("span", "said"), row.text, sought), titleOf(v), original);
     return li;
   }
 
@@ -381,7 +423,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     const total = counts.reduce((sum, [, n]) => sum + n, 0);
     byId("order").hidden = total < 2;
     summary.textContent = whole(say("{times} in {videos}", { times: plural(total, "time"), videos: plural(counts.length, "video") })) +
-      (fl.value ? ` - ${say("{language} tracks only", { language: langName(fl.value) })}` : "");
+      (find.one("l") ? ` - ${say("{language} tracks only", { language: langName(find.one("l")) })}` : "");
     const per = {};
     for (const [vid, n] of all) {
       const y = yearOf(videoOf(vid));
@@ -392,12 +434,12 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
     drawnFor = q.value;
     if (byId("per-year").hidden) return;
     bars(byId("bars"), shown.map((y) => [yearName(y), known.includes(y) ? per[y] || 0 : null, () => {
-      fy.value = fy.value === y ? "" : y;
+      find.set("y", find.one("y") === y ? "" : y);
       pressed = y;
       submit();
     }, "", y]), word("{n} times"), { every: true, short: (n) => (n === null ? "?" : fmtN(n)) });
     [...byId("bars").querySelectorAll("button")].forEach((b, i) => {
-      b.setAttribute("aria-pressed", String(shown[i] === fy.value));
+      b.setAttribute("aria-pressed", String(shown[i] === find.one("y")));
       if (shown[i] === pressed) b.focus();
     });
     pressed = null;
@@ -532,7 +574,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
   }
 
   function said(row) {
-    return saidLine(row, q.value);
+    return saidLine(row, sought);
   }
 
   // --- before a search: what one can ask, and what this archive is about ---------------
@@ -559,7 +601,7 @@ const EACH = 8, BEFORE = 3;     // seconds that one of them plays, and how many 
       if (e.ctrlKey || e.metaKey || e.shiftKey) return;    // a new tab, as with any link
       e.preventDefault();
       q.value = text;
-      if (slug) fc.value = slug;
+      if (slug) find.set("c", slug);
       submit();
     });
     return a;

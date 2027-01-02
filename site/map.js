@@ -10,6 +10,8 @@ const MOMENTS = 5;      // moments listed per day before "Show more"
 const SAID_PAD = 20;    // seconds of talk shown around a moment
 const FULL_ZOOM = 6;    // from here on the thinned lines would look coarse
 const TURN = 4;         // degrees a second when the globe turns
+const TOWN_DEG = 0.07;  // around a town that has one dot, so the map shows its streets
+const FAR_KM = 300;     // a trip of towns as wide as that has a button for each
 
 (async function () {
   const [meta, videos, collections] = await Promise.all(
@@ -19,7 +21,8 @@ const TURN = 4;         // degrees a second when the globe turns
   const note = (text) => { byId("map-note").textContent = text; byId("map-note").hidden = !text; };
 
   const all = await loadTrips(collections, videos);
-  const trips = all.trips.filter((t) => t.days);
+  const trips = all.trips.filter((t) => t.days), asked = await loadFound(collections, videos, new URLSearchParams(location.search).get("c"));
+  if (asked && asked.days) trips.unshift(asked);           // the one that the address names; all of them are on the page "Trips"
   if (!trips.length && !meta.countries) {
     note(say("No trip has a route yet."));
     byId("map-sheet").classList.add("open");            // on a phone the bottom of the page is in it
@@ -47,10 +50,10 @@ const TURN = 4;         // degrees a second when the globe turns
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   const player = mountPlaybar({ play: byId("play-years"), back: byId("step-back"), on: byId("step-on"), speed: byId("speed"), arrival: byId("arrival") });
   let riding = false;           // the journey of the open trip is on the map
-  const countries = meta.countries ? mountCountries({ videos, player, css, year: params.get("y"), most: params.get("by") === "streams", order: params.get("o"), far: () => farZoom(),
+  const countries = meta.countries ? mountCountries({ videos, meta, player, css, year: params.get("y"), by: params.get("by"), near: params.get("km") === "1", went: (params.get("went") || "").split(","), order: params.get("o"), far: () => farZoom(),
     onYear: (y) => { countriesUrl(y); tellPull(); }, onPlay: () => { if (globe) globe.stop(); if (popup) popup.remove(); },
     boxes: { side: byId("days"), bar: byId("years"), pick: byId("year-pick"), colours: byId("colours"), stops: byId("stops"), freshKey: byId("fresh-key"), leftKey: byId("left-key"),
-      passedKey: byId("passed-key"), most: byId("most"), legend: byId("country-legend"), heat: byId("heat"), save: byId("heat-save"), arrival: byId("arrival"), photo: () => photo } }) : null;
+      passedKey: byId("passed-key"), townKey: byId("town-key"), legend: byId("country-legend"), heat: byId("heat"), save: byId("heat-save"), arrival: byId("arrival"), photo: () => photo } }) : null;
   if (view === "countries") await countries.load();
   const words = mountWordMap({ meta, videos, css, names: (t) => places.get(t), onAsk: (text) => { query = text; address(); lookFor(); },
     onDay: (d) => {
@@ -71,8 +74,6 @@ const TURN = 4;         // degrees a second when the globe turns
   let paintBackground = () => {};
   if (map && photo !== null) mountBackground();
   mountSettings();
-  byId("guess-key").hidden = !trips.some((t) => t.guess);
-  byId("route-key").hidden = trips.length > 0 && trips.every((t) => t.guess && t.guess.length === Object.keys(t.days).length);
   if (countries && trips.length) mountViews();
   if (view === "countries") openCountries();
   else await open(trip, day, false);
@@ -81,10 +82,10 @@ const TURN = 4;         // degrees a second when the globe turns
 
   function routes() {
     const features = trips.flatMap((t) => (full.has(t) ? full.get(t).features
-      : Object.entries(t.days).map(([d, lines]) => ({ type: "Feature", properties: { day: Number(d) },
+      : Object.keys(t.days).map((d) => ({ type: "Feature", properties: { day: Number(d) },
         geometry: { type: "MultiLineString",
-          coordinates: lines.map((l) => l.map(([lon, lat]) => [lon, lat])) } })))
-      .map((f) => ({ ...f, properties: { day: String(f.properties.day), trip: t.slug, guess: guessed(t, f.properties.day) } })));
+          coordinates: dayLines(t, d).map((l) => l.map(([lon, lat]) => [lon, lat])) } })))
+      .map((f) => ({ ...f, properties: { day: String(f.properties.day), trip: t.slug } })));
     return collect(features);
   }
 
@@ -96,18 +97,34 @@ const TURN = 4;         // degrees a second when the globe turns
     return { type: "FeatureCollection", features };
   }
 
-  // The start of each day of the open trip; with no trip open, one dot and name per trip.
+  // The start of each recorded day of the open trip, and the towns of the others with their days; with no trip
+  // open, one dot and name per trip.
   function labels() {
     return collect(trip
-      ? Object.entries(trip.days).map(([d, lines]) => point(lines[0][0].slice(0, 2),
-        { name: say("Day {n}", { n: d }), kind: "day" }))
+      ? [...Object.entries(trip.days).filter(([d]) => !guessed(trip, d)).map(([d, lines]) => point(lines[0][0].slice(0, 2),
+        { name: say("Day {n}", { n: d }), kind: "day", day: d, on: 1 })),
+      ...(trip.places || []).map(([name, x, y, days], n) => point([x, y], { name, days: daysText(days), kind: "stop", n, near: (places.get(trip) || []).some((p) => p.town && p.name === name) ? 1 : 0, on: !day || !guessed(trip, day) || days.includes(Number(day)) ? 1 : 0 }))]
       : trips.map((t) => point([(t.bbox[0] + t.bbox[2]) / 2, (t.bbox[1] + t.bbox[3]) / 2],
-        { name: t.title, kind: "trip", trip: t.slug })));
+        { name: t.title, kind: "trip", trip: t.slug, on: 1 })));
   }
 
   function dots() {
-    return collect((trip && places.get(trip) || []).map((p, i) =>
+    return collect((trip && places.get(trip) || []).map((p, i) => [p, i]).filter(([p]) => !p.town).map(([p, i]) =>
       point([p.lng, p.lat], { i, on: p.m.length ? 1 : 0 })));
+  }
+
+  // What of a trip lies around one of its towns, as a box: the places of a fan's map there, else the town itself.
+  function around([, x, y]) {
+    const near = (places.get(trip) || []).filter((p) => !p.town && hav([p.lng, p.lat], [x, y]) < AREA_KM).map((p) => [p.lng, p.lat]);
+    return unionBox([...near, [x, y]].map(([lng, lat]) => [lng - TOWN_DEG, lat - TOWN_DEG / 2, lng + TOWN_DEG, lat + TOWN_DEG / 2]));
+  }
+
+  function goTo(n) {
+    const town = (places.get(trip) || []).findIndex((p) => p.town && p.name === trip.places[n][0]);
+    if (popup) popup.remove();
+    pullSheet(false);
+    fit(around(trip.places[n]), true);
+    if (town >= 0) openPlace(town);
   }
 
   // The layers of a drawn map. The library writes a town twice, the second time as its own people do, and for
@@ -137,13 +154,14 @@ const TURN = 4;         // degrees a second when the globe turns
       sources.photo = { type: "raster", url: tileFile(meta.satellite_tiles),
         tileSize: 512 };
       layers.push({ id: "photo", type: "raster", source: "photo",
-        paint: { "raster-fade-duration": 0 } });
+        paint: { "raster-fade-duration": 0, "raster-saturation": world ? countries.grey() : 0 } });
     }
     if (meta.world_tiles) {
       sources.globe = { type: "vector", url: tileFile(meta.world_tiles) };
       // over the picture only the borders and names of the drawn map are left
       const seen = named("globe", photo ? basemaps.namedFlavor("dark") : flavor)
         .filter((l) => !photo || l.type === "symbol" || l.id.startsWith("boundaries"))
+        .filter((l) => !world || !/^places_(?!country)/.test(l.id))      // there every dot is a town that somebody was in
         .map((l) => (photo && l.type === "symbol" ? { ...l, paint: { ...l.paint,
           "text-color": css("--on-space"), "text-halo-color": css("--space"), "text-halo-width": 1.2 } } : l));
       layers.push(...seen.map((l) =>
@@ -182,6 +200,11 @@ const TURN = 4;         // degrees a second when the globe turns
       sprite: `${VENDOR}sprites/${dark ? "dark" : "light"}` };
   }
 
+  // Under a trip that is only its towns the line of another trip would look like its way.
+  function ownLines() {
+    return trip && trip.guess ? ["==", ["get", "trip"], trip.slug] : ["has", "trip"];
+  }
+
   function lineOpacity() {
     if (riding) return ["case", ["!=", ["get", "trip"], trip.slug], 0.15, 0.3];
     return trip ? ["case", ["!=", ["get", "trip"], trip.slug], 0.35,
@@ -189,15 +212,14 @@ const TURN = 4;         // degrees a second when the globe turns
   }
 
   function ownLayers() {
+    // near enough to see the places of a fan's map the dot for their town goes; a town that has nothing but its dot keeps it
+    const far = ["step", ["zoom"], true, 9, ["any", ["!=", ["get", "kind"], "stop"], ["==", ["get", "near"], 1]]];
     const round = { "line-cap": "round", "line-join": "round" };
     const text = { "text-color": css("--fg"), "text-halo-color": css("--sea"), "text-halo-width": 1.5 };
     return [
-      { id: "route", type: "line", source: "routes", layout: round, filter: ["!", ["get", "guess"]],
+      { id: "route", type: "line", source: "routes", layout: round, filter: ownLines(),
         paint: { "line-color": css("--trip"), "line-opacity": lineOpacity(),
           "line-width": ["interpolate", ["linear"], ["zoom"], 1, 2, 6, 5] } },
-      { id: "guess", type: "line", source: "routes", layout: { "line-join": "round" }, filter: ["get", "guess"],
-        paint: { "line-color": css("--trip"), "line-opacity": lineOpacity(), "line-dasharray": [2, 1.6],
-          "line-width": ["interpolate", ["linear"], ["zoom"], 1, 1.5, 6, 3] } },
       { id: "place", type: "circle", source: "places", filter: ["==", ["get", "on"], 0],
         layout: { visibility: words.any() ? "none" : "visible" },
         paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 5, 2.5, 9, 6],
@@ -213,14 +235,16 @@ const TURN = 4;         // degrees a second when the globe turns
         paint: { "circle-radius": 11, "circle-color": css("--accent"),
           "circle-stroke-color": css("--fg"), "circle-stroke-width": 3 } },
       ...words.layers(),
-      { id: "start", type: "circle", source: "labels",
-        paint: { "circle-radius": ["match", ["get", "kind"], "day", 5, 7],
+      { id: "start", type: "circle", source: "labels", filter: far,
+        paint: { "circle-radius": ["match", ["get", "kind"], "day", 5, "stop", 8, 7], "circle-opacity": ["case", ["==", ["get", "on"], 1], 1, 0.35],
+          "circle-stroke-color": css("--sea"), "circle-stroke-width": ["match", ["get", "kind"], "stop", 2, 0],
           "circle-color": ["match", ["get", "kind"], "day", css("--fg"), css("--trip")] } },
-      { id: "names", type: "symbol", source: "labels",
-        layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Medium"], "text-size": 13,
-          // a trip's name stands under its dot: beside it, a phone cut it off at the edge
+      { id: "names", type: "symbol", source: "labels", filter: far,
+        layout: { "text-field": ["match", ["get", "kind"], "stop", ["format", ["get", "name"], {}, "\n", {}, ["get", "days"], { "font-scale": 0.9 }], ["get", "name"]], "text-font": ["Noto Sans Medium"], "text-size": 13,
+          "text-justify": "auto",
+          // a trip's name stands under its dot: beside it, a phone cut it off at the edge; there a town's does too
           "text-variable-anchor-offset": ["match", ["get", "kind"],
-            "trip", ["literal", ["top", [0, 0.8], "bottom", [0, -0.8], "left", [0.8, 0], "right", [-0.8, 0]]],
+            isPhone() ? ["trip", "stop"] : "trip", ["literal", ["top", [0, 0.8], "bottom", [0, -0.8], "left", [0.8, 0], "right", [-0.8, 0]]],
             ["literal", ["left", [0.8, 0], "right", [-0.8, 0], "top", [0, 0.8], "bottom", [0, -0.8]]]] },
         paint: text },
     ];
@@ -263,14 +287,17 @@ const TURN = 4;         // degrees a second when the globe turns
       else if (riding) redraw();
       player.again();
     });
-    for (const layer of ["moment", "place", "said", "route", "guess", "start", "country"]) {
+    for (const layer of ["moment", "place", "said", "route", "start", "country", "town"]) {
       m.on("mouseenter", layer, () => { m.getCanvas().style.cursor = "pointer"; });
       m.on("mouseleave", layer, () => { m.getCanvas().style.cursor = ""; });
     }
     // What a country is, under the mouse; the globe waits while somebody reads. A finger opens the card, which
     // says the same and has the links.
     const tip = countries && mapTip(byId("map-box")), finger = (e) => e.originalEvent.pointerType === "touch" || matchMedia("(hover: none)").matches;
-    const under = (e) => m.queryRenderedFeatures(e.point, { layers: ["country"] });
+    const under = (e) => {                     // a dot is small, so a little beside it counts, for a finger more
+      const r = finger(e) ? 12 : 4, { x, y } = e.point;
+      return [...m.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: [...countries.rides(m), "town"] }), ...m.queryRenderedFeatures(e.point, { layers: ["country"] })];
+    };
     if (tip) {
       m.on("mousemove", (e) => {
         const lines = view === "countries" && !finger(e) && !e.originalEvent.buttons && m.getLayer("country") && countries.tip(under(e));
@@ -291,14 +318,15 @@ const TURN = 4;         // degrees a second when the globe turns
         return;
       }
       const near = [[e.point.x - 6, e.point.y - 6], [e.point.x + 6, e.point.y + 6]];
-      const hit = m.queryRenderedFeatures(near, { layers: ["said", "moment", "place", "start", "route", "guess"] })[0];
+      const hit = m.queryRenderedFeatures(near, { layers: ["said", "moment", "place", "start", "route"] })[0];
       if (!hit) return;
       const p = hit.properties;
       if (p.said != null) { openSaid(p.said); return; }
       if (p.i != null) openPlace(p.i);
+      else if (p.kind === "stop") goTo(p.n);
       else if (!trip) open(trips.find((t) => t.slug === p.trip), null);
       else if (p.kind !== "day" && p.trip !== trip.slug) open(trips.find((t) => t.slug === p.trip), null);
-      else open(trip, p.kind === "day" ? p.name.slice(4) : p.day);
+      else open(trip, p.day);
     });
     m.on("zoomend", () => {
       if (view === "trips" && !trip && m.getZoom() >= FULL_ZOOM) {
@@ -440,8 +468,10 @@ const TURN = 4;         // degrees a second when the globe turns
   function countriesUrl(year) {
     const p = new URLSearchParams({ v: "countries" });
     if (year) p.set("y", year);
-    if (countries.most()) p.set("by", "streams");
+    if (countries.by()) p.set("by", countries.by());
+    if (countries.near()) p.set("km", "1");
     if (countries.order()) p.set("o", countries.order());
+    if (countries.went()) p.set("went", countries.went());
     history.replaceState(null, "", `?${p}`);
   }
 
@@ -603,7 +633,16 @@ const TURN = 4;         // degrees a second when the globe turns
     byId("said-key").hidden = !words.any();
     byId("said-key").lastElementChild.textContent = say("said here: {word}", { word: words.asked() });
     for (const id of ["moment-key", "place-key"]) byId(id).hidden = words.any();
-    for (const id of ["route", "guess"]) if (map.getLayer(id)) map.setPaintProperty(id, "line-opacity", lineOpacity());
+    if (map.getLayer("route")) {
+      map.setPaintProperty("route", "line-opacity", lineOpacity());
+      map.setFilter("route", ownLines());
+    }
+    const shown = trip ? [trip] : trips;
+    byId("route-key").hidden = !shown.some((t) => Object.keys(t.days).some((d) => dayLines(t, d).length));
+    byId("stop-key").hidden = !(trip && trip.places);
+    const own = (trip && places.get(trip) || []).filter((p) => !p.town);
+    byId("moment-key").hidden ||= Boolean(trip) && !own.some((p) => p.m.length);
+    byId("place-key").hidden ||= Boolean(trip) && !own.some((p) => !p.m.length);
   }
 
   async function loadFull(t) {
@@ -630,7 +669,8 @@ const TURN = 4;         // degrees a second when the globe turns
     if (popup) popup.remove();
     if (map) {
       const lines = day ? trip.days[day].flat() : null;
-      const box = lines ? unionBox(lines.map(([x, y]) => [x, y, x, y]))
+      const box = lines && guessed(trip, day) ? unionBox(lines.map(([x, y]) => [x - TOWN_DEG, y - TOWN_DEG / 2, x + TOWN_DEG, y + TOWN_DEG / 2]))
+        : lines ? unionBox(lines.map(([x, y]) => [x, y, x, y]))
         : trip ? trip.bbox : unionBox(trips.map((x) => x.bbox));
       fit(box, animate);
     }
@@ -763,6 +803,18 @@ const TURN = 4;         // degrees a second when the globe turns
     }
     const fan = fanLine(trip);
     if (fan) head.append(fan);
+    if (trip.places && trip.places.length > 1 && map && hav(trip.bbox.slice(0, 2), trip.bbox.slice(2)) > FAR_KM) {       // too far apart to see more than dots
+      const row = elem("div", "jumps");
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-label", say("Show a town on the map"));
+      trip.places.forEach(([name], n) => {
+        const b = elem("button", "", name);
+        b.type = "button";
+        b.addEventListener("click", () => goTo(n));
+        row.append(b);
+      });
+      head.append(row);
+    }
     side.append(head, words.box);
     const order = Object.keys(trip.videos).map(Number)
       .sort((a, b) => (trip.videos[a].part || 0) - (trip.videos[b].part || 0) || a - b);
@@ -805,6 +857,8 @@ const TURN = 4;         // degrees a second when the globe turns
       plural(ids.length, "video"), !lines ? say("no route") : guessed(trip, d) ? "" : kmDrawn(dayKm(lines), trip.cut)]
       .filter(Boolean).join(" - ")));
     box.appendChild(head);
+    const went = lines && wentLine(trip, d);
+    if (went) box.appendChild(went);
     const list = elem("ul", "moments");
     const more = elem("div", "more");
     let shown = 0;

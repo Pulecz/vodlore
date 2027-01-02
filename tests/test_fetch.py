@@ -318,6 +318,27 @@ def test_fetch_young_none_retries_old_none_rests(arch):
     assert run_fetch(arch, retry_none=True)["fetched"] == 1
 
 
+@pytest.mark.parametrize("change, shown", [({}, 0), ({"title": "another"}, 1), ({"duration": 101.0}, 1), ({"chapters": [{"start_time": 0.0, "title": "intro"}]}, 1), ({"view_count": 5}, 0)])
+@pytest.mark.parametrize("title", ["t-AA", "a walk 11/13/2023"])
+def test_the_same_answer_twice_leaves_nothing_to_export(arch, change, shown, title):
+    """A young stream is asked for captions again and again; the pages are written again when something that they show is new."""
+    root, cfg, conn, yt = arch
+    seed(conn, "A" * 11)
+    expect_ok(yt, root, "A" * 11, subs=False, title=title)
+    run_fetch(arch)
+    assert yrow(conn, "A" * 11, "subs_status, export_dirty") == ("none", 1)
+    conn.execute("UPDATE videos SET export_dirty=0")
+    conn.commit()
+    expect_ok(yt, root, "A" * 11, subs=False, **{"title": title} | change)
+    assert run_fetch(arch)["none"] == 1
+    assert yrow(conn, "A" * 11, "export_dirty") == (shown,)
+    conn.execute("UPDATE videos SET export_dirty=1")
+    conn.commit()
+    expect_ok(yt, root, "A" * 11, subs=False, **{"title": title} | change)
+    run_fetch(arch)
+    assert yrow(conn, "A" * 11, "export_dirty") == (1,), "what waits goes on waiting"
+
+
 def test_fetch_unavailable_excluded_unless_flag(arch):
     root, cfg, conn, yt = arch
     seed(conn, "A" * 11, subs_status="unavailable", meta_fetched_at=NOW)

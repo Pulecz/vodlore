@@ -1,4 +1,5 @@
-"""A fan's map on the pages (D-146): a dashed way between its pins, no kilometres, who marked it.
+"""A day that nobody recorded on the pages (D-278): a fan's map (D-146) and a trip that has only towns. Places with
+their days, how it went on from each, no line, no kilometres, and who marked them.
 
 Day 1 goes Mill - Castle - Mill, so the way passes one place twice; day 2 has one pin beside
 a harbour and ends in an inn, which no page may know."""
@@ -10,6 +11,8 @@ import pytest
 from tests.helpers import A, C, seed_archive, write_srt
 from tests.test_browser import _served, assert_clean, browser, goto, map_ready, on_screen, page  # noqa: F401
 from tests.test_fanmap import kml, pin, put
+from tests.test_roadtrip import ROAD, on_trip
+from tests.test_ways import at, by_hand, chapters, was_in
 from vodlore import collections, export, geo, indexer, recap
 
 pytestmark = pytest.mark.browser
@@ -37,14 +40,74 @@ def fan_site(tmp_path_factory):
         yield s
 
 
-def test_the_map_draws_the_way_dashed_and_plays_a_pin(page, fan_site):  # noqa: F811
+@pytest.fixture(scope="module")
+def town_site(tmp_path_factory):
+    """Bonn and Aachen on day 1, then from there, the nearer one, by plane to Lisbon; the way from Bonn to Aachen was drawn by hand."""
+    root, cfg, conn = seed_archive(tmp_path_factory.mktemp("arch") / "arch", collection=True)
+    conn.execute("UPDATE videos SET stream_date='2024-03-02' WHERE youtube_id=?", (C,))
+    conn.commit()
+    was_in((root, cfg, conn), A=["Aachen", "Bonn"], C=["Lisbon"])
+    recap.add_challenge(conn, root, "trip1", "Swim", link=None)
+    by_hand(root, {"day": 1, "from": at("Bonn"), "to": at("Aachen"), "by": "bike", "line": [at("Bonn"), [6.5, 50.9], at("Aachen")]})
+    geo.import_all(conn, root)
+    indexer.index(conn, cfg, root)
+    chapters(conn, (1, 1200, "Walking in Bonn"), (3, 60, "Flying to Lisbon"))
+    export.export(conn, cfg, root)
+    with _served(root, conn, cfg) as s:
+        yield s
+
+
+NAMES = """(id) => [...new Set(document.getElementById('map').map.queryRenderedFeatures({ layers: [id] }).map((f) => `${f.properties.name} ${f.properties.days}`))].sort()"""
+
+
+def test_a_trip_of_towns_has_a_dot_for_each_and_a_plane_between_two(page, town_site):  # noqa: F811
+    goto(page, town_site, "map.html?c=trip1")
+    map_ready(page)
+    assert page.evaluate(NAMES, "start") == ["Aachen Day 1", "Bonn Day 1", "Lisbon Day 2"]
+    lines = page.evaluate("document.getElementById('map').map.querySourceFeatures('routes').map((f) => f.properties.day)")
+    assert set(lines) == {"1"}, "only what was drawn by hand is a line"
+    assert page.locator("#route-key").is_visible() and page.locator("#stop-key").is_visible() and page.locator("#moment-key").is_hidden()
+    one, two = (page.locator(f'#days [data-day="{d}"] .went-line') for d in (1, 2))
+    assert [x.get_attribute("title") for x in one.locator(".went-by").all()] == ["by bike"] and two.locator(".went-by").get_attribute("title") == "by plane"
+    inside = page.evaluate("wentLine({ places: [[`Bonn`]], ways: { 1: [[0, ``, `boat`]] } }, 1).textContent")
+    assert inside == "Bonn (with a boat trip)", "what happened in one town is no way to it"
+    assert " ".join(two.inner_text().split()).startswith("Aachen") and "Lisbon" in two.inner_text()
+    assert "Nobody recorded the way between the places." in page.inner_text("#days") and "marked by" not in page.inner_text("#days")
+    page.get_by_role("group", name="Show a town on the map").get_by_role("button", name="Lisbon").click()
+    page.locator(".place .place-name", has_text="Lisbon").wait_for()
+    page.wait_for_function("() => { const m = document.getElementById('map').map; return !m.isMoving() && m.getZoom() > 9; }")
+    assert page.locator(".place a").first.get_attribute("href").startswith(f"stream.html?v={C}&t=60")
+    assert_clean(page)
+
+
+def test_the_page_of_such_a_trip_names_its_towns(page, town_site):  # noqa: F811
+    goto(page, town_site, "trip.html?c=trip1")
+    page.locator(".box-route .stop").first.wait_for()
+    assert sorted(page.locator(".box-route .stop-name").all_text_contents()) == ["Aachen 1", "Bonn 1", "Lisbon 2"]
+    page.locator('[data-day="2024-03-02"]').first.click()
+    page.locator(".went-line .went-by").wait_for()
+    assert [d.get_attribute("data-days") for d in page.locator(".box-route .stop.on").all()] == ["2"]
+    assert_clean(page)
+
+
+def test_the_journey_goes_from_town_to_town_without_a_trail(page, town_site):  # noqa: F811
+    on_trip(page, town_site, "map.html?c=trip1&d=2", speed=100)
+    page.evaluate(f"() => {{ window.most = 0; setInterval(() => {{ const road = ({ROAD})('riding'); if (road) most = Math.max(most, road.length); }}, 5); }}")
+    page.get_by_role("button", name="Play this trip").click()
+    page.wait_for_function(f"() => {{ const road = ({ROAD})('ridden'); return road && road.length === 1; }}")
+    page.wait_for_function("cards.length === 1")
+    assert page.locator(".visit-text .went-by").last.get_attribute("title") == "by plane" and "Lisbon" in page.evaluate("cards")[0]
+    page.get_by_role("button", name="Play again").wait_for()
+    assert page.evaluate("most") == 0, "a flight has no trail, the day before has the line that was drawn"
+
+
+def test_the_map_has_no_line_of_a_fans_map_and_plays_a_pin(page, fan_site):  # noqa: F811
     goto(page, fan_site, "map.html?c=trip1")
     map_ready(page)
-    kinds = """(id) => [...new Set(document.getElementById('map').map.queryRenderedFeatures({ layers: [id] }).map((f) => f.properties.day))].sort()"""
-    assert page.evaluate(kinds, "guess") == ["1"] and page.evaluate(kinds, "route") == []
-    assert page.locator("#guess-key").is_visible() and page.locator("#route-key").is_hidden()
+    assert page.evaluate("document.getElementById('map').map.queryRenderedFeatures({ layers: ['route'] }).length") == 0
+    assert page.locator("#moment-key").is_visible() and page.locator("#route-key").is_hidden()
     side = page.inner_text("#days")
-    assert "Places marked by a fan. The dashed line joins them; nobody recorded the way between." in side
+    assert "Places marked by a fan. Nobody recorded the way between the places." in side
     assert " km" not in side and "no route" not in side and "Inn" not in side
     assert page.locator('#days [data-day="1"] .moments li').all_inner_texts() == ["0:10:00\nMill", "0:30:00\nCastle", "0:35:00\nMill"]
     page.mouse.click(*on_screen(page, *CASTLE))
@@ -60,16 +123,11 @@ def test_the_map_draws_the_way_dashed_and_plays_a_pin(page, fan_site):  # noqa: 
     assert_clean(page)
 
 
-def test_a_word_stands_between_the_right_two_pins(page, fan_site):  # noqa: F811
-    """0:15 is a quarter of the way to the castle, 0:31 a fifth of the way back from it."""
+def test_a_word_stands_at_the_last_place_before_it(page, fan_site):  # noqa: F811
+    """0:15 is at the mill and 0:31 at the castle: nobody knows when they left."""
     goto(page, fan_site, "words.html?q=hello")
     page.locator("#route .dot").first.wait_for()
-    x0, x1 = page.evaluate("""() => {
-      const [a, b] = document.querySelector('#route .way .guess').getAttribute('d').split('M')[1].split('L').map((p) => Number(p.split(' ')[0]));
-      return [a, b]; }""")
-    at = sorted((float(d.get_attribute("cx")) - x0) / (x1 - x0) for d in page.locator("#route .dot").all())
-    assert at == pytest.approx([0.25, 0.8], abs=0.02)
-    assert page.locator("#route .dot title").all_text_contents() == ["on the way, day 1: 1 time"] * 2
+    assert sorted(page.locator("#route .dot title").all_text_contents()) == ["Castle, day 1: 1 time", "Mill, day 1: 1 time"]
     assert "2 of 2 said during a trip on the map" in page.inner_text("#route") and "Places marked by a fan." in page.inner_text("#route")
     assert_clean(page)
 
@@ -78,17 +136,15 @@ def test_a_word_stands_between_the_right_two_pins(page, fan_site):  # noqa: F811
 def test_no_page_has_kilometres_for_it(page, fan_site, width):  # noqa: F811
     page.set_viewport_size({"width": width, "height": 900})
     goto(page, fan_site, "index.html")
-    page.locator("#trips .guess").wait_for(state="attached")
-    dashes = "(e) => getComputedStyle(e).strokeDasharray"
-    assert page.locator("#trips .way .guess").evaluate(dashes) != "none"
+    page.locator("#trips .way .stop").first.wait_for(state="attached")
     assert " km" not in page.inner_text("#trips") and "marked by" not in page.inner_text("#trips")
     page.locator("#trips .trip").first.click()
     page.locator("#trips .fan").wait_for()
     goto(page, fan_site, "trip.html?c=trip1")
-    page.locator(".box-route .today.guess").wait_for(state="attached")
+    page.locator(".box-route .stop.on").first.wait_for(state="attached")
     text = page.inner_text("main")
     assert "Travelled" not in text and " km" not in text and "Places marked by a fan." in text
-    assert page.locator(".box-route .today").evaluate(dashes) != "none" and page.locator(".box-route .today").get_attribute("d")
+    assert not page.locator(".box-route .today").get_attribute("d") and not page.locator(".box-route .way path").first.get_attribute("d")
     assert page.evaluate("document.documentElement.scrollWidth") <= width
     goto(page, fan_site, "year.html")
     page.wait_for_load_state("networkidle")
@@ -106,5 +162,5 @@ def test_a_name_that_was_given_stands_there_and_korean_has_it_all(page, fan_site
     page.evaluate("localStorage.setItem('language', 'ko')")
     page.reload()
     page.locator("#days .fan").wait_for()
-    said = page.inner_text("#days .fan") + page.inner_text("#guess-key")
-    assert "Ann <i>" in said and "\uc810\uc120" in said and "dashed" not in said and "joins" not in said
+    said = page.inner_text("#days .fan") + page.locator("#stop-key").text_content()
+    assert "Ann <i>" in said and "\uae30\ub85d" in said and "Nobody" not in said and "town" not in said

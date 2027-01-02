@@ -1,7 +1,7 @@
 """What the operator's own files say, brought into the database: every command that changes the
 archive does this first, and the admin's desk after each change."""
 
-from . import chapters, checks, collections, counters, db, elsewhere, geo, moments, overrides, places, recap, sounds, towns
+from . import chapters, checks, collections, counters, db, elsewhere, found, geo, moments, overrides, places, recap, sounds, towns
 
 
 def corrections(conn, cfg, root):
@@ -17,10 +17,14 @@ def corrections(conn, cfg, root):
     sounds.tidy(conn, root)
 
 
-def files(conn, root):
-    """The files that need the videos: collections, routes, what a trip tells."""
+def files(conn, root, cfg=None):
+    """The files that need the videos: collections, routes, what a trip tells. With `cfg`, new trips are looked for
+    (D-283): not after each press on the desk, whose Undo knows only its own files."""
     missing = set()
     collections.import_all(conn, root, missing)
+    if cfg and (n := found.note(conn, cfg, root)):
+        print(f"trips: {n} found that nobody marked, in {found.FILE}")
+        collections.import_all(conn, root)
     geo.import_all(conn, root, told=missing)
     recap.apply(conn, root)
     counters.apply(conn, root)

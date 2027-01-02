@@ -111,6 +111,7 @@ function mapTip(host) {
   box.hidden = true;
   box.setAttribute("role", "status");
   host.append(box);
+  box.addEventListener("mousedown", (e) => e.preventDefault());      // or the mark loses the focus, that closes the box, and its link is gone before the click
 
   function show(lines, x, y, link = null) {
     box.replaceChildren(...lines.filter(Boolean).map((text, n) => elem(n ? "span" : "b", "", text)));

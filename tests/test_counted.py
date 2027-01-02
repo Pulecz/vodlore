@@ -100,9 +100,11 @@ def test_two_counters_and_a_challenge_from_the_first_press_to_the_site(page, des
     said(page, "A name of one line is needed")
     assert page.evaluate("document.activeElement.id") == "challenge-title"
     page.get_by_label("The challenge").fill("500 km by bicycle")
+    page.get_by_text("It can be counted, for example").click()
     page.get_by_label("How far").fill("470")
     page.get_by_role("button", name="Write it down").click()
-    said(page, "A bar needs both numbers")
+    said(page, "Out of how many? Or leave all three empty.")
+    assert page.evaluate("document.activeElement.id") == "challenge-of"
     page.get_by_label("Out of how many").fill("500")
     page.get_by_label("Of what").fill("km")
     page.get_by_label("Its moment").fill(f"https://youtu.be/{A}?t=62")
@@ -197,6 +199,44 @@ def test_a_form_that_is_not_saved_stays(page, desk):  # noqa: F811
     page.wait_for_function("() => document.querySelectorAll('#counters li').length === 0")
 
 
+NUMBERS = [               # how far, out of how many, of what, how it went; the refusal, or what is kept
+    ("", "", "", "open", None, (None, None, "")),
+    ("", "1", "", "open", None, (0, 1, "")),                      # what somebody typed, and the form said "both or none" (T-228)
+    ("", "5", "km", "done", None, (5, 5, "km")),
+    ("", "5", "", "failed", None, (0, 5, "")),
+    ("0", "1", "", "open", None, (0, 1, "")),
+    ("3", "", "", "open", "Out of how many? Or leave all three empty.", None),
+    ("", "", "km", "open", "Out of how many? Or leave all three empty.", None),
+    ("3", "0", "", "open", '"Out of how many" is more than 0.', None),
+    ("three", "5", "", "open", "That is no number.", None)]
+
+
+def test_the_numbers_of_a_challenge_may_stay_empty(page, desk):  # noqa: F811
+    """T-228, D-264: each number alone, both, none. Whoever says only how many is not asked for the rest."""
+    new_counter(page, "Cats petted", "")
+    page.get_by_role("button", name="Put it on the site: Cats petted").click()
+    said(page, "on the site once")
+    written(page)                                             # with the switch for suggestions, as in vodlore.toml
+    page.goto(f"{desk['site']}year.html")
+    form, ask = page.locator(".change-form"), page.locator("#years-numbers button.change")          # it says "Suggested" after the first
+    for n, (have, of, unit, status, wrong, kept) in enumerate(NUMBERS):
+        ask.click()
+        form.get_by_label("The challenge").fill(f"A driver's license {n}")
+        form.get_by_label("How it went").select_option(status)
+        if have or of or unit:
+            form.get_by_text("It can be counted, for example").click()
+            for label, value in (("How far", have), ("Out of how many", of), ("Of what", unit)):
+                form.get_by_label(label).fill(value)
+        form.get_by_role("button", name="Put it in my list").click()
+        if wrong:
+            form.get_by_text(wrong).wait_for()
+            assert form.locator("[aria-invalid=true]").count() == 1
+            form.get_by_role("button", name="Leave it").click()
+        form.wait_for(state="detached")
+        one = page.evaluate("(name) => suggestions().list.find((c) => c.title === name) || null", f"A driver's license {n}")
+        assert (one and (one["have"], one["of"], one["unit"], one["status"])) == (kept and (*kept, status)), NUMBERS[n]
+
+
 def test_a_helper_counts_and_dares_from_the_site_alone(page, desk, tmp_path):  # noqa: F811
     new_counter(page, "Cats petted", "")
     page.get_by_role("button", name="Put it on the site: Cats petted").click()
@@ -211,36 +251,51 @@ def test_a_helper_counts_and_dares_from_the_site_alone(page, desk, tmp_path):  #
     form.get_by_label("What is it?").select_option(label="Once more: Cats petted")
     assert form.locator("input").count() == 1, "nothing to type but a note"
     checked(page)
-    form.get_by_role("button", name="Keep this suggestion").click()
+    form.get_by_role("button", name="Put it in my list").click()
     page.locator("#suggestions li", has_text="Once more: Cats petted").wait_for()
     page.goto(f"{desk['site']}trip.html?c=trip1")
     page.get_by_role("button", name="Suggest a challenge").click()
     form.get_by_label("The challenge").fill("Eat a bug")
+    assert not form.get_by_label("How far").is_visible(), "most challenges can not be counted, and nobody is asked for numbers"
+    form.get_by_text("It can be counted, for example").click()
     form.get_by_label("How far").fill("3")
     page.keyboard.press("Enter")
-    form.get_by_text("Give both numbers, or none.").wait_for()
+    form.get_by_text("Out of how many? Or leave all three empty.").wait_for()
     form.get_by_label("Out of how many").fill("5,5")
     checked(page)
     page.keyboard.press("Enter")
-    page.get_by_role("link", name="2 suggestions, look at them").click()
-    page.locator("#suggestions li").nth(1).wait_for()
+    page.goto(f"{desk['site']}year.html")                     # one of no trip, from the page of all years
+    page.get_by_role("button", name="Suggest a challenge").click()
+    form.get_by_label("The challenge").fill("100 countries")
+    checked(page)
+    page.keyboard.press("Enter")
+    page.get_by_role("link", name="3 suggestions, look at them").click()
+    page.locator("#suggestions li").nth(2).wait_for()
     with page.expect_download() as d:
         page.get_by_role("button", name="Save them as a file").click()
     data = json.loads(d.value.path().read_text(encoding="utf-8"))
-    assert [c["kind"] for c in data["changes"]] == ["count", "challenge"] and data["changes"][1] == {
+    assert [(c["kind"], c.get("trip")) for c in data["changes"]] == [("count", None), ("challenge", "trip1"), ("challenge", "0")] and data["changes"][1] == {
         "kind": "challenge", "trip": "trip1", "title": "Eat a bug", "status": "done", "have": 3, "of": 5.5, "unit": "", "video": None, "t": None}
     d.value.save_as(tmp_path / "ana.json")
     page.goto(desk["url"])
     page.get_by_role("button", name="Open a file of suggestions").wait_for()
     page.set_input_files("#suggestions-file", tmp_path / "ana.json")
     rows = page.locator(".suggestion")
-    rows.nth(1).wait_for()
+    rows.nth(2).wait_for()
     assert "Cats petted: 1" in rows.nth(0).inner_text() and "Eat a bug, done, 3 of 5.5" in rows.nth(1).inner_text()
     checked(page)
-    for left in (1, 0):
+    for left in (2, 1, 0):
         rows.nth(0).get_by_role("button", name="Accept").click()
         page.wait_for_function("(n) => document.querySelectorAll('.suggestion').length === n", arg=left)
     assert "Eat a bug" in (desk["root"] / "data/diary/trips.toml").read_text(encoding="utf-8")
+    go(page, "counters")
+    page.locator("#challenges li", has_text="no trip, done").wait_for()
+    page.get_by_role("button", name="Change 100 countries").click()
+    assert page.get_by_label("Of the trip").locator("option:checked").inner_text() == "no trip, for everything"
+    page.get_by_role("button", name="Leave it").click()
+    written(page)
+    page.goto(f"{desk['site']}year.html")
+    page.get_by_role("region", name="Challenges").locator(".challenge", has_text="100 countries").wait_for()
 
 
 @pytest.mark.parametrize("width", [390, 1024, 1440])

@@ -1,6 +1,6 @@
 [project]
 name = "vodlore"
-version = "0.6.0.dev17"
+version = "0.6.0.dev26"
 description = "Makes a searchable website out of a streamer's YouTube archive: every word, every trip, every day"
 requires-python = ">=3.12"
 license = "AGPL-3.0-or-later"   # plus LICENSE-EXCEPTION: a website made with it is free (D-125)

@@ -77,7 +77,10 @@ applyTheme(); // set data-theme ASAP (before first paint of the rest)
 // Whatever a page reads goes through here. At most FILES_AT_ONCE files are under way, the rest waits in
 // the order it was asked for. 429: too many visitors, so the whole page pauses and then asks
 // again, the oldest question first. 503 with a Retry-After: the site was closed by hand.
+// 502, 504 or no answer at all: the server is away, for a new start or for longer, and the page waits in the same
+// way (D-262). Only for what is read: a change that is sent twice could arrive twice.
 const FILES_AT_ONCE = 6;
+const LONG_AWAY_S = 600;
 const queue = { asked: 0, jobs: [], running: 0, refused: 0, since: 0, until: 0, closed: false };
 
 // Seconds until the page asks again: `been` is how long it has waited so far, `said` what the
@@ -89,9 +92,10 @@ function queuePause(been, said, dice) {
 
 // Like fetch, answered when the last byte is there. `timeout`: milliseconds for one try, without
 // the waiting. `accept(r)` sees the answer before its body is read and may throw.
-function askData(url, { signal, timeout, accept, ...options } = {}) {
+// `patient`: wait for a server that is away; the site's own data always does.
+function askData(url, { signal, timeout, accept, patient = url.startsWith("data/"), ...options } = {}) {
   return new Promise((done, fail) => {
-    const job = { n: queue.asked++, url, signal, timeout, accept, options, done, fail, refused: false };
+    const job = { n: queue.asked++, url, signal, timeout, accept, patient, options, done, fail, refused: false };
     if (signal) {
       signal.addEventListener("abort", () => {              // nobody waits for it any more
         const at = queue.jobs.indexOf(job);
@@ -122,6 +126,7 @@ async function askOne(job) {
   try {
     r = await fetch(job.url, { ...job.options, signal: job.timeout ? AbortSignal.timeout(job.timeout) : job.signal });
     if (r.status === 429) return waitInLine(job, Number(r.headers.get("Retry-After")));
+    if (job.patient && (r.status === 502 || r.status === 504)) return waitInLine(job, 0, true);
     if (r.status === 503 && r.headers.has("Retry-After")) {
       queue.closed = true;
       sayQueue(closedText());
@@ -131,6 +136,7 @@ async function askOne(job) {
     answer = new Response(await r.arrayBuffer(), { status: r.status, headers: r.headers });
   } catch (e) {
     if (r && r.body && !r.bodyUsed) r.body.cancel().catch(() => {});       // the rest is not wanted
+    if (!r && job.patient && e instanceof TypeError && location.protocol !== "file:") return waitInLine(job, 0, true);
     answered(job);
     job.fail(r && r.ok && !job.accept ? new CutOff() : e);
     return;
@@ -141,7 +147,7 @@ async function askOne(job) {
 
 class CutOff extends Error {}        // the answer began and its end never came
 
-function waitInLine(job, said) {
+function waitInLine(job, said, away = false) {
   if (!job.refused) queue.refused++;
   job.refused = true;
   queue.jobs.push(job);
@@ -149,13 +155,54 @@ function waitInLine(job, said) {
   if (queue.until || queue.closed) return;                  // asked before this pause began
   const now = performance.now() / 1000;
   queue.since = queue.since || now;
-  queue.until = now + queuePause(now - queue.since, said, Math.random());
-  setTimeout(() => {
+  const been = now - queue.since;
+  // away: the longer it takes, the less often, for everybody comes back at the same moment
+  queue.until = now + (away ? Math.min(3 + been / 20, 20) * (0.7 + 0.6 * Math.random()) : queuePause(been, said, Math.random()));
+  const go = () => {
+    clearTimeout(next);
     queue.until = 0;
     askNext();
-  }, (queue.until - now) * 1000);
+  };
+  const next = setTimeout(go, (queue.until - now) * 1000);
   document.documentElement.classList.remove("waiting");     // say.js hides the page until it has its words
-  sayQueue(say("Many people are here right now. You are in the queue, this page goes on by itself."));
+  if (typeof say !== "function") return sayQueue("Quick maintenance, brb in a few. No need to reload.");      // say.js itself is what did not come
+  if (!away) return sayQueue(say("Many people are here right now. You are in the queue, this page goes on by itself."));
+  if (navigator.onLine === false) return sayQueue(say("Looks like your internet is gone. No need to reload once it is back."));
+  if (been < LONG_AWAY_S) return sayQueue(say("Quick maintenance, brb in a few. No need to reload."));
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = say("Try now");
+  b.addEventListener("click", go, { once: true });
+  sayQueue(say("Still not back, sorry! No need to reload, or come by later."), b);
+}
+
+// The answer for a script or a style sheet that did not come: true once the server has it. It waits for a server that is away.
+async function serverHas(file) {
+  try {
+    return (await askData(file, { patient: true, cache: "no-store" })).ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+// A page without one of its files did not begin, so nothing is lost when it loads itself again. Once a minute at
+// most: a file that comes and still does not run would go on for ever.
+const missed = new Set();            // while one is waited for, what fails without it is no news
+async function beginAgain(file) {
+  if (missed.has(file)) return;
+  missed.add(file);
+  const last = "vods-again", now = Date.now(), giveUp = () => {
+    missed.delete(file);
+    showFailure(`${file.split("/").pop()}: not there`);
+  };
+  if (!(await serverHas(file))) return giveUp();
+  let before = now;
+  try {
+    before = Number(sessionStorage.getItem(last));
+    sessionStorage.setItem(last, String(Date.now()));
+  } catch (_) { /* no storage: it says so instead */ }
+  if (now - before < 60_000) return giveUp();
+  location.reload();
 }
 
 function answered(job) {
@@ -169,9 +216,9 @@ function answered(job) {
 const closedText = () => say("Closed for the moment. Please come back later.");
 
 // The one line of the queue under the header; no text takes it away.
-function sayQueue(text) {
+function sayQueue(text, ...more) {
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => (queue.refused || queue.closed) && sayQueue(text), { once: true });
+    document.addEventListener("DOMContentLoaded", () => (queue.refused || queue.closed) && sayQueue(text, ...more), { once: true });
     return;
   }
   let box = document.getElementById("queue");
@@ -182,7 +229,7 @@ function sayQueue(text) {
     box.setAttribute("role", "status");
     underHeader(box);
   }
-  box.textContent = text;
+  box.replaceChildren(text, ...more.flatMap((e) => [" ", e]));
 }
 
 // --- the site's data files ------------------------------------------------------
@@ -211,16 +258,14 @@ async function loadData(path, none) {
   }
 }
 
-// A line of the page about itself. A name that was still on its way becomes the page's own.
+// A line of the page about itself.
 function underHeader(box) {
-  const name = document.getElementById("site-title");
-  if (name.textContent === "\u2026") name.textContent = document.title;
   document.querySelector("header").after(box);
 }
 
 // Whatever a page did not expect: it says so above its content instead of staying empty.
 function showFailure(what) {
-  if (document.getElementById("failure") || queue.closed) return;            // the first one is the cause
+  if (document.getElementById("failure") || queue.closed || missed.size) return;            // the first one is the cause
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", () => showFailure(what));
     return;
@@ -242,9 +287,15 @@ window.addEventListener("unhandledrejection", (e) => showFailure(e.reason instan
 // sheet that is not there tells only itself, not the window.
 window.addEventListener("error", (e) => {
   const file = e.target.src || (e.target.rel === "stylesheet" && e.target.href);
-  if (e.target.tagName === "SCRIPT" || (e.target.tagName === "LINK" && file)) showFailure(`${file.split("/").pop()}: not there`);
+  if (e.target.tagName === "SCRIPT" || (e.target.tagName === "LINK" && file)) { if (!e.target.dataset.later) beginAgain(file); }
   else if (e.error && (e.filename || "").startsWith(location.origin)) showFailure(e.message);
 }, true);
+
+// The style sheet stands before this script, so its failure is over before anybody listens: it is empty then.
+document.addEventListener("DOMContentLoaded", () => {
+  const link = document.querySelector('link[href="app.css"]');
+  if (link && !(link.sheet && link.sheet.cssRules.length)) beginAgain(link.href);
+}, { once: true });
 
 // --- page furniture shared by the pages ----------------------------------------
 
@@ -256,12 +307,14 @@ let known = { meta: {}, collections: {} };      // for what is loaded later: sug
 function mountPage(meta, page, collections) {
   features = meta.features || {};
   for (const el of document.querySelectorAll("[data-icon]")) iconed(el, el.dataset.icon);
+  for (const c of Object.values(collections)) if (c.found) c.title = foundTitle(c);
   known = { meta, collections };
   document.getElementById("nav-moments").hidden = !meta.moments && !keptList().items.length;
   const tab = document.getElementById("nav-trips");
   tab.hidden = !meta.recap;                        // "Series" for a channel that does not travel
   tab.lastChild.data = say(Object.values(collections).some((c) => c.kind === "trip") ? "Trips" : "Series");
   document.getElementById("nav-years").hidden = !meta.years;
+  document.getElementById("nav-ideas").hidden = features.ideas !== true;
   if (features.send === true && kept("team", false)) {                     // who was here as one of the team once, in this browser: send.js
     const team = iconed(pageLink("team.html", say("Team")), "people");
     if (document.getElementById("team-page")) team.setAttribute("aria-current", "page");
@@ -272,14 +325,29 @@ function mountPage(meta, page, collections) {
     !meta.countries && !Object.values(collections).some((c) => c.has_geo);
   const title = meta.site.title || say("Archive");
   document.title = page ? `${say(page)} — ${title}` : title;
-  document.getElementById("site-title").textContent = title;
+  document.getElementById("site-title").textContent = title;      // the export wrote it there already; this one is in the visitor's language
+  document.documentElement.dataset.ready = "";                    // the settings are read: the tests wait for it
   mountFooter(meta, collections);
   mountThemeToggle(document.getElementById("theme-toggle"));
   if (features.random !== false && (meta.moments || meta.chapters)) mountRandom(meta);
   if (features.feedback === true) mountFeedback();
   document.getElementById("theme-toggle").before(languageButton());
   if (meta.live) loadLater("live.js").then(() => mountLive(meta.live));
-  if (features.send === true && new URLSearchParams(location.search).has("login")) (typeof loginFailed === "function" ? Promise.resolve() : loadLater("send.js")).then(() => loginFailed());
+  if (features.send === true && new URLSearchParams(location.search).has("login")) needSend().then(() => loginFailed());
+  else if (features.send === true) sendWhatWaited();
+}
+
+const needSend = () => (typeof askTeam === "function" ? Promise.resolve() : loadLater("send.js"));      // some pages have it from the start
+
+// Back from Discord after a press on "Log in with Discord and send it" (suggest.js). What the login was for is taken out
+// first, so that a reload sends nothing twice, and before another part of the page reads it (afterLogin).
+function sendWhatWaited() {
+  let which = null;
+  try {
+    which = (JSON.parse(sessionStorage.getItem(here("login"))) || {}).send;
+    if (which) sessionStorage.removeItem(here("login"));
+  } catch (_) { /* a browser that keeps nothing: the page says it at "My suggestions" */ }
+  if (which) Promise.all([loadLater("suggest.js"), needSend()]).then(() => sendAfterLogin(which));
 }
 
 // The map fills its page and has none.
@@ -289,8 +357,10 @@ function mountFooter(meta, collections) {
   const theirs = (meta.from || []).map(([name, href]) => Object.assign(elem("a", "", name), { href, target: "_blank", rel: "noopener" }));
   const thanks = elem("p");
   if (theirs.length) thanks.append(...sayParts("Streams that YouTube does not have, and many towns: from {name}. Thank you!", { name: theirs[0] }));
-  footer.replaceChildren(siteMap(meta, collections, own ? [...own.children] : []), ...(theirs.length ? [thanks] : []), ...[meta.site.footer, who && say("Unofficial, made by a fan. Should something go away? Tell {name}.", { name: who })]
-    .filter(Boolean).map((line) => elem("p", "", line)), ...(meta.site.made_with ? [madeWith(meta.site.made_with)] : []));
+  const fan = elem("p", "", who && say("Unofficial, made by a fan. Should something go away? Tell {name}.", { name: who }));
+  if (who && features.feedback === true) fan.append(" ", awayButton());
+  footer.replaceChildren(siteMap(meta, collections, own ? [...own.children] : []), ...(theirs.length ? [thanks] : []),
+    ...(meta.site.footer ? [elem("p", "", meta.site.footer)] : []), ...(who ? [fan] : []), ...(meta.site.made_with ? [madeWith(meta.site.made_with)] : []));
   footer.hidden = false;
 }
 
@@ -343,6 +413,30 @@ function languageButton() {
   return b;
 }
 
+// The box of "Feedback", which asks what should go away when `away`; false when it does not load.
+async function askInBox(button, draft, away) {
+  try {
+    if (typeof askTeam !== "function") await loadLater("send.js");
+    await loadLater("feedback.js");
+  } catch (_) {
+    return false;
+  }
+  openFeedback(button, draft, away);
+  return true;
+}
+
+// Behind the name at the bottom: whoever is in a stream need not look for a way to that person (D-276).
+function awayButton() {
+  const b = elem("button", "pill", say("Say what should go"));
+  b.id = "should-go";
+  b.type = "button";
+  b.setAttribute("aria-expanded", "false");
+  b.addEventListener("click", async () => {
+    if (!await askInBox(b, undefined, true)) b.textContent = say("There is no answer now. Try again later.");
+  });
+  return b;
+}
+
 // "Feedback" in the header, which stays in sight on every page, so it covers nothing (T-185). Who went to Discord from its
 // box finds the box as it was.
 function mountFeedback() {
@@ -356,14 +450,7 @@ function mountFeedback() {
   b.append(elem("span", "", say("Feedback")));
   document.getElementById("theme-toggle").before(b);
   const open = async (draft) => {
-    try {
-      if (typeof askTeam !== "function") await loadLater("send.js");
-      await loadLater("feedback.js");
-    } catch (_) {
-      b.title = say("There is no answer now. Try again later.");
-      return;
-    }
-    openFeedback(b, draft);
+    if (!await askInBox(b, draft, Boolean(draft && draft.away))) b.title = say("There is no answer now. Try again later.");
   };
   b.addEventListener("click", () => open());
   try {
@@ -417,12 +504,6 @@ async function translatedAt(v, vid, from, to = from) {
     texts.push(...lines.map((l) => l[2]));
   }
   return texts.length ? elem("span", "tr-line", say("Translated by a program: {text}", { text: texts.join(" ") })) : null;
-}
-
-// A filter with nothing to choose is not shown: a channel without trips, or in one language.
-// `least`: its options that are no choice.
-function hideIdle(select, least) {
-  select.parentElement.hidden = select.options.length <= least && !select.value;
 }
 
 // "Europe  28 of 50" with a bar under it.
@@ -712,6 +793,43 @@ function suggestButton(v, t, title) {
 // "Copy" takes the title and the link with its second, to paste into a chat; many play it there. Only the
 // last one pressed says "Copied", because only that one is in the clipboard. `label` writes the word.
 let copied = null;
+// The flag of a country, from the two letters of its code (D-260). `drawnFlag` shows it also where the system has none,
+// as Chrome on Windows: the font is known from the first flag on, and asked for only by a letter it has.
+function flagOf(code) {
+  return String.fromCodePoint(...[...code].map((c) => 0x1F1E6 + c.charCodeAt(0) - 65));
+}
+
+let flagFont = null;
+function drawnFlag(code) {
+  if (!flagFont) document.fonts.add(flagFont = new FontFace("Flags", 'url("vendor/flags.woff2") format("woff2")', { unicodeRange: "U+1F1E6-1F1FF", display: "swap" }));
+  return elem("span", "land-flag", flagOf(code));
+}
+
+// An article of the free travel guide.
+const guideLink = (name) => `https://en.wikivoyage.org/wiki/${encodeURIComponent(name.replace(/ /g, "_")).replace(/%2F/g, "/")}`;
+
+// "About TOWN", closed (D-259). What is in it is asked for by the first press.
+function aboutFold(it) {
+  const box = elem("details", "about-place"), top = elem("summary", "", say("About {name}", { name: it.town || it.name })), inside = elem("div");
+  let asked = false;
+  box.append(top, inside);
+  box.addEventListener("toggle", async () => {
+    if (!box.open || asked) return;
+    asked = true;
+    inside.append(elem("p", "side-meta", say("One moment.")));
+    try {
+      if (typeof drawAbout !== "function") await loadLater("about.js");
+      const drawn = elem("div");
+      await drawAbout(drawn, it);
+      inside.replaceChildren(...drawn.childNodes);
+    } catch (e) {
+      asked = false;                       // closed and opened again, it asks again
+      inside.replaceChildren(elem("p", "side-meta", e.message));
+    }
+  });
+  return box;
+}
+
 // "Where was it?": the countries and towns of a stream, and from when on, to correct (D-235).
 function whereButton(v, host) {
   return v && v.yt && !v.rm && known.meta.countries ? changeButton(say("Where was it?"), { kind: "where", v, about: streamName(v).name }, host) : "";
@@ -785,20 +903,25 @@ function mountRandom(meta) {
 // Both live in this browser alone. What a change needs is loaded by the first press; a site that
 // did not switch it on never loads it.
 const loadedLater = {};
-function loadLater(file) {
+function loadLater(file, again = false) {
   loadedLater[file] = loadedLater[file] || new Promise((done, failed) => {
     const s = elem("script");
+    s.dataset.later = "1";
     s.src = file;
     s.onload = done;
-    s.onerror = () => {
-      delete loadedLater[file];            // the next press asks again: a server that starts anew is away for a minute
+    s.onerror = async () => {
+      delete loadedLater[file];            // the next press asks again
       s.remove();
-      failed(new Error(say("{file}: the server did not send it", { file })));
+      if (!again && await serverHas(file)) loadLater(file, true).then(done, failed);       // the press goes on by itself
+      else failed(new Error(say("{file}: the server did not send it", { file })));
     };
     document.head.append(s);
   });
   return loadedLater[file];
 }
+
+// A challenge of no trip, like 100 countries; "0" stands for the trip (D-261).
+const suggestChallenge = () => changeButton(say("Suggest a challenge"), { kind: "challenge", trip: "0", about: say("for everything") }, (b) => b.closest("section"));
 
 // `what`: {kind: "subtitle" | "moment" | "place" | "challenge", ...}, as suggest.js reads it. The form opens
 // at the end of the element that `host` names, or of the button's own row.

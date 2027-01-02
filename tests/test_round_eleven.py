@@ -75,11 +75,12 @@ def test_a_trip_is_called_a_trip_and_a_bar_has_only_its_number(browser, page, to
     pg.locator("#bars button").first.wait_for()
     assert pg.locator("#bars .plot-names span").all_inner_texts() == ["2023", "2024", "2025"]
     assert pg.locator("#bars button").first.get_attribute("aria-label").startswith("2023\ub144")
-    assert pg.inner_text("#col-name") == "\uc5ec\ud589"
+    pg.locator("#f-show").click()
+    assert "\uc5ec\ud589" in pg.locator("#fits .kinds button").all_inner_texts()
     ctx.close()
     goto(page, told_site, "words.html")
     page.locator("#before").wait_for()
-    assert page.locator("#f-col option").first.inner_text() == "all trips" and page.locator("#suggestions").is_hidden()
+    assert "Trip" in page.locator("#fits .kinds button").all_inner_texts() and page.locator("#suggestions").is_hidden()
 
 
 def test_a_random_moment_shows_its_picture_and_the_picture_plays(page, year_site):  # noqa: F811

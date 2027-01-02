@@ -429,38 +429,21 @@ def way_map():
                [pin("Harbour", 48.5, 16.5, C, "15:00")])
 
 
-def test_the_way_joins_what_shows_in_the_order_of_the_stream(seeded):
+def test_a_day_is_its_places_in_the_order_of_the_stream_and_no_line(seeded):
     root, _, conn = seeded
     put(root, way_map())
     geo.import_all(conn, root)
     built = geo.build(conn)
     t = trips.build(conn, built)["trips"]["1"]
-    (line,), (alone,) = t["days"]["1"], t["days"]["2"]
-    assert [p[:2] for p in line] == [[16.1, 48.1], [16.4, 48.4], [16.1, 48.1]] and [p[:2] for p in alone] == [[16.5, 48.5]] * 2
+    (there, back), (on,) = t["days"]["1"], t["days"]["2"]
+    assert [p[:2] for p in there] == [[16.1, 48.1], [16.4, 48.4]] == [p[:2] for p in back][::-1] and [p[:2] for p in on] == [[16.1, 48.1], [16.5, 48.5]]
     assert t["guess"] == [1, 2] and t["fan"] == 1 and "km" not in t and "cut" not in t
-    half = line[1][2]
-    assert line[2][2] == pytest.approx(2 * half, abs=0.02)
-    assert t["videos"]["1"]["a"] == [[0, 0.0], [600, 0.0], [1800, half], [2100, line[2][2]], [3600, line[2][2]]] and t["videos"]["1"]["by"] == "places"
-    feats = built[1]["routes"]["features"]
-    assert [f["properties"] for f in feats] == [{"day": 1, "guess": 1}, {"day": 2, "guess": 1}] and "16.9" not in json.dumps(feats)
+    half, whole = there[1][2], back[1][2]
+    assert whole == pytest.approx(2 * half, abs=0.02)
+    assert t["videos"]["1"] == {"day": 1, "by": "places", "a": [[0, 0.0], [1799, 0.0], [1800, half], [2099, half], [2100, whole], [3600, whole]]}, "at a place until the next one"
+    assert built[1]["routes"]["features"] == [] and "16.9" not in json.dumps({**t, "land": []}), "nobody recorded a line, and the inn is not on the site"
     assert tiles.trip_inputs(built[1]) == ([], [(m["lng"], m["lat"]) for m in built[1]["markers"]])         # no tiles along a flight
     assert places.of_route(t) == {}                                  # and no country for one that a straight line crosses
-
-
-def test_there_and_back_do_not_lie_on_each_other(seeded):
-    """Two dashed lines over each other look like a road that somebody recorded."""
-    root, _, conn = seeded
-    put(root, kml([pin("Mill", 48.0, 16.0, A, "10:00"), pin("Far", 52.0, 16.0, A, "30:00"), pin("Mill", 48.0, 16.0, A, "50:00")]))
-    geo.import_all(conn, root)
-    t = trips.build(conn, geo.build(conn))["trips"]["1"]
-    (line,) = t["days"]["1"]
-    box = geo.build(conn)[1]["bbox"]
-    assert box[0] < 15.6 and box[2] > 16.4, "the bow is inside"
-    there, back = line[:17], line[16:]
-    assert (there[0][:2], there[-1][:2], back[-1][:2]) == ([16.0, 48.0], [16.0, 52.0], [16.0, 48.0]) and len(line) == 33
-    assert there[8][0] == pytest.approx(16 + 4 * 0.07 / 0.643, abs=0.01) and back[8][0] == pytest.approx(16 - 4 * 0.07 / 0.643, abs=0.01)
-    assert [s for s, _ in t["videos"]["1"]["a"]] == [0, 600, 1800, 3000, 3600]
-    assert [at for _, at in t["videos"]["1"]["a"]] == pytest.approx([0, 0, line[16][2], line[32][2], line[32][2]]), "a pin stands at its own corner"
 
 
 def test_a_day_with_a_route_keeps_it_and_its_kilometres(seeded):

@@ -348,3 +348,18 @@ authors, and the shortened text is under the same licence.
 The outlines of the states of the US
 
 Natural Earth, https://www.naturalearthdata.com, public domain.
+
+================================================================================
+The flags (flags.woff2), out of Twemoji Mozilla 0.6.0
+
+Copyright 2020 Twitter, Inc and other contributors, https://github.com/twitter/twemoji
+The drawings are licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+Made into a font by Mozilla (https://github.com/mozilla/twemoji-colr) and cut down to the
+flags by TalkJS (https://github.com/talkjs/country-flag-emoji-polyfill); unchanged here.
+
+
+================================================================================
+Clip parts of 2026-12-31 (clipparts.js, clipparts.css)
+
+By the author of the program that made this site, and under its licence, the GNU Affero
+General Public License, version 3 or later: https://www.gnu.org/licenses/agpl-3.0.html

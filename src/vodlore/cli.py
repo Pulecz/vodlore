@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import archive, collections as collections_mod, db
 from . import export as export_mod, fetch as fetch_mod, geo, indexer, ingest as ingest_mod
-from . import clips, compare, edits, frames, listen, live_setup, moments, nights, pictures, places, reading, recordings, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, tokens, translate, twitch
+from . import clips, compare, edits, frames, listen, live_setup, moments, nights, photos, pictures, places, reading, recordings, report, satellite, sights, stays, subs as subs_mod, supercut, takeout, tiles, tokens, translate, twitch
 from . import happened, recap, sending, settle, trust, ui, usage
 
 
@@ -96,7 +96,7 @@ def cmd_index(args):
     root, cfg, conn = _open_archive(args)
     with archive.Lock(root):
         settle.corrections(conn, cfg, root)
-        settle.files(conn, root)
+        settle.files(conn, root, cfg)
         indexer.index(conn, cfg, root, limit=args.limit)
     conn.close()
 
@@ -109,6 +109,7 @@ def cmd_update(args):
     _apply_cookies(args, cfg)
     for sentence in archive.git_tells(root):
         ui.warn(sentence)
+    export_mod.not_older(root)               # before anything is fetched for pages that it may not write
     with archive.Lock(root):
         fetch_mod.discover(conn, cfg, root)
         recordings.look(conn, cfg)
@@ -116,10 +117,11 @@ def cmd_update(args):
         if sending.ready(root):
             sending.tell(conn, root)
         settle.corrections(conn, cfg, root)
-        settle.files(conn, root)
+        settle.files(conn, root, cfg)
         fetch_mod.fetch(conn, cfg, root, limit=args.limit)
         indexer.index(conn, cfg, root)
         _pictures(conn, cfg, root, args.limit, through=60)           # ten streams; `vodlore pictures` gets all. A refusal is told and stops nothing else
+        _photos(conn, cfg, root, photos.A_RUN if args.limit is None else min(args.limit, photos.A_RUN))
         (dirty,) = conn.execute(
             "SELECT (SELECT count(*) FROM videos WHERE export_dirty=1) "
             "+ (SELECT count(*) FROM dirty_words)").fetchone()
@@ -138,7 +140,7 @@ def cmd_export(args):
     root, cfg, conn = _open_archive(args)
     with archive.Lock(root):
         settle.corrections(conn, cfg, root)
-        settle.files(conn, root)
+        settle.files(conn, root, cfg)
         export_mod.export(conn, cfg, root, full=args.full,
                           gz=True if args.gzip else None, dry=args.dry_run)
     conn.close()
@@ -255,11 +257,19 @@ def _pictures(conn, cfg, root, limit, dry=False, through=None):
                              limit if through is None else min(through, through if limit is None else limit), dry, "streams"))
 
 
+def _photos(conn, cfg, root, limit=None):
+    """The photos of the towns out of Wikimedia Commons (D-259); no refusal of YouTube is a reason to leave them out."""
+    if cfg.features.get("guide") is not False:
+        photos.fetch(root, photos.wanted(places.build(conn, geo.fresh(conn, geo.place_limit(cfg))) or {"countries": ()}), limit)
+
+
 def cmd_pictures(args):
     root, cfg, conn = _open_archive(args)
     with archive.Lock(root):
         settle.corrections(conn, cfg, root)
         done = _pictures(conn, cfg, root, args.limit, args.dry_run)
+        if not args.dry_run:
+            _photos(conn, cfg, root, args.limit)
     conn.close()
     if not done:
         raise SystemExit(1)
@@ -702,7 +712,7 @@ def parser():
     rw = resub.add_parser("words", help="confirm words that may stand on the page")
     rc = resub.add_parser("challenge", help="add a challenge; without --done or --failed it is not finished")
     for p in (rs, rw, rc):
-        p.add_argument("trip", help="the collection's short name, like island-loop")
+        p.add_argument("trip", help="the collection's short name, like island-loop" + ("; 0 for a challenge of no trip" if p is rc else ""))
         p.set_defaults(func=cmd_recap)
     rw.add_argument("words", nargs="+", metavar="WORD")
     rc.add_argument("title", help="in quotes")

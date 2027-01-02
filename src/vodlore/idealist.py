@@ -1,9 +1,17 @@
 """The part of the desk's page "Ideas" that keeps them (T-128): type one in or paste a message, change it,
 say that it is done. What is typed here has the yes of the team (D-167). Each answer is one block in
-data/diary/ideas.toml with its Undo."""
+data/diary/ideas.toml with its Undo. An idea for the site itself (D-265) stands among them, and what the streamer said
+to it can be said here, too, when they told it in another way."""
 
 from . import diary, edits, goal, guide, ideas, moments, places, takeout, wishes
 from .door import Refused
+
+
+HERE = "This site"               # in the place of a country's name
+
+
+def _land(code):
+    return HERE if code == ideas.SITE else places.world()[code][0]
 
 
 def _line(text):
@@ -26,10 +34,26 @@ class IdeaList:
         text, found = self._file()
         with self.desk.db() as conn:
             blocked = takeout.blocked_of(conn)
-        rows = [i | {"ref": ref, "land": places.world()[i["country"]][0], "hidden": ideas.hidden(i, blocked) is not None}
+        rows = [i | {"ref": ref, "land": _land(i["country"]), "hidden": ideas.hidden(i, blocked) is not None}
                 for i, ref in zip(found, edits.KINDS["idea"].entries(text))]
-        return {"ideas": sorted(reversed(rows), key=lambda r: r["video"] is not None), "world": [[c, n] for c, (n, _) in sorted(places.world().items(), key=lambda x: x[1][0])],
+        return {"ideas": sorted(reversed(rows), key=lambda r: r["video"] is not None), "world": [*([[ideas.SITE, HERE]] if self._on(rows) else []), *([c, n] for c, (n, _) in sorted(places.world().items(), key=lambda x: x[1][0]))],
                 "long": ideas.LONG, "links": ideas.LINKS}
+
+    def _on(self, rows):
+        """Whether the form takes an idea for the site: with the page "Ideas", or when one is there."""
+        return self.desk.cfg().features.get("ideas") is True or any(r["country"] == ideas.SITE for r in rows)
+
+    def pick(self, asked):
+        """What the streamer said to an idea for the site: yes, later, no, or "" to take it back."""
+        text, found = self._file()
+        ref, pick = self._ref(asked, text), asked.get("pick")
+        if ref is None or ref["country"] != ideas.SITE or pick not in (*ideas.PICKS, ""):
+            raise Refused(400, "no such idea")
+        if ref.get("pick", "") == pick:
+            return self.list() | {"saved": None}
+        with self.desk.db() as conn:
+            i = ref.get("id") or ideas.id_of(conn, ref["country"], ref["name"].strip())
+        return self._wrote(f"The streamer's {pick}: {ref['name']}" if pick else f"No answer of the streamer any more: {ref['name']}", ref, ideas.with_pick(ref, i, pick))
 
     def guide(self, query):
         """Sights out of the travel guide for a name of a town or a thing, in one country or in all (D-184)."""
@@ -56,8 +80,10 @@ class IdeaList:
                 raise Refused(400, "no such idea")
             return self._wrote(f"Idea taken away: {ref['name']}", ref, None)
         code = asked.get("country")
-        if not isinstance(code, str) or code not in places.world():
+        if not isinstance(code, str) or code not in places.world() and code != ideas.SITE:
             raise Refused(422, "Write the name of a country from the list.", "idea-country")
+        if ref and ref["country"] != code and ideas.SITE in (ref["country"], code) and any(k in ref for k in ("video", *ideas.OF_SITE)):
+            raise Refused(422, "An idea for this site and one for a country are two things: take this one away and write the other.", "idea-country")
         if code in goal.never(self.desk.root):
             raise Refused(422, f"{places.world()[code][0]} is on the list \"Not going there\".", "idea-country")
         new = {"country": code}
@@ -77,18 +103,20 @@ class IdeaList:
             raise Refused(422, "A word in it is one that never appears on the site.", f"idea-{key}")
         if any(i["country"] == code and i["name"].lower() == new["name"].lower() and block != ref for i, block in zip(found, edits.KINDS["idea"].entries(text))):
             raise Refused(409, "This idea is there already.")
-        new = {k: v for k, v in (new | {"links": links}).items() if v} | {k: ref[k] for k in ("video", "t") if ref and k in ref}
+        new = {k: v for k, v in (new | {"links": links}).items() if v} | {k: ref[k] for k in ("video", "t", *sorted(ideas.OF_SITE)) if ref and k in ref}
         if ref and ("id" in ref or (ref["country"], ref["name"].strip()) != (code, new["name"])):
             new["id"] = was          # who wanted it wants it under another name, too
         if new == ref:
             return self.list() | {"saved": None}
-        return self._wrote(f"{'Idea changed' if ref else 'Idea'} for {places.world()[code][0]}: {new['name']}", ref, new)
+        return self._wrote(f"{'Idea changed' if ref else 'Idea'} for {_land(code) if code != ideas.SITE else 'this site'}: {new['name']}", ref, new)
 
     def done(self, asked):
         """It was done, in this second of a stream; or it is open again (`again`)."""
         text, _ = self._file()
         if (ref := self._ref(asked, text)) is None:
             raise Refused(400, "no such idea")
+        if ref["country"] == ideas.SITE:
+            raise Refused(422, "Only an idea for a country is done in a stream. Take this one away when it is built.")
         new = {k: v for k, v in ref.items() if k not in ("video", "t")}
         if asked.get("again"):
             return self._wrote(f"Open again: {ref['name']}", ref, new)

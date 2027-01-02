@@ -20,6 +20,7 @@ function mountList(host, { videos, trips, moments, chapters }) {
   let given = null;             // the list of the address
   let quiet = false;            // a change that needs no new drawing
   let drawn = 0;                // a newer drawing makes the older one stop
+  let cutting = null;           // "Cut and order" while it is open (cutorder.js)
 
   // The moment's name: what was said there, if it was kept from Words, else as the page has it, else the
   // chapter it lies in, else the stream.
@@ -68,7 +69,8 @@ function mountList(host, { videos, trips, moments, chapters }) {
     await names(list.items);
     if (mine !== drawn) return;
     const focus = document.activeElement && document.activeElement.dataset.key;
-    host.replaceChildren(...(given ? givenHead(given) : ownHead(own)), rows(list), foot(list));
+    if (cutting && given) closeCut();
+    host.replaceChildren(...(given ? givenHead(given) : ownHead(own)), cutting ? cutting.node : rows(list), foot(list));
     const again = focus && host.querySelector(`[data-key="${CSS.escape(focus)}"]`);
     if (again) again.focus();
   }
@@ -105,8 +107,52 @@ function mountList(host, { videos, trips, moments, chapters }) {
     });
     label.append(input);
     const head = elem("div", "list-head");
-    head.append(label, buttons(own, press(say("Empty the list"), () => { emptied = keptList(); keep("list", { name: "", items: [] }); })));
+    const team = features.send === true && kept("team", false);           // the same sign as for the tab "Team" (D-279)
+    head.append(label, buttons(own, ...(team ? [cutButton()] : []), press(say("Empty the list"), () => { emptied = keptList(); keep("list", { name: "", items: [] }); })));
     return [head];
+  }
+
+  // --- cut and order, for the team ------------------------------------------------------------
+
+  function cutButton() {
+    const b = press(say(cutting ? "Back to the list" : "Cut and order"), async () => {
+      if (cutting) closeCut();
+      else {
+        b.disabled = true;
+        await Promise.all([loadLater("cutorder.js"), names(keptList().items)]);
+        let full = keptList();
+        cutting = await mountCut(full, about, videos, (items) => {
+          quiet = true;
+          change((l) => { l.items = items; });
+          quiet = false;
+          if (!items.length) { closeCut(); emptied = full; return draw(); }
+          full = keptList();
+          host.lastElementChild.replaceWith(foot(full));
+        });
+      }
+      await draw();
+      host.querySelector("[data-key=cut]")?.focus();
+    }, cutting ? "go" : "");
+    b.dataset.key = "cut";
+    return b;
+  }
+
+  function closeCut() {
+    cutting.close();
+    cutting = null;
+  }
+
+  // The list changed elsewhere: by "Keep" on this page, or in another tab.
+  function changed() {
+    if (quiet) return;
+    const { items } = keptList(), key = (i) => `${i.y} ${i.t} ${i.s}`;
+    if (items.length) emptied = null;
+    if (cutting) {
+      const have = cutting.items().map(key), more = items.slice(have.length);
+      if (more.length && have.every((k, n) => k === key(items[n]))) return cutting.add(more);
+      if (items.map(key).join() !== have.join()) closeCut();
+    }
+    draw();
   }
 
   function givenHead(list) {
@@ -196,9 +242,9 @@ function mountList(host, { videos, trips, moments, chapters }) {
     }
   }
 
-  document.addEventListener("kept-list", () => { if (quiet) return; if (keptList().items.length) emptied = null; draw(); });
+  document.addEventListener("kept-list", changed);
   window.addEventListener("hashchange", draw);
-  window.addEventListener("storage", draw);          // the same list in another tab
+  window.addEventListener("storage", changed);       // the same list in another tab
   return draw();
 }
 

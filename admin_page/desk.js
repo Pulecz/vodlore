@@ -5,12 +5,12 @@
 
 const byId = (id) => document.getElementById(id);
 const PAGES = { start: openStart, check: openCheck, streams: openStreams, subtitles: openSubtitles, map: openMap, year: openYear, countries: openCountries, places: openPlaces,
-  counters: openCounters, game: openGame, news: openNews, feedback: openFeedback, wishes: openWishes, team: openTeam };
+  counters: openCounters, game: openGame, news: openNews, feedback: openFeedback, wishes: openWishes, guests: (name) => openGuests(name && decodeURIComponent(name)), team: openTeam };
 const READ = { start: openStart, check: readCheck, streams: readSorted, subtitles: readStream, map: readTrip, year: readYear, countries: readCountries, places: readPlaces,
-  counters: readCounters, game: readGame, news: openNews, feedback: readFeedback, wishes: readWishes, team: openTeam };
+  counters: readCounters, game: readGame, news: openNews, feedback: readFeedback, wishes: readWishes, guests: readGuests, team: openTeam };
 // the words of the menu that hold more than one page
 const PARTS_OF = { streams: { streams: "All streams", subtitles: "Subtitles", map: "Map" },
-  site: { year: "Year", countries: "Countries", places: "Places", counters: "Counters", game: "Game", news: "What's new" }, people: { feedback: "Feedback", wishes: "Ideas", team: "The team" } };
+  site: { year: "Year", countries: "Countries", places: "Places", counters: "Counters", game: "Game", news: "What's new" }, people: { feedback: "Feedback", wishes: "Ideas", guests: "Guests", team: "The team" } };
 const PLAY = "M2 1l7 4-7 4z", TICK = "M2 6l3 3 6-7", DASH = "M2 6h8";
 const MOON = "M9.5 8.2A4.6 4.6 0 1 1 5.3 1.6a3.7 3.7 0 0 0 4.2 6.6z";
 
@@ -142,7 +142,9 @@ function drawStart() {
 }
 
 // What the head of the page says for each kind of question, for one and for several.
-const FIRST = { border: (n) => `${plural(n, "border day")} ${n === 1 ? "comes" : "come"} first`, stay: (n) => `${plural(n, "stay")} whose country nobody checked`,
+const FIRST = { border: (n) => `${plural(n, "border day")} ${n === 1 ? "comes" : "come"} first`,
+  way: (n) => `${plural(n, "long way")} of which nobody knows how`,
+  doubt: (n) => `${plural(n, "checked stream")} whose title names another country`, stay: (n) => `${plural(n, "stay")} whose country nobody checked`,
   differ: (n) => `${n === 1 ? "Once" : `${n.toLocaleString("en-US")} times`} another list says something else`, land: (n) => `${plural(n, "stay")} without a video`,
   town: (n) => `${plural(n, "stay")} whose towns nobody checked`, bare: (n) => `${plural(n, "stay")} without a town` };
 const isNext = (k) => k.n > k.later;
@@ -178,7 +180,7 @@ function people() {
 }
 
 function ends() {
-  return el("div", { className: "row small" }, desk.site ? el("a", { href: desk.site, id: "see", target: "_blank" }, "See the site") : null, el("a", { href: "#", role: "button", id: "settings", onclick: openSettings }, "Settings"), button("Close the desk", closeDesk, { id: "close" }),
+  return el("div", { className: "row small" }, desk.site ? el("a", { href: desk.site, id: "see", target: "_blank" }, "See the site") : null, el("a", { href: "#", role: "button", id: "desk-settings", onclick: openSettings }, "Settings"), button("Close the desk", closeDesk, { id: "close" }),
     el("span", { className: "muted" }, "Open only on this computer."));
 }
 
@@ -496,8 +498,45 @@ async function route() {
 // The page that is open now, drawn from what the files say.
 const again = () => READ[document.body.dataset.page]();
 
+const busy = () => busyDrawing() || busyWriting() || busySorting() || busyCounting();
+
+// --- "Refresh", in the head of every page (D-270) ------------------------------------------------------
+
+const typed = new Set();   // the fields somebody wrote into: a page with one of them is not drawn anew
+byId("content").addEventListener("input", (e) => { if (e.target.matches("textarea, input:not([type=search], [type=checkbox], [type=radio])")) typed.add(e.target); });
+
+function halfWritten() {
+  for (const field of typed) if (!field.isConnected) typed.delete(field);
+  return busy() || [...typed].some((field) => field.value.trim() && field.checkVisibility());
+}
+
+// Whatever is new, from the server and from the files, on the page that is open. A silent server costs only its part.
+async function refresh() {
+  tell("Looking for what is new ...");
+  const left = (r) => r.files.reduce((n, f) => n + f.of - f.done, 0), texts = () => (feedbackList.ready ? feedbackList.rows.length + feedbackList.left : 0);
+  const had = left(await ask("suggested")), read = texts();
+  let done = {}, silent = "";
+  await readTeam();
+  const heardOf = (e) => { if (!(e instanceof Refused)) throw e; silent = e.message; };
+  await Promise.all([crew.ready && ask("ask-server", {}).then((r) => { ({ done, ...crew } = r); }).catch(heardOf), ask("feedback").then((r) => { feedbackList = r; }).catch(heardOf)]);
+  const [state, now] = await Promise.all([ask("state"), ask("suggested")]);
+  desk = { ...state, asked: desk?.asked, proposed: desk?.proposed, far: desk?.far, files: now.files, answers: now.answers };
+  drawBar();
+  drawPeopleCount();
+  const half = halfWritten();
+  if (!half) await again();
+  const line = (n, one, more, href) => (n > 0 ? el("a", { href }, `${plural(n, one, more)} ${n === 1 ? "is" : "are"} new`) : null);
+  const came = [line(left(now) - had, "suggestion", "suggestions", "#start"), line(done.ideas, "idea", "ideas", "#wishes"), line(texts() - read, "text of feedback", "texts of feedback", "#feedback"),
+    done.picks ? el("a", { href: "#wishes" }, `${plural(done.picks, "idea")} ${done.picks === 1 ? "has" : "have"} an answer of the streamer`) : null,
+    done.counted ? el("a", { href: "#start" }, `${plural(done.counted, "correction")} of your team ${done.counted === 1 ? "counts" : "count"} already`) : null,
+    done.gone ? el("a", { href: "#wishes" }, `the team took ${plural(done.gone, "idea")} away`) : null,
+    crew.ready && crew.waiting ? el("a", { href: `${crew.site}team.html`, target: "_blank", rel: "noopener noreferrer" }, `${plural(crew.waiting, "thing")} ${crew.waiting === 1 ? "waits" : "wait"} for a yes of the team`) : null].filter(Boolean);
+  tell(el("span", {}, ...(silent ? [`${silent} What is on this computer was read again. `] : []), ...came.flatMap((a, i) => [i ? ", " : "", a]), came.length ? ". " : silent ? "" : "Nothing new. ",
+    half ? "Something on this page is half written, so it stays as it is. Save it, then press \"Refresh\" again." : ""), Boolean(silent));
+}
+
 async function closeDesk() {
-  if (busyDrawing() || busyWriting() || busySorting() || busyCounting()) return tell("Something is not saved yet. Save it or leave it, then close the desk.", true);
+  if (busy()) return tell("Something is not saved yet. Save it or leave it, then close the desk.", true);
   try {
     await ask("close", {});
   } catch { /* it is closed already */ }
@@ -506,7 +545,8 @@ async function closeDesk() {
   return undefined;
 }
 
-window.addEventListener("beforeunload", (e) => { if (busyDrawing() || busyWriting() || busySorting() || busyCounting()) e.preventDefault(); });
+window.addEventListener("beforeunload", (e) => { if (busy()) e.preventDefault(); });
+byId("pending").before(doing("Refresh", refresh, { id: "refresh" }));
 window.addEventListener("hashchange", route);
 if (!window.location.hash || /^#(waiting|start)/.test(window.location.hash)) route();
 else {

@@ -78,18 +78,23 @@ const LEAD_S = 0.4;         // a line is the current one a little before its fir
     const fact = (what, parts) => { if (parts.length) facts.append(elem("dt", "", what), withCommas(parts)); };
     if (meta.countries) {
       const places = await loadData("places.json"), n = Number(id), naming = countryNamer();
-      const lands = places.countries.filter((c) => c[4].includes(n)), towns = (places.towns || []).filter((t) => t[4].includes(n));
+      const lands = places.countries.filter((c) => c[4].includes(n)), towns = (places.towns || []).filter((t) => t[4].includes(n)), told = (own.about || []).map((i) => places.towns[i]);
       fact(say(lands.length > 1 ? "Countries" : "Country"), lands.map(([code, land]) => pageLink(`country.html?c=${encodeURIComponent(code)}`, naming(code, land))));
       fact(say(towns.length > 1 ? "Towns" : "Town"), towns.map((t) => t[1]));
+      const names = new Map(lands.map(([code, land]) => [code, naming(code, land)]));
+      at("stream-places").replaceChildren(...(features.guide === false ? [] : told.length ? told.map(([code, town, lat, lon]) => ({ code, name: names.get(code) || "", town, at: [lat, lon] }))
+        : lands.map(([code]) => ({ code, name: names.get(code), town: "" }))).map((it) => aboutFold({ ...it, videos, stream: id })));
     }
     const trips = v.cols.map((c) => collections[c]).filter(Boolean);
     fact(say(trips.length > 1 ? "Trips" : "Trip"), trips.map((c) => (meta.recap ? pageLink(`trip.html?${new URLSearchParams({ c: c.slug, ...(v.date && { d: v.date }) })}`, c.title) : c.title)));
+    const guests = meta.people ? (await loadData("people.json", [])).filter((p) => p.on.includes(Number(id))) : [];
+    fact(say("With"), guests.map((p) => pageLink(`index.html?who=${encodeURIComponent(p.name)}`, p.name)));
     fact(say("Moments"), (own.moments || []).map(([t, what]) => {
       const a = jump(t, fmtTs(t));
       a.append(" ", elem("span", "", what));
       return a;
     }));
-    at("stream-do").append(...[v.yt && !v.rm && signed(watchLink(v, start, "button", say("Open on YouTube")), "youtube"), ...(canPlay ? placeLinks(v, start) : []), whereButton(v, () => at("stream-about"))].filter(Boolean));
+    at("stream-do").append(...[v.yt && !v.rm && signed(watchLink(v, start, "button", say("Open on YouTube")), "youtube"), ...(canPlay ? placeLinks(v, start) : []), whereButton(v, () => at("stream-about")), meta.with && v.yt && !v.rm && changeButton(say("Who else is here?"), { kind: "with", v, about: streamName(v).name }, () => at("stream-about"))].filter(Boolean));
     if (canPlay) at("stream-note").textContent = say("Plays from YouTube, which sees your visit.");
   }
 

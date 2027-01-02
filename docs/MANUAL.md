@@ -338,9 +338,9 @@ vodlore search bear --lang ko                # only streams captioned in Korean
 ```
 
 `--lang` keeps the videos whose caption track (the file `index` reads, see
-above) is in that language: `ko` matches a `.ko-orig.json3` track. The Words
-page has the same filter, Language, and the same answer; its address carries
-it as `l=ko`. A track file without a language tag (`<id>.srt`) matches no
+above) is in that language: `ko` matches a `.ko-orig.json3` track. On the Words
+page type the language into the field and press its name: the answer is the same, and
+the address carries it as `l=ko`. A track file without a language tag (`<id>.srt`) matches no
 language.
 
 Each line: youtube-id, date, timestamp, and the spoken context. Combine with the
@@ -490,6 +490,17 @@ vodlore super "bear spray" --collection mytrip -o bears.mp4
   picture and sound, and each can be made up to five seconds longer at both ends. Keep the
   file and the folder together. A stream that you have as a whole on the disk is used as it is.
   If the editor asks where the files are, show it the folder once.
+- **Your team can cut and order.** Who logged in as one of the team finds "Cut and order" above
+  the list on Moments. The moments become a row of pictures: pull one to another place, pull
+  the two ends of the bar below the video, or press a word, and the piece begins or ends
+  there. An end stays at the second where you let it go. "Cut in two", "Take out", three
+  orders, and "Undo" for each step. With the keys: Space plays, the arrows move the chosen
+  end by a second, Q and W set the start and the end to where the video stands, Delete takes
+  the piece out. "Save as a file" gives the file for `vodlore super --list`. Other visitors
+  do not see the button; their list has up, down and a length.
+- **Somebody else cuts the video?** `help.html#cutters` on your site tells them the way: they
+  collect moments, put them in order, press "Save as a file" and send you the file. You make
+  `soup.xml` of it and give them that file and its folder.
 - Videos removed from YouTube with no local file are skipped with a warning
   (nothing left to download); heed the "not indexed yet" / "sub file changed"
   warnings — run `vodlore index` and re-try to cut from current subtitles.
@@ -545,6 +556,11 @@ ExecStart=/home/me/bin/upload-site
 ```
 
 What you saved on the desk goes out with it, finished or not.
+
+**An older version never writes over newer pages.** `archive.db.made-by` says which version wrote
+the site. `export`, `update` and the desk stop when they are older than that, before they fetch or
+write anything. Install the newer version and run them again. To go back on purpose, delete that
+file.
 
 A rate-limit halt exits nonzero mid-run and loses nothing — the next tick
 resumes exactly where it stopped. During the first big load this cron IS the
@@ -764,7 +780,8 @@ vodlore compare --write        # fill it, as one change
 
 ## The site's pages
 
-**Streams** (the first page) begins with what a new visitor needs: what the site is, one
+**Streams** (the first page) begins with what a new visitor needs: the name of the site (`title` under
+`[site]`) and its address, so that whoever shows the page says the right one; what the site is, one
 field, and the visited countries on a small map that opens the large one. **The field** finds titles and
 chapters while somebody types, and says how often a single word was said. **Enter** or
 **Show every place** opens the Words page with all of them. The three moments are those with
@@ -777,9 +794,15 @@ newest trip, the country game, and pages of your own that have a picture (see "A
 own"). The archive fills the first three by itself. With a goal for the countries, the small
 map says how far it is. The three moments for somebody new stand below the doors.
 
+A long stream is often two or three videos. Then the page says both numbers: "8 streams since 2023,
+in 9 parts", and above the list how many parts have no video.
+
 The list has every video, the newest first, and the newest one plays with one press. The buttons
-above it give another order (see "The order of a list"). The filters narrow by year, trip, country
-and caption language; **Clear filters** resets them all. Each square of the calendar is one
+above it give another order (see "The order of a list").
+
+The field above it takes names of every kind and any text; the next part is about it.
+
+Each square of the calendar is one
 week; the stronger its colour, the more hours were streamed that week, compared with this
 archive's other weeks. Click a square to see only that week, click it again to undo. With
 the keyboard, Tab reaches the calendar and the arrow keys move inside it. Chapters that
@@ -789,13 +812,50 @@ A title is shown without its date and its "[ Part 2 ]", because both stand under
 field still finds the whole title as YouTube has it. On a phone **Start here**, **Calendar**
 and **Trips** jump further down, **Filters** opens the rest.
 
+**The search field** is the same on the first page and on Words. It takes everything: a streamer, a
+country, a town, a trip, a year, a language, and any text. Type the first letters of a name and press
+it below the field. It stays in the field, only its streams are left, and the next one can be added.
+
+| In the field | What it finds |
+|---|---|
+| **Mara** | the streams with Mara, also under the other names that you wrote down for them |
+| **Mara** **Nils** | the streams in which both are there |
+| **Mara** **Japan** | the streams with Mara in Japan |
+| **Japan** **2025** | the streams in Japan in 2025 |
+| **Japan** `ferry` | while you type: these streams, with "ferry" in the title or a chapter; with Enter: every time that "ferry" was said in them |
+| `our ferry` | the two words, one after the other |
+| `boat\|ferry` | one or the other, on Words |
+| `@` | all streamers; `@ma` those with "ma" |
+
+- Two streamers mean that both are there. A second country, town, trip, year or language takes the
+  place of the first. A week of the calendar counts as a year.
+- The number beside a name says how many streams would be left. A name with 0 can not be pressed.
+- The × takes one name off, Backspace in the empty field the last one, **Clear filters** all of them.
+- A press on the empty field shows the kinds: **Streamer**, **Country**, **Town**, **Trip**, **Year**,
+  **Language**. On a phone **Filters** does. Each opens its own names,
+  the most frequent first, and the years from the newest.
+- With the keyboard the down arrow goes to the names, Enter takes one, Esc closes them. Enter in the
+  field itself always searches what was said, and the names go along to Words.
+- The address keeps the names, so it can be sent to somebody.
+- There is no "without" and no "one of these two streamers".
+
+Streamers are there once you wrote down who else is in the streams (see "Who else is in a stream"),
+countries and towns once they are known (see "Countries"), languages when there is more than one. Your
+visitors find the same in `help.html#how-search`, with examples out of your archive.
+
 **The bottom of every page** has all pages of this archive in groups, your own links, your
 footer and whom to tell. The map and the country game have none, because the globe fills the
 screen.
 
-**How this site works** (`help.html`, linked there) is the manual for your visitors: the idea
-in five steps, then a short part for each page with examples to press. You write nothing for
-it. The examples come from the archive, and a part whose page is not there is left out.
+**How this site works** (`help.html`, linked there) is the manual for everybody else. It has five
+parts: for viewers, for moderators, for the streamer, for whoever cuts videos, and for whoever
+runs the site. Each part has an address, so you can send somebody `help.html#moderators` or
+`help.html#cutters`. You write nothing for it. The examples come from the archive, and what is
+switched off or not there is left out: the part for moderators is there only with `send = true`.
+The pictures in it show a made-up streamer.
+
+**Ideas** (`ideas.html`, in the top bar with `ideas = true` under `[features]`) says what the site can
+do today, what could be next, and takes ideas for the site itself. See "Ideas for the site".
 
 **What's new** (`news.html`, linked there once it has an entry) says what changed and answers
 what people asked. You write both in `vodlore admin`, page "Feedback": see "Answers, and what
@@ -867,7 +927,7 @@ year or a trip first to hear only those. **To keep some of them**, put a tick at
 press **Keep these**: they go into the visitor's own list on the Moments page, each named by what
 was said. On a phone the
 lines come first; **Per year** and **On the route** lead down to the two boxes, and **Filters**
-opens the choice of year, trip and language.
+shows the names to choose from.
 
 **On the route**, beside the results, shows where on a trip the word was said. A dot is
 placed by the time, between the places known for that stream, so a long stop can shift
@@ -1008,9 +1068,9 @@ off = "game"            # or "site"
 ```
 
 The address bar always holds the current search and filters (`?q=`, `y=`, `c=`, `l=`, `p=`
-for a country, `w=` for a week, `d=` for a trip's day: its number on the map, its date on
-the trip's page), so a link to a result can be shared. What stands in the
-field of the first page is not part of it.
+for a country, `t=` for a town, `who=` for a streamer, once for each, `w=` for a week, `d=` for
+a trip's day: its number on the map, its date on the trip's page), so a link to a result can be
+shared. A text in the field of the first page is not part of it.
 A link to a video always opens a new tab.
 
 ### Title, footer and colours
@@ -1041,7 +1101,9 @@ sentence names nobody. The feed of new streams calls the streamer its author.
 `made_by` writes "Unofficial, made by a fan. Should something go away? Tell Sam." at the bottom of
 every page, in English or Korean like the page. Use it when the streamer did not ask for the
 site: people see that it is not official, and somebody who is in a stream knows whom to ask.
-Leave it out for a site of the streamer's own.
+Leave it out for a site of the streamer's own. With `feedback = true` (see "Feedback") there is a button
+behind it, **Say what should go**. Who opens a page without JavaScript reads the line, too, and a link
+to your site says it below the name of the streamer, where a chat shows what is behind a link.
 
 **What it is made with.** The site never names vodlore by itself. If you want to say it, or to name
 another program of yours, write
@@ -1095,7 +1157,7 @@ take the block out, and the link is gone.
 The pages are dark, or light when the viewer's system asks for it; the round button in the
 toolbar overrides that. The tab's icon has the accent colour, also on the home screen of a
 phone. A shared link shows the site's name and one sentence about the page; put a picture of
-yours into `site/extra/` and
+yours into `site/extra/`, 1200 pixels wide and 630 high, and
 its whole public address under `[site]` as `preview = "https://..."`, and the link shows
 that too. With the address of the site itself, `address = "https://example.org/archive/"`,
 the export also writes `feed.xml`: the 30 newest streams for a feed reader, title, date and
@@ -1162,6 +1224,24 @@ file.jsonl` (rows `{"youtube_id": …, "collection": …, "confidence": …,
 "note": …}`) appends commented suggestions to the matching tomls; re-imports
 never duplicate.
 
+### Trips that nobody marked
+
+Every `index` looks for trips by itself: streams in a row whose titles count days or parts ("Day 3", "Part 2"), or that
+were all in countries away from home. What you marked in `data/collections/` always goes first. On the page "Trips" your
+own trips and the found ones that somebody confirmed stand on top with their pictures. All others are in the calendar
+below them, which is folded: a press on a year opens the list of its trips. The page of a found trip says that the
+program found it.
+
+- **On the desk:** "Streams", and choose it on top. Its name and its first and last day can be changed there. "It is
+  right" keeps it, "It is no trip" takes it off the site.
+- **Visitors** who may suggest changes see "Is that right?" on its page. From somebody you trust it counts at once, from
+  others it waits for your yes. This needs `suggest_changes` or `send`.
+- **By hand:** `data/diary/found.toml` holds the answers, one block each. Delete a block, and the program decides again.
+- **None of them:** `found_trips = false` below `[site]` in `vodlore.toml`.
+
+A trip that is right but needs days, parts or a route becomes one of your own: tick its streams and put them into "a
+new trip".
+
 ### Sorting streams on the desk
 
 `vodlore admin`, then "Streams". It opens with the new streams that are in no trip. Tick
@@ -1179,6 +1259,7 @@ A press on a stream opens its page:
   when `fetch` reads the stream again, and lies in `data/chapters/<id>.toml`. "Take
   YouTube's again" goes back.
 - **Moments**: "This is a moment" while the player runs, a name, and "Set the moment".
+- **Travelled by**: the flights and rides that the map shows from this stream. Say how it really was, or press "No ride".
 
 Everything can also be written by hand, in the files that this manual describes.
 
@@ -1235,8 +1316,9 @@ the fan made, run the same line without `--new`.
 - Pins in mainland China are moved by about 500 m, because the maps there use a shifted grid.
   If they were right before, write `china_shift = false` into `days.toml`, at the top.
 - Hotels are left out, see below. Look at the desk's page "Map" before you export.
-- The site joins the pins of a day with a dashed line and says that nobody recorded the way. Such
-  a trip has no kilometres.
+- The site shows the places without a line between them and says that nobody recorded the way.
+  Between two places it says how it went on, by plane or by train for example, see "The map,
+  drawn by hand". Such a trip has no kilometres, except where you draw the way.
 - Ask the person who made the map. It is their work, and their own map still shows the hotels.
   The site says "Places marked by a fan". If they want their name there, write
   `marked_by = "Their name"` into `data/collections/<trip>.toml`, above the first `[[videos]]`.
@@ -1324,6 +1406,23 @@ what the video itself shows, and streams that are still on YouTube.
   hide it. Moments of the streams that stand there go with it.
 - **A private place:** a circle on every trip, on no page. It is written to
   `data/private.toml`.
+
+**A trip without a recorded route** has a list of stops instead: the pins of a fan's map, or
+the towns you confirmed. You have to draw nothing. Press a day to see its stops in their
+order, and between them how it went on: plane, train, bus, car, scooter, bike, boat or on
+foot. Most are known already, and the page says why, with the second to play.
+
+- **Wrong, or nothing there:** "Change" shows the icons; press the right one. The same one again
+  takes it away.
+- **Draw it:** a line for this piece only, from one stop to the next, for a walk or a bike
+  tour that people should see. Only drawn pieces have kilometres.
+- **The stops of the day:** the arrows beside a stop move it up or down, the cross takes it out,
+  "Add a stop" puts a new one in. "The stops as they were" gives back those of the program.
+- "Fits between no two stops any more" stands at a piece whose stops are gone. Draw it again or
+  press "Take it away"; visitors do not see it meanwhile.
+
+Visitors see the places with the numbers of their days, the icons in the list of the day, and
+a button for each place that moves the map there.
 
 Your route files keep every byte. Drawn days go into `data/geo/<trip>/by-hand.geojson`,
 places into `by-hand.toml` beside it; without these two files the map is the old one.
@@ -1698,7 +1797,7 @@ vodlore places add QA dQw4w9WgXcQ --transit   # a layover: shown, but not counte
 
 An id that begins with a dash needs two dashes before it: `places add JP -- -dQw4w9WgXc`.
 Add `--dry-run` to see the counts first. Everything lands in `data/diary/places.toml`, one
-line per stream with its date and title. Delete a line to undo it. The list has the 237
+line per stream with its date and title. Delete a line to undo it. The list has the 238
 countries and territories that have a country code of their own; a flag outside it is
 reported. A place appears on the site when routes do (`place_delay_days`).
 
@@ -1718,6 +1817,42 @@ whole year** leads to its page, and "on the map" there leads back. The address k
 same in every year and in every archive, and people who do not see red or green can tell them
 apart. **Save as a picture** below the colours makes a file for a chat. The address of the page
 keeps it: `map.html?v=countries&by=streams`.
+
+**Every town is a dot**, the larger the more was streamed there, and its name comes as you move closer. A press on a dot
+shows its newest streams, "Show its streams" all of them. A year shows the towns of that year. The dots are the towns of
+`towns.toml`; a stream without a town has none.
+
+**Really seen**, in the settings of the map, answers another question: one day in one town counts as the whole country,
+so how much of it was seen? The map turns black and white, and the streamer is a marker that paints along the way.
+
+- **Generous:** 60 km around every town and stop of a trip, and along the ways over land between them, up to 120 km. Of a
+  longer way nobody recorded where the road or the rails ran, so only its two ends are painted. A flight paints nothing.
+- **Pedantic:** 1 km around every town and nothing else. Of most countries less than 0.01 % is left.
+
+The list says the share of each country, and the line below the two buttons the land of all of them together. The number of
+countries stays as it is. The address keeps it: `map.html?v=countries&by=marker`, and `&km=1` for the pedantic one. More is
+painted with every town that somebody writes down.
+
+**Travelled by**, above the list of the countries, has a button for each way to travel, and says below it how often it was
+in the chosen year. Flights are bows from town to town, a thicker one was flown more often. The train, the bus, the car, the scooter,
+the bike and the boat are signs at the town where the streamer was on one. A press on a bow or a sign lists the streams,
+each from the second on where it is said. The address keeps it: `map.html?v=countries&went=plane,boat`.
+
+The program reads it in the chapters ("Flying to Lisbon", "Night bus"). Two towns 1,500 km apart within three days are a
+flight, too, and so are 800 km from one country into another. From 600 km on, when nothing says how, the desk asks ("Long ways" in "Check"). The answers lie in
+`data/diary/travel.toml`: `[[came]]` is how it went on to a town, `[[not]]` a line that is no ride.
+
+```toml
+[[came]]
+video = "dQw4w9WgXcQ"        # the stream that arrives
+to = "Lisbon"
+by = "train"                 # plane, train, bus, car, scooter, bike, boat, or unknown
+
+[[not]]
+video = "dQw4w9WgXcQ"
+t = 754                      # the second of the chapter
+by = "bus"
+```
 
 **Play the journey**, the button beside the years, goes from country to country in the order of
 the streams. Where the streamer arrives, the picture of that stream pops up; a new country
@@ -1746,7 +1881,7 @@ play button.
 
 Under the mouse a country says how many streams and hours it has
 and when the first and the last one were; a press opens its page. On a phone a tap opens a card
-with the same and the links. The Streams page has a **Country** filter. The globe turns by itself here until somebody
+with the same and the links. The globe turns by itself here until somebody
 touches it, but not for a visitor whose computer asks for less motion.
 
 ### Which country was first
@@ -1794,22 +1929,36 @@ of them. Write your name once, at the bottom; it stands beside every answer.
 - **Later** (key L): it comes again at the end.
 - **Undo** (key U) takes the last answer back.
 
-There are six kinds of questions, in this order. "Another kind first" chooses one.
+There are eight kinds of questions, in this order. "Another kind first" chooses one.
 
 | | Asked |
 |---|---|
 | Border days | A stream in two countries, and from when on. See below |
+| Checked, and the title says something else | The title, a chapter or a flag names a country that is not counted, also when somebody said yes before. One "No" ends it |
 | Streams without a video | Another list knows them. They do not count for "for the first time" before |
 | Stays nobody checked | "Was this Japan?", the most doubtful first |
 | Another list says something else | "Osaka or Sapporo?" See "What VODFrogs knows" |
 | Towns nobody checked | They are on the site, and nobody called them right |
+| Long ways | 600 km or more from one town to the next, and nothing says how the streamer got there |
 | Streams without a town | What they say about hotels stays hidden. See "Hotels: what is hidden, and why" |
 
 Quarters and villages below 1,000 people are not in the list of towns. With only the town of a
 day trip written down, the hotel shows: the town with the bed is the one that counts.
 
 **One stream.** `vodlore admin`, then "Streams", and paste its YouTube link, or a word of its
-title, its date or its id. Its page shows the countries and towns, and **Change** beside them.
+title, its date or its id. Its page asks "Where was it?" and is answered right there:
+
+- **Right, next one** (key R) confirms the country and the towns together and opens the nearest
+  stream that nobody has checked. When you changed something the button says "Save, next one".
+- **Later** (key L) goes on without an answer. **Undo** (key U) takes the last answer back.
+- The arrows, also those of the keyboard, open the stream before and after this one.
+- Below each town stands **why it is there**: VODFrogs, the title, a chapter, how often it was said,
+  or who wrote it. Press a time to hear it. A pale town with a question mark is a guess; one
+  press takes it in.
+- **How far it is** from the day before stands there, too. When there is a larger or a nearer place
+  of the same name, "Or the ... with" changes to it. A line in the colour of a warning says when
+  the town would mean a journey there and back within a few days. That was nearly always a
+  street, a park or a hotel with the name of a town.
 
 **A whole year at once.** "Site", then "Countries", then a year. The sheet has one row for each
 stay of that year in which nothing speaks for another country: its days, a picture, some titles,
@@ -1871,6 +2020,10 @@ Press a country on the globe, then "All about ...". Or open "Find a country" bes
 and type its name. The page has the towns, the places, the best moments, trips, challenges and
 streams of that country, and a map that can be zoomed.
 
+"31 % really seen" is the share of the country around its towns and ways, as the globe counts it under
+"Really seen". Islands and lands over the sea that are not on the map stand below it as small pictures,
+each under the name of its largest town, until a stream comes from there.
+
 A country without a stream has a page too. It says how many countries are left until your goal,
 how often the country was said, with the three newest lines and a link to all of them, and which
 countries with a stream are the nearest. It counts the word, whatever it meant: Georgia the state
@@ -1884,9 +2037,7 @@ You do nothing for it. It grows with what you say elsewhere:
 - **"The best of it"** shows your chosen moments first, then chapters with an unusual name.
 - **"Next time in ..."** shows the wishes you kept on the page "Ideas".
 - **"Ideas for the next time"**, or "What to do there" where nobody was yet: see "Ideas".
-- **"From the travel guide, not from the streams"** shows up to three sights for each
-  town, out of Wikivoyage, with the article and the licence. What was seen on a stream
-  already is left out. `guide = false` under `[features]` takes them away.
+- **"About NAME"**, closed, under each town and at the end for the country: see "About the places".
 - **"28 of 50 states"**, only on the page of the United States, counts the towns you
   confirmed. A state that is wrong is a town that is wrong: correct it on the page of its stream.
 
@@ -1894,6 +2045,29 @@ A place is sorted by the last word of its name, so some land in the wrong list. 
 then "Site", then "Places", then the country: choose another list beside the place, or **Not a place**, and it
 is gone from the page. This holds for every stream that names it, and has its "Undo". It stands
 in `data/diary/sights.toml`, one block for each name.
+
+### About the places
+
+On the page of a stream (last in "About") and of a country stands one closed line for each town:
+**About NAME**. Opened, it shows what your streams have there from other days, the sights with
+"was there" and the day, what the travel guide Wikivoyage says in two or three sentences, what
+people eat, and a photo. A country also has what is polite, "hello" and "thank you", capital, money
+and languages. A stream without a town shows its country.
+
+You do nothing for it. The texts come with the program. The photos come from Wikimedia Commons
+with `vodlore update` or `vodlore pictures`, at most 100 in one update, about 60 KB each, into
+`data/guide/`. Each keeps its author and its licence, and the page names both; one without a
+licence that allows it is left out. To take a single photo off, delete its file and write `null` for
+it in `data/guide/photos.json`.
+
+The texts are English, written by strangers, and can be old or wrong. The page says that they are
+not from the streams. A word on your list of words that never appear keeps a text away, and a place
+that waits shows nothing. To switch all of it off:
+
+```toml
+[features]
+guide = false
+```
 
 ### Ideas
 
@@ -1918,6 +2092,106 @@ taken out of it. Give it a name, shorten the text to one or two sentences, and p
 The ideas stand in `data/diary/ideas.toml`, one block for each. A mistake typed there is said
 by the next export, and until it is repaired the site shows no ideas.
 
+### Ideas for the site
+
+What the site itself could do next, on a page of its own. Put `ideas = true` under `[features]` in
+`vodlore.toml`. The page has three parts:
+
+- **What it can do today**, out of the same list as the manual for visitors. You write nothing.
+- **What could be next**: one card for each idea. With "The team and what people send" set up, a
+  visitor who logged in presses "I want to see this", and the most wanted stand first.
+- **Your own idea**: a name and two sentences. It waits for a yes of your team, as an idea for a
+  country does.
+
+You write a card on the desk, "People", then "Ideas", with **This site** as the country. Or in
+`data/diary/ideas.toml`:
+
+```toml
+[[idea]]
+country = "XX"                     # the site itself, not a country
+name = "Then and now"
+what = "Places that were visited twice: the first picture beside the last one."
+size = "m"                         # how much work: s, m or l. The large ones stand below the others
+needs = "Somebody has to look at every pair"   # may stay out
+see = "year.html"                  # may stay out: a page of the site, or an https:// address
+see_name = "Look at it"
+robot = true                       # a program had the idea, and the card says so
+name_ko = "..."                    # may stay out: the same in Korean; also what_ko, needs_ko, see_name_ko
+```
+
+**The streamer picks.** Whoever may pick sees "Yes, do it", "Later" and "No" on every card. A yes
+marks it as "Picked" for everybody. A no takes the card off the page; only who may pick still sees it. It
+counts at once, and the same press takes it back. To let them:
+
+1. They open `team.html`, log in, and send you the number they see.
+2. `vodlore admin`, "People", "The team": put them on the list, and tick **Picks ideas**.
+3. Press **Refresh**, at the top of the desk.
+
+What they picked comes to you with the next `update`, into the list of what was changed, with its
+"Undo". Until they log in, or when they tell you by chat, press yes, later or no yourself: the same
+three buttons stand beside each card on the desk.
+
+### Who else is in a stream
+
+People with a channel of their own, so that a visitor can type a name into the field and see only
+those streams, or search only in them. Two names show the streams in which both are there. The page of a stream says "With" and the name.
+
+`vodlore admin`, "People", then "Guests": write the name and the address of their channel, and press
+**Put on the list**. The third field takes other ways in which titles write them, with commas
+between them; the site finds them by these names, too.
+
+- **A title that names them counts by itself.**
+- **A chapter only asks.** "Trying to call Mara" names somebody who is not there. The desk shows each
+  of these chapters with "Play here": yes, or no.
+- **Notes of other people ask, too.** A community often keeps a list of who was where. Put it into
+  `data/diary/notes.tsv`, one line for each stream: the id of the video, a tab, the text. Ask whoever
+  wrote it first. "Dinner with Mara" says it plainly: all of these are one press, **Yes to 12 notes**.
+  "A call with Mara" does not, so you read it and say yes or no. The text stays on the desk; only the
+  name goes on the site.
+- **Not here** takes one stream away from them, whatever its title says.
+- **Nobody without a channel.** The program refuses a name without an address that begins with
+  `https://`. Friends and family who do not stream are not for a list that everybody can search.
+- **Somebody wants to be gone?** Take them off the list and put it on the site: the name leaves the
+  list, the pages and the search by name. The titles stay as they are on YouTube.
+
+With `suggest_changes = true`, a visitor presses "Who else is here?" on the page of a stream. That
+waits for you on the page "Start". The button is there only when the program on the server is new
+enough to take it.
+
+The list is `data/diary/people.toml`:
+
+```toml
+[[guest]]
+name = "Mara"
+link = "https://www.twitch.tv/mara"
+titles = ["maralive"]              # other ways in which a title or a chapter writes them
+here = ["abcdefghijk"]             # streams they are in, and no title says so
+not_here = ["lmnopqrstuv"]         # a title or a chapter names them, and they are not there
+```
+
+### How the captions write a name
+
+The program at YouTube that writes the captions spells a name as it hears it. "Mara" is "Marah" in one
+stream and "Mahra" in the next, and a search finds only the one that was typed. Write down what you
+have seen, in `data/diary/spellings.toml`:
+
+```toml
+[[name]]
+name = "Mara"
+also = ["Marah", "Mahra"]      # one word each
+```
+
+After the next `vodlore export`, whoever searches for any of them on Words reads "The captions also
+write marah, mahra." **Search for all** looks for every spelling at once. It works inside of a phrase,
+too: "hello mara" becomes `hello mara|hello marah|hello mahra`.
+
+- A spelling that no caption has belongs there, too, and is the most useful one: the real name of a
+  streamer, for example. Whoever types it gets the places of all the others at once, and the page says
+  "No caption writes maralive. These are the places with mara, marah."
+- No caption is changed, since "Marah" can be somebody else. The desk corrects one where you say so
+  (see "Correcting subtitles").
+- `vodlore export` warns about a mistake in the file and goes on without it.
+
 ### Wishes
 
 What the streamer said they want to do one day: "next time I come to", "I want to visit".
@@ -1934,15 +2208,15 @@ stands in `data/diary/wishes.toml`, one block for each wish, and can be correcte
 
 ### What is checked of each stream
 
-A stream can be right about its country and wrong about its trip. So there are seven points,
-each with its own answer: countries; towns; date, day and trip; challenges; moments and chapters;
-subtitles; private places.
+A stream can be right about its country and wrong about its trip. So there are six points,
+each with its own answer: countries and towns; date, day and trip; challenges; moments and
+chapters; subtitles; private places.
 
 `vodlore admin` shows on its first page, under "Checked", how many streams of each year are done.
 Choose a point there; the link below the bars opens the next stream that nobody checked for it.
 On the page of the stream every point is one press, and one more takes it back. A point that
 does not apply says so: "no challenge". **All of it is right** answers all that is left at once.
-"The next stream for: ..." goes on. Countries and towns are answered on the left, with "Change".
+"The next stream for: ..." goes on. Countries and towns are one point and are answered under "Where was it?".
 
 Every answer stands in `data/checks/`, one file per point and one line per stream: the day,
 who, and what was true then.
@@ -2048,9 +2322,19 @@ Beside each line on the Words page and each place on the map stands then **Sugge
 the lines of the Words page only its pencil, on a computer and on a phone). For a chosen moment it
 is in the player: press its picture first. "Suggest this
 moment" in the player can also be one more for a counter, or a challenge of the trip; a trip's page
-has **Suggest a challenge**. **Where was it?** in the player corrects the country and the towns of a
-stream, and from when on it was in another country. The helper corrects it, and the change waits in their browser, under "My
-suggestions" on the Words page. **Save them as a file** writes a small file, for example
+has **Suggest a challenge**, and so have Stats and the page of a year, for one of no trip. **Where was it?** in the player corrects the country and the towns of a
+stream, and from when on it was in another country. **Is that right?** on the page of a trip that the program found
+corrects its name and its days, or says that it is none.
+
+**With a login** (`send = true`, see "The team and what people send") the button under each form is
+**Send it**. Who is not logged in yet reads "Log in with Discord and send it", and comes back from
+Discord to the same page, where it says "Sent". There is no second page and no second press. When
+it can not be sent, the page says why, and the text is kept under "My suggestions" on the Words
+page. For a subtitle, a moment, a place or a counter there is **Collect it, send later**, too: a
+member can send twenty times a day, and one sending can hold two hundred changes.
+
+**Without a login** the button is **Put it in my list**. The change waits in their browser, under
+"My suggestions" on the Words page. **Save them as a file** writes a small file, for example
 `ana-2026-12-24.json`; they send it to you like any other file. Everybody who opens the site sees
 the buttons, but nothing reaches you unless somebody sends you a file.
 
@@ -2108,7 +2392,7 @@ comes back from Discord to the same form. The bottom of every page leads there, 
 **Your team.** Everybody who is to say yes or no opens "For the team" at the bottom of any page of
 your site (`team.html`) and logs in. After the first time "Team" stands at the top, too, in that
 browser. It shows them a number, which they send to you. `vodlore admin`, then "People", then "The team":
-write the name and the number, **Put on the list**, and press **Ask the server**. From then on
+write the name and the number, **Put on the list**, and press **Refresh** at the top. From then on
 `team.html` shows them the list. **Take off the list** works the same way; it counts once the server
 was asked.
 
@@ -2116,6 +2400,10 @@ was asked.
 and subtitles waits for you on the page "Start". Tick **Trusted** beside those you know, yourself
 included. What they say counts with your next `update`. The tick counts at once, and the server
 does not have to be asked.
+
+**For a new person of the team** the site has its own manual: send them `help.html#moderators`. If
+nothing waits when they log in for the first time, the list is empty and says little. Let them send one
+idea for a country **before** you put them on the list; then they find it there.
 
 **Taking back what somebody did.** Beside each person stands how many changes of theirs hold, on
 any day. Press it for the list, each with "Undo". **Take back everything of Ana** takes all of
@@ -2142,8 +2430,10 @@ them on the site", and upload it.
 - **Not taken by the site**: something had a yes, and your computer could not read it. That
   needs a fault in the program, so tell whoever runs the site, then press **Delete**.
 
-**On your computer** `vodlore update`, "Put them on the site" and `vodlore receive sync` fetch what
-got a yes. Ideas come into the list on the page "Ideas", each with its "Undo". What the team said
+**On your computer** the button **Refresh**, at the top of every page of the desk, fetches what got a
+yes, asks for new feedback, tells the server the list of your team, and shows the page anew. A line
+says what came, each with the way to it. Something half written on the page stays as it is.
+`vodlore update`, "Put them on the site" and `vodlore receive sync` fetch it, too. Ideas come into the list on the page "Ideas", each with its "Undo". What the team said
 about countries, towns and subtitles counts, too, when it comes from somebody trusted, and stands in
 the list of what was changed, "..., from Ana", with its "Undo". When you take one back there, the desk
 asks you about it again.
@@ -2160,11 +2450,12 @@ subtitles are taken at one time, the rest the next time.
   the desk says so in the bar on top.
 - **The team wants an idea away that you wrote**, or many at once: the page "Ideas" asks you, "Take
   it away" or "Keep it". What came from the server goes by itself, at most five at a time.
-- **"The server does not know this list as it is now"**: you changed the team. Press **Ask the server**.
+- **"The server does not know this list as it is now"**: you changed the team. Press **Refresh**.
 - **Everything of a trusted person waits**: the program on the server is older than vodlore here, and does
   not say yet whose yes a change has. The line "A new version of vodlore" below helps.
-- **"... is of no known kind"** when somebody presses "Send it" at "Where was it?": the program on the
-  server is older than the site. The next line helps.
+- **"... is of no known kind"** when somebody presses "Send it" at "Where was it?", or there is no
+  "Yes, do it" for somebody who may pick, or no "Who else is here?": the program on the server is older
+  than the site. The next line helps.
 - **A new version of vodlore**: run `receive setup` again with the same address, and copy
   `receive.pyz` to the server when `update` or the page says that something can not be read. The key
   and your numbers stay as they are. Then `systemctl restart vodlore-receive`.
@@ -2204,8 +2495,14 @@ small program on your server that ideas need, too, but nothing from Discord.
 
 **Reading it.** `vodlore admin`, then "People". The number beside the name is how many there are.
 Each text has its day and a link to the page on which it was written. **Delete** it when you are
-done with it; "Undo" brings it back, and after a day it is gone. **Look again** asks the server once
+done with it; "Undo" brings it back, and after a day it is gone. **Refresh** asks the server once
 more. `vodlore update` says how many there are, too.
+
+**What should go away.** With `made_by` under `[site]` every page has a second button at its bottom,
+**Say what should go**. It opens the same box with another question. Such a text begins with "Should go
+away:" on the desk. The page promises that it never stands on the site, so the desk has no **Answer**
+for it. Take out what it asks for (see "Nights and private places"), run `vodlore update`, upload, and delete
+the text.
 
 **Answers, and what changed.** Press **Answer** at a text. What they asked stands in the form
 already; make it shorter if you like, write your answer, press **Answer**. The text goes from
@@ -2387,6 +2684,21 @@ A challenge with a link goes from the site together with its moment: when the st
 deleted, the minute is cut, or the stream is younger than 14 days. To keep such a challenge,
 take its `video` and `t` lines out.
 
+**A challenge for everything** belongs to no trip: "a stream in 100 countries". On the page Counters
+choose "no trip, for everything"; in the file leave the line `trip` out; in a terminal write `0` in
+the place of the trip:
+
+```sh
+vodlore recap challenge 0 "A stream in 100 countries" --have 71 --of 100 --unit countries
+```
+
+It stands on the page Stats, and with a link also in the year of its stream. Viewers find
+**Suggest a challenge** there, too. It comes to you like every suggestion.
+
+A challenge needs only its name and how it went. **It can be counted** opens three more fields, on
+the site and on the desk: how far, out of how many, and of what. Only "out of how many" is needed
+for a bar; how far is 0 then, or all of it when the challenge is done.
+
 Failed challenges are counted: "4 of 6, one failed". If you do not want that number:
 
 ```toml
@@ -2404,6 +2716,9 @@ them, and a press on one opens it. The first page of the site has a door to the 
 and in January to the year before. The numbers need nothing from you. Two things make it a
 recap instead of a table, and only a person can choose them. Both are on the page **Year**
 of `vodlore admin`:
+
+**Copy the list** beside "Play the year" copies the countries with their flags, one in a line, in the
+order of the visits.
 
 - **Moments.** Press a month. The desk proposes five minutes, from unusual chapters at their
   loudest. **Play here** shows the minute; give it a name of your own and press **Keep**, or
@@ -2534,6 +2849,11 @@ let it answer **429** with a `Retry-After` of a few seconds for what lies below 
 for nothing else. The page then waits, says in one line that the visitor is in a
 queue, and goes on by itself. Never refuse the pages, scripts, styles and pictures: without
 them nothing can say why.
+
+When the server is away for a moment (**502**, **504** or no answer), an open page says "Quick
+maintenance, brb in a few. No need to reload." and goes on by itself; after ten minutes there is a
+button, "Try now". For somebody who opens the site just then your web server has to answer: let it
+give out the pages, scripts and styles from its own copies, never what lies below `data/`.
 
 To close the site for a while, answer **503** with a `Retry-After`. The page says "Closed for
 the moment. Please come back later." and asks for nothing more.

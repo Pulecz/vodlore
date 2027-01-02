@@ -5,6 +5,7 @@ the server who is on the team and which ideas the archive has, and takes what th
 
     an idea      into data/diary/ideas.toml, with an Undo on the desk. What the team takes away goes the same way: a few
                  at a time, and only what came from the server. For the others the desk asks
+    a pick       of the streamer (D-266) into the same file, with an Undo
     changes      into data/suggestions/, where the desk asks about each of them like about a file of a helper; countries and
                  towns count at once when nothing says something else (inbox.take)
 
@@ -38,6 +39,7 @@ FILES = "for-the-server"                 # below DIR
 PARTS = ("__init__.py", "diary.py", "suggestions.py", "feedback.py", "receive.py")          # what goes to the server, and nothing else
 MOST, ANSWER, WAIT = 500, 8 * 1024 * 1024, 20       # things of one kind in a sync; bytes and seconds of an answer
 ROUNDS, AT_MOST = 10, 90                 # answers of one sync, and seconds for all of them
+PICKED = {"yes": "yes, do it", "later": "later", "no": "no", "": "nothing any more"}
 AWAY = 5                                 # ideas that a sync takes away without the owner
 KNOWN_IDS = 20_000                       # of ideas that came from the server
 SITE_RE = re.compile(r"https://[A-Za-z0-9.-]+(:\d+)?/([A-Za-z0-9._-]+/)*")
@@ -269,11 +271,11 @@ def _heard(x):
 
 
 def sync(conn, root, book=None):
-    """Tell the server, take what the team said yes to. {"ideas", "changes", "gone", "waiting", "asks", "left"}: how many.
+    """Tell the server, take what the team said yes to. {"ideas", "changes", "picks", "gone", "waiting", "asks", "left"}: how many.
     Raises Silent when nothing was taken, and Broken for a file of the archive that can not be read: then nothing was
     asked. What does not fit into one answer is asked for at once, up to ROUNDS times."""
     root, end = Path(root), time.monotonic() + AT_MOST
-    done = {"ideas": 0, "changes": 0, "gone": 0, "waiting": 0, "asks": 0, "left": 0}
+    done = {"ideas": 0, "changes": 0, "picks": 0, "gone": 0, "waiting": 0, "asks": 0, "left": 0}
     for n in range(ROUNDS):
         try:
             more = _round(conn, root, book or edits.Edits(root), done, min(WAIT, max(1, end - time.monotonic())))
@@ -293,16 +295,19 @@ def _round(conn, root, book, done, seconds):
     people, found, never, blocked = team(root), ideas.known(conn, root), set(goal.never(root)), takeout.blocked_of(conn)
     came, there = {*was["came"]}, {i["id"] for i in found}
     hidden = {i["id"] for i in found if ideas.hidden(i, blocked)}
+    on = archive.read_settings(root / archive.CONFIG_NAME).get("features", {})
+    takes = (places.world().keys() - never) | ({suggestions.SITE} if on.get("ideas") is True else set())
     # Of what the site hides, only that is named which the server had first: the id of another one is nothing it knows.
     said = _ask(keys, {"team": [[p["number"], p["name"]] for p in people], "ideas": [[i["id"], i["country"], i["name"]] for i in found if i["id"] not in hidden],
-                       "countries": sorted(places.world().keys() - never), "feedback": archive.read_settings(root / archive.CONFIG_NAME).get("features", {}).get("feedback") is True, "got": sorted({*was["pending"]} - there | hidden & came), "back": [i for i in was["handled"] if i in there],
+                       "countries": sorted(takes), "feedback": on.get("feedback") is True,
+                       "pickers": [p["number"] for p in people if p["picks"]], "picked": [[i["id"], i.get("pick", "")] for i in found if i["country"] == suggestions.SITE and i["id"] not in hidden], "took": was["took"], "got": sorted({*was["pending"]} - there | hidden & came), "back": [i for i in was["handled"] if i in there],
                        "refused": was["refused"]}, seconds)
     files, pending, refused, new, left = {}, [], [], 0, 0
     for x in said["ideas"][:MOST - done["ideas"]]:
         idea = _idea(x)
         if not idea and (i := _id(x)):
             refused.append(i)
-        if idea and idea["id"] not in there and idea["country"] in places.world() and idea["country"] not in never:
+        if idea and idea["id"] not in there and idea["country"] in takes:
             try:
                 book.make(f"Sent: {idea['name']}", [("idea", str(ideas.FILE), [], [idea])], group="sent")
             except Refused as e:
@@ -323,6 +328,8 @@ def _round(conn, root, book, done, seconds):
         else:
             refused += [i] if (i := _id(x)) else []
             left += 1
+    took, stood = [[i, pick] for i, pick, name in _picks(said) if _picked(conn, root, book, i, pick, name)], {i["id"]: i.get("pick", "") for i in found}
+    done["picks"] += sum(stood.get(i, pick) != pick for i, pick in took)
     handled, asks = {*was["handled"]}, []
     for i in dict.fromkeys(i for i in said["gone"] if isinstance(i, str) and i not in handled and (i in there or i in came)):
         if i not in there:                           # taken away before the last sync was cut off
@@ -335,10 +342,33 @@ def _round(conn, root, book, done, seconds):
             asks.append(i)
     wants = {i: n for i, n in said["wants"].items() if ID.fullmatch(i) and isinstance(n, int) and not isinstance(n, bool) and 0 < n < 10 ** 9}
     now = {"wants": wants, "waiting": max(0, said["waiting"]), "feedback": max(0, n) if type(n := said.get("feedback", 0)) is int else 0, "at": int(time.time()), "team": mark(people), "came": sorted(came)[:KNOWN_IDS], "pending": pending,
-           "handled": sorted(handled & (there | {i for i in said["gone"] if isinstance(i, str)})), "asks": asks, "refused": sorted({*refused} - {*pending})}
+           "handled": sorted(handled & (there | {i for i in said["gone"] if isinstance(i, str)})), "asks": asks, "refused": sorted({*refused} - {*pending}),
+           "took": took, "kinds": [k for k in suggestions.KIND if isinstance(said.get("kinds"), list) and k in said["kinds"]]}
     edits._put({**files, root / STATE: json.dumps(now, indent=0) + "\n"})
     done.update(ideas=done["ideas"] + new, changes=done["changes"] + len(files), waiting=now["waiting"], asks=len(asks), left=max(done["left"], left))
     return said["more"] and done["ideas"] < MOST and bool({*pending, *now["refused"]} - {*was["pending"], *was["refused"]})
+
+
+def _picks(said):
+    """[(id, pick, name)] of what the streamer said, as a server of ours sends it; one from before sends none."""
+    for x in said["picks"][:MOST] if isinstance(said.get("picks"), list) else ():
+        if isinstance(x, list) and len(x) == 3 and all(isinstance(v, str) for v in x) and ID.fullmatch(x[0]) and x[1] in (*suggestions.PICKS, ""):
+            yield x[0], x[1], one_line(x[2])
+
+
+def _picked(conn, root, book, i, pick, name):
+    """Write one answer of the streamer into the file, as a change with its Undo; True when it stands there, or nothing is left to
+    write it to."""
+    text = edits._text(Path(root) / ideas.FILE) or ""
+    block = next((b for b, x in zip(edits.KINDS["idea"].entries(text), ideas.known(conn, root)) if x["id"] == i and x["country"] == suggestions.SITE), None)
+    if block is None or block.get("pick", "") == pick:
+        return True
+    try:
+        book.make(f"{name} says {PICKED[pick]}: {block['name']}", [("idea", str(ideas.FILE), [block], [ideas.with_pick(block, i, pick)])], group="sent")
+    except Refused as e:
+        ui.warn(f"receive: what {name} said to \"{block['name']}\" could not be written and stays on the server: {e}")
+        return False
+    return True
 
 
 def _taken_away(conn, root, book, i):

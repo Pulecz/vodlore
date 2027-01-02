@@ -16,6 +16,8 @@ function roadtripOf({ map, box, trip, days, from, towns, videos, css, pace, room
   const still = matchMedia("(prefers-reduced-motion: reduce)"), roads = roadDays(trip.videos, days, towns).map((r) => ({ ...r, box: boxAround(r.lines.flat()) }));
   const sizeOf = ({ box: [w, s, e, n] }) => hav([w, s], [e, n]), usual = roads.map(sizeOf).sort((a, b) => a - b)[Math.floor(roads.length / 2)] || 1;
   const all = roads.at(-1).before + roads.at(-1).km, whole = trip.guess ? 0 : trip.km;       // the ends of the days are cut away, so what is drawn is a little less
+  // from place to place the picture goes alone: a line is what somebody recorded or drew (D-278)
+  const seenOf = (r, lines = r.lines) => (guessed(trip, r.day) ? lines.filter((_, i) => ((trip.drawn || {})[r.day] || []).includes(i)) : lines);
   const marks = [];
   let at = Math.max(0, roads.findIndex((r) => String(r.day) === String(from))), part = 0, runs = false, timer = null, frame = 0, stands = 0, follows = true, pin = null, count = null;
 
@@ -28,8 +30,7 @@ function roadtripOf({ map, box, trip, days, from, towns, videos, css, pace, room
     try {
       if (map.getSource(id)) { map.getSource(id).setData(data); return; }
       map.addSource(id, { type: "geojson", data });
-      map.addLayer({ id, type: "line", source: id, layout: { "line-join": "round", ...(trip.guess ? {} : { "line-cap": "round" }) },
-        paint: { "line-color": css("--trip"), "line-width": trip.guess ? 3 : 5, ...(trip.guess && { "line-dasharray": [2, 1.6] }) } });
+      map.addLayer({ id, type: "line", source: id, layout: { "line-join": "round", "line-cap": "round" }, paint: { "line-color": css("--trip"), "line-width": 5 } });
     } catch (_) { /* the map takes a new style at this moment, and again() comes after it */ }
   }
 
@@ -51,7 +52,9 @@ function roadtripOf({ map, box, trip, days, from, towns, videos, css, pace, room
   // --- what is told ---
   function tell(r) {
     const text = [elem("b", "", say("Day {n}", { n: r.day }))], first = r.ids.length ? videos[r.ids[0]] : null, bar = elem("div", "done");
-    if (r.towns.length) text.push(elem("span", "", r.towns.slice(0, 2).join(", ") + (r.towns.length > 2 ? ` +${fmtN(r.towns.length - 2)}` : "")));
+    const went = wentLine(trip, r.day);
+    if (went) text.push(went);
+    else if (r.towns.length) text.push(elem("span", "", r.towns.slice(0, 2).join(", ") + (r.towns.length > 2 ? ` +${fmtN(r.towns.length - 2)}` : "")));
     if (first && first.date) text.push(elem("span", "when", dateSpan(first.date, first.date, false)));
     if (pin) {
       const under = elem("div", "visit-text");
@@ -74,7 +77,7 @@ function roadtripOf({ map, box, trip, days, from, towns, videos, css, pace, room
   // --- a day ---
   function begin(r) {
     onDay(String(r.day));
-    draw("ridden", roads.slice(0, at).flatMap((x) => x.lines));
+    draw("ridden", roads.slice(0, at).flatMap((x) => seenOf(x)));
     if (!still.matches) {
       const id = r.ids.find((v) => videos[v].pic) || r.ids[0];
       pin = new maplibregl.Marker({ element: visitPicture(videos, id, "town", say("Day {n}", { n: r.day }), pause), opacityWhenCovered: "0" }).setLngLat(r.lines[0][0].slice(0, 2)).addTo(map);
@@ -112,7 +115,7 @@ function roadtripOf({ map, box, trip, days, from, towns, videos, css, pace, room
       part = start + (1 - start) * glide(t);
       const { lines, at: here } = roadUntil(r.lines, part);
       pin.setLngLat(here);
-      if (now - drew > DRAWN_MS || t === 1) { draw("riding", lines); counted(r); drew = now; }
+      if (now - drew > DRAWN_MS || t === 1) { draw("riding", seenOf(r, lines)); counted(r); drew = now; }
       if (t < 1) frame = requestAnimationFrame(tick);
       else arrive(r);
     };
@@ -121,7 +124,7 @@ function roadtripOf({ map, box, trip, days, from, towns, videos, css, pace, room
 
   function arrive(r) {
     part = 1;
-    draw("riding", r.lines);
+    draw("riding", seenOf(r));
     counted(r);
     stands = performance.now();
     timer = runs ? setTimeout(onward, STAND * pace()) : null;
@@ -162,7 +165,7 @@ function roadtripOf({ map, box, trip, days, from, towns, videos, css, pace, room
     at = to;
     if (by < 0) for (const m of marks.splice(0)) m.remove();
     if (at < roads.length) {
-      draw("ridden", roads.slice(0, at).flatMap((x) => x.lines));
+      draw("ridden", roads.slice(0, at).flatMap((x) => seenOf(x)));
       draw("riding", []);
       onDay(String(roads[at].day));
       pin = null;

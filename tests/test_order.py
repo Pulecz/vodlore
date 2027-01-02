@@ -5,7 +5,7 @@ import re
 import pytest
 
 from tests.helpers import seed_archive, tick_all, write_srt
-from tests.test_browser import _served, altered, assert_clean, browser, goto, page, searched  # noqa: F401  (fixtures)
+from tests.test_browser import choose, _served, altered, assert_clean, browser, goto, page, searched  # noqa: F401  (fixtures)
 from vodlore import export, indexer, places, report, towns
 
 # name, day, country, town, its position, how often "zebra" is said, seconds
@@ -123,7 +123,7 @@ def test_a_word_by_how_often_and_by_day(page, site):  # noqa: F811
     page.wait_for_function("document.querySelector('#results .when')?.innerText === '2020-05-01'")
     page.locator("#results > li").nth(15).wait_for()
     assert days(page) == sorted(days(page)) and page.locator("#results .at").all_inner_texts()[:4] == [f"0:0{m}:05" for m in range(4)]
-    page.select_option("#f-year", "2024")
+    choose(page, "Year", "2024")
     page.wait_for_function("document.querySelectorAll('#results > li').length === 3")
     press(page, "East to west")
     page.wait_for_function("document.querySelectorAll('#results > .part').length === 1")
@@ -150,17 +150,17 @@ def test_on_a_phone_the_pencil_stands_beside_the_play_button(page, site, order):
 
 
 @pytest.mark.browser
-def test_after_a_minute_without_a_server_the_same_press_works(page, site):  # noqa: F811
+def test_a_press_goes_on_by_itself_after_the_server_was_away(page, site):  # noqa: F811
     """31 December 2026: the machine with the files started anew, and a press stayed dead until the page was loaded again."""
     goto(page, site, "words.html?q=zebra")
     page.locator("#results > li").first.wait_for()
     page.route("**/player.js", lambda r: r.fulfill(status=502))
     page.locator("#play-them").click()
-    page.locator("#play-note", has_text="player.js: the server did not send it").wait_for()
-    page.unroute("**/player.js")
+    page.locator("#queue", has_text="Quick maintenance, brb in a few").wait_for()
     page.route("https://www.youtube-nocookie.com/**", lambda r: r.fulfill(body="<title>player</title>", content_type="text/html"))
-    page.locator("#play-them").click()
+    page.unroute("**/player.js")
     page.locator(".player").wait_for()
+    assert page.locator("#queue").count() == 0
 
 
 @pytest.mark.browser
@@ -181,7 +181,7 @@ def test_the_streams_by_place_and_by_length(page, site):  # noqa: F811
     assert [h[0] for h in heads(page, "#videos")] == EAST and heads(page, "#videos")[3][1] == "4 streams", "three more of the archive have no place"
     assert page.locator("#videos .name").all_inner_texts() == ["t-rotorua0000", "t-auckland000"]
     assert page.inner_text("#f-count") == "8 videos"
-    page.select_option("#f-place", "JP")
+    choose(page, "Country", "Japan")
     page.wait_for_function("document.querySelectorAll('#videos > .part').length === 1")
     assert page.locator("#order").is_hidden() and heads(page, "#videos") == [["Japan", "1 stream"]], "one stream has no order"
     assert_clean(page)

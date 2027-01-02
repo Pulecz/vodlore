@@ -25,31 +25,34 @@ DOOR = {"title": "My guide", "href": "extra/guide.html", "picture": "extra/guide
 COUNTED = """
     chapters/*/* geo/markers.json geo/routes.geojson moments.json collections.json/*/title country/ideas country/ideas/by country/ideas/links country/ideas/local country/ideas/name country/ideas/what country/places country/places/name
     country/places/v country/towns country/wishes country/wishes/what country/best/at geo/markers.json/lat geo/markers.json/lng geo/markers.json/name meta.json/doors/picture meta.json/doors/text
-    meta.json/doors/title meta.json/site/* moments.json/at moments.json/tags moments.json/title moments.json/v moments.json/t places.json/countries places.json/own places.json/towns
+    meta.json/doors/title meta.json/site/* moments.json/at moments.json/tags moments.json/title moments.json/v moments.json/t places.json/countries places.json/own places.json/towns travel.json/spots travel.json/plane travel.json/train travel.json/bus travel.json/car travel.json/scooter travel.json/bike travel.json/boat country/far country/far/name
     recap.json/*/challenges recap.json/*/challenges/note recap.json/*/challenges/title titles.json trips.json/trips/*/fan videos.json/* videos.json/*/pic videos.json/*/title
     years.json/*/challenges years.json/*/challenges/note years.json/*/challenges/title"""
 QUIET = """
+    country/far/box country/far/shape country/seen marker.json/all marker.json/km marker.json/marks marker.json/marks/* marker.json/seen marker.json/seen/* recap.json/*/away
     collections.json/* collections.json/*/bbox collections.json/*/color collections.json/*/geo_rev collections.json/*/has_geo collections.json/*/has_tiles collections.json/*/kind
     collections.json/*/n collections.json/*/slug collections.json/*/sort collections.json/*/tiles countries.geojson countries.geojson/c countries.geojson/n country/around country/best country/best/t country/best/title country/best/v country/box
-    country/ideas/done country/ideas/id country/ideas/want country/near country/places/at country/places/kind country/places/town country/shape country/states country/towns/at country/towns/guide
-    country/towns/name country/towns/t country/towns/v country/wishes/t country/wishes/v geo/markers.json/m geo/routes.geojson/day geo/routes.geojson/guess meta.json/achievements meta.json/chapters
+    country/ideas/done country/ideas/id country/ideas/want country/near country/places/at country/places/kind country/places/town country/shape country/states country/about country/towns/about country/towns/at
+    country/towns/name country/towns/t country/towns/v country/wishes/t country/wishes/v geo/markers.json/m geo/markers.json/town geo/routes.geojson/day guide/land guide/land/article guide/land/capital guide/land/eat
+    guide/land/hello guide/land/language guide/land/languages guide/land/money guide/land/polite guide/land/thanks guide/land/what guide/towns guide/towns/article guide/towns/at guide/towns/eat guide/towns/name
+    guide/towns/people guide/towns/sights guide/towns/what meta.json/achievements meta.json/chapters
     meta.json/counters meta.json/countries meta.json/ctx_pad meta.json/diary_rev meta.json/doors meta.json/doors/href meta.json/feed meta.json/features meta.json/features/* meta.json/guess
     meta.json/index meta.json/index/* meta.json/large_pictures meta.json/moments meta.json/page_occ meta.json/pictures meta.json/recap meta.json/satellite_tiles meta.json/site meta.json/stopwords
-    meta.json/tokenizer_rev meta.json/tr meta.json/tr_rev meta.json/world_tiles meta.json/years moments.json/clip moments.json/len moments.json/start places.json/lon places.json/lon/* places.json/goal places.json/next
+    meta.json/tokenizer_rev meta.json/ask_trips meta.json/travel meta.json/travel/* meta.json/tr meta.json/tr_rev meta.json/world_tiles meta.json/years moments.json/clip moments.json/len moments.json/start places.json/lon places.json/lon/* places.json/goal places.json/next
     places.json/next/c places.json/next/ideas places.json/next/said places.json/of places.json/pages places.json/sure places.json/told recap.json/* recap.json/*/challenges/have
     recap.json/*/challenges/of recap.json/*/challenges/status recap.json/*/challenges/t recap.json/*/challenges/unit recap.json/*/challenges/v recap.json/*/countries recap.json/*/days
     recap.json/*/different recap.json/*/hours recap.json/*/later recap.json/*/said recap.json/*/streams recap.json/*/words stats.json/different stats.json/first stats.json/hours stats.json/last stats.json/life stats.json/life/days stats.json/life/months
     stats.json/life/of stats.json/life/pause stats.json/life/row stats.json/life/talk
     stats.json/longest stats.json/months stats.json/months/* stats.json/silent stats.json/streams stats.json/videos stats.json/weeks stats.json/words stats.json/years timeline.json/*
     timeline.json/*/hours timeline.json/*/ids timeline.json/*/n trips.json/land trips.json/trips trips.json/trips/* trips.json/trips/*/cut trips.json/trips/*/days trips.json/trips/*/days/*
-    trips.json/trips/*/guess trips.json/trips/*/km trips.json/trips/*/land trips.json/trips/*/videos trips.json/trips/*/videos/* trips.json/trips/*/videos/*/a trips.json/trips/*/videos/*/by
+    trips.json/trips/*/guess trips.json/trips/*/drawn trips.json/trips/*/drawn/* trips.json/trips/*/places trips.json/trips/*/ways trips.json/trips/*/ways/* trips.json/trips/*/km trips.json/trips/*/land trips.json/trips/*/videos trips.json/trips/*/videos/* trips.json/trips/*/videos/*/a trips.json/trips/*/videos/*/by
     trips.json/trips/*/videos/*/day trips.json/trips/*/videos/*/part videos.json/*/cols videos.json/*/date videos.json/*/dur videos.json/*/heard videos.json/*/lang videos.json/*/rm videos.json/*/tr
     videos.json/*/yt words/top.json/different words/top.json/most words/top.json/try words/top.json/try/in words/top.json/try/n words/top.json/try/q words/top.json/try/t words/top.json/try/text
     words/top.json/try/v words/top.json/words years.json/* years.json/*/challenges/c years.json/*/challenges/have years.json/*/challenges/of years.json/*/challenges/status years.json/*/challenges/t
     years.json/*/challenges/unit years.json/*/challenges/v years.json/*/countries years.json/*/days years.json/*/different years.json/*/first years.json/*/hours years.json/*/last years.json/*/later
     years.json/*/longest years.json/*/months years.json/*/runs years.json/*/said years.json/*/silent years.json/*/streams years.json/*/videos years.json/*/week years.json/*/words"""
 # Rows without names for what is in them: how many things one has at most.
-ROWS = {"chapters/*/*[]": 2, "country/places/v[]": 3, "country/towns/t[]": 3, "country/towns/guide[]": 3, "country/near[]": 2, "country/states[]": 5, "meta.json/counters[]": 3,
+ROWS = {"chapters/*/*[]": 2, "country/places/v[]": 3, "country/towns/t[]": 3, "country/near[]": 2, "country/states[]": 5, "guide/towns/sights[]": 4, "meta.json/counters[]": 3,
         "geo/markers.json/m[]": 2, "places.json/countries[]": 6, "places.json/towns[]": 5, "places.json/own[]": 4, "recap.json/*/countries[]": 3, "recap.json/*/days[]": 3, "recap.json/*/said[]": 3,
         "titles.json[]": 2, "titles.json[][][]": 3, "words/top.json/most[]": 2, "years.json/*/countries[]": 9, "years.json/*/said[]": 3, "stats.json/longest[]": 3, "stats.json/years[]": 5}
 SHAPES = {"world.json"}            # the outlines of the countries
@@ -59,7 +62,7 @@ def of_page(rel):
     """What a data file is called in the lists above; None for one that holds words and numbers of words, or a map."""
     if rel in SHAPES or re.match(r"(words/(?!top)|tokens/|tr/|tiles/|pictures/)", rel):
         return None
-    return "country" if rel.startswith("country/") else "chapters/*" if rel.startswith("chapters/") else "streams/*" if rel.startswith("streams/") else f"geo/{rel.split('/')[-1]}" if rel.startswith("geo/") else rel
+    return "country" if rel.startswith("country/") else "guide" if rel.startswith("guide/") else "chapters/*" if rel.startswith("chapters/") else "streams/*" if rel.startswith("streams/") else f"geo/{rel.split('/')[-1]}" if rel.startswith("geo/") else rel
 
 
 def keys(x, at, rows):
